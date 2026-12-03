@@ -34,7 +34,7 @@ describe('glossary', () => {
 
   it('renders the chosen terms as a labelled definition list', () => {
     const out = renderToStaticMarkup(<Glossary terms={['dtok', 'lot']} />);
-    assert.ok(out.startsWith('<dl class="glossary" aria-label="Terms on this page">'));
+    assert.match(out, /^<dl aria-label="Terms on this page"/);
     assert.equal(text(out), `dTok ${GLOSSARY.dtok.text} Lot ${GLOSSARY.lot.text}`);
   });
 

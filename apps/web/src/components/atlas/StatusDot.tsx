@@ -16,6 +16,8 @@ export interface StatusDotProps {
   readonly hollow?: boolean | undefined;
   /** A slow ring around the dot (live only: fresh chain data, delivering now). Still under reduced motion. */
   readonly pulse?: boolean | undefined;
+  /** The dot itself fades in and out (`animate-live`: the network status while blocks arrive). Still under reduced motion. */
+  readonly blink?: boolean | undefined;
   /** A longer description, shown as the tooltip. */
   readonly title?: string | undefined;
   /** sm: a 6 px dot (default); md: 8 px. */
@@ -45,14 +47,14 @@ const WORD: Readonly<Partial<Record<StatusTone, string>>> = {
   caution: 'text-caution',
 };
 
-export function StatusDot({ tone, label, hollow = false, pulse = false, title, size = 'sm', className }: StatusDotProps) {
+export function StatusDot({ tone, label, hollow = false, pulse = false, blink = false, title, size = 'sm', className }: StatusDotProps) {
   const dot = DOT[tone];
   const box = size === 'md' ? 'size-2' : 'size-1.5';
   return (
     <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap', WORD[tone], className)} title={title}>
       <span aria-hidden="true" className={cx('relative inline-flex shrink-0', box)}>
         {pulse ? <span className={cx('absolute inset-0 rounded-full motion-safe:animate-ping', dot.fill)} /> : null}
-        <span className={cx('relative inline-block', SHAPE(tone), box, hollow ? cx('border bg-transparent', dot.ring) : dot.fill)} />
+        <span className={cx('relative inline-block', SHAPE(tone), box, hollow ? cx('border bg-transparent', dot.ring) : dot.fill, blink && 'motion-safe:animate-live')} />
       </span>
       <span>{label}</span>
     </span>
