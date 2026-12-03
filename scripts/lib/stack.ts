@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { DEV_ACCOUNTS, LOCALHOST_CHAIN_ID, TNE_L1_CHAIN_ID, devAccount, parseDeployment, type Deployment, type DevAccountRole } from '@tne/sdk';
 import { assertPortsFree, randomPorts, type PortName, type StackPorts } from './ports.js';
 import { Reaper, Service, describeExit, type ExitInfo } from './proc.js';
-import { rpcMarketReader, seededProviders, sellingProviders, type SeededProvider } from './providers.js';
+import { localAccounts, localKey, localProviders, rpcMarketReader, sellingProviders, type LocalProvider } from './providers.js';
 import { StackError, getJson, httpOk, rpcChainId, serviceError, waitFor } from './ready.js';
 
 export { StackError } from './ready.js';
@@ -123,7 +123,7 @@ export interface StackAccount {
   readonly address: `0x${string}`;
 }
 
-export interface ServedNode extends SeededProvider {
+export interface ServedNode extends LocalProvider {
   /** Name of its log (`<logDir>/<service>.log`). */
   readonly service: string;
 }
@@ -536,29 +536,34 @@ export async function start(options: StackOptions): Promise<Stack> {
     ]);
 
     // provider nodes
-    const candidates = seededProviders();
+    const keyring = localAccounts();
     const reader = rpcMarketReader(urls.coreRpc, deployment);
-    const nodeArgs = (p: SeededProvider): string[] => [
-      'serve',
-      '--backend',
-      backend,
-      '--dev-account',
-      String(p.index),
-      '--gateway',
-      urls.gatewayWs,
-      ...(backend === 'mock' ? ['--tok-per-sec', String(MOCK_TOK_PER_SEC)] : []),
-    ];
+    const devIndexes = new Set(DEV_ACCOUNTS.map((a) => a.index));
+    const nodeLaunch = (p: LocalProvider): { readonly args: string[]; readonly env: Record<string, string> } => ({
+      args: [
+        'serve',
+        '--backend',
+        backend,
+        // the CLI names the SDK's demo accounts itself; other test accounts of the seed come as a key
+        ...(devIndexes.has(p.index) ? ['--dev-account', String(p.index)] : []),
+        '--gateway',
+        urls.gatewayWs,
+        ...(backend === 'mock' ? ['--tok-per-sec', String(MOCK_TOK_PER_SEC)] : []),
+      ],
+      env: devIndexes.has(p.index) ? {} : { TNE_PROVIDER_KEY: localKey(p.index) },
+    });
     const connected = async (addresses: readonly string[]): Promise<true | undefined> => {
       const view = await getJson<{ nodes?: { provider?: string }[] }>(`${urls.gateway}/v1/providers`).catch(() => undefined);
       const online = new Set((view?.nodes ?? []).map((n) => (n.provider ?? '').toLowerCase()));
       return addresses.every((a) => online.has(a.toLowerCase())) ? true : undefined;
     };
-    const serve = async (providers: readonly SeededProvider[], waitMs: number): Promise<void> => {
+    const serve = async (providers: readonly LocalProvider[], waitMs: number): Promise<void> => {
       const fresh = providers.filter((p) => !served.some((s) => s.index === p.index));
       if (fresh.length === 0) return;
       const services = fresh.map((p) => {
         const name = `node-${p.index}`;
-        const s = launch(name, process.execPath, tsxArgs('src/cli.ts', ...nodeArgs(p)), nodeDir, childEnv(baseEnv, { RPC_URL: urls.coreRpc, TNE_DATA_DIR: dataDir }), 3);
+        const { args, env } = nodeLaunch(p);
+        const s = launch(name, process.execPath, tsxArgs('src/cli.ts', ...args), nodeDir, childEnv(baseEnv, { RPC_URL: urls.coreRpc, TNE_DATA_DIR: dataDir, ...env }), 3);
         served.push({ ...p, service: name });
         return s;
       });
@@ -570,8 +575,8 @@ export async function start(options: StackOptions): Promise<Stack> {
       );
       progress(`provider node${fresh.length > 1 ? 's' : ''} online (${backend}): ${fresh.map((p) => `${p.name} (#${p.index})`).join(', ')}`);
     };
-    const sellers = await sellingProviders(reader, candidates);
-    if (sellers.length === 0) progress('no seeded provider sells capacity yet: no provider node started (one starts when a seeded provider sells)');
+    const sellers = await sellingProviders(reader, await localProviders(reader, keyring));
+    if (sellers.length === 0) progress('no provider with a local key sells capacity yet: no provider node started (one starts when one does)');
     await serve(sellers, timeouts.nodeMs);
 
     // market simulator
@@ -628,14 +633,15 @@ export async function start(options: StackOptions): Promise<Stack> {
     const writeState = (): void => writeStackFile(stack);
     writeState();
 
-    // seeded providers that start selling later (the simulator, a judge in the UI) get a node too
+    // providers with a local key that start selling later (the simulator, a person in the app) get a node too
     const scanSeconds = options.providerScanSeconds ?? 20;
     if (scanSeconds > 0) {
       let scanning = false;
       scanTimer = setInterval(() => {
         if (scanning || stopping) return;
         scanning = true;
-        void sellingProviders(reader, candidates)
+        void localProviders(reader, keyring)
+          .then((candidates) => sellingProviders(reader, candidates))
           .then(async (now) => {
             const before = served.length;
             await serve(now, timeouts.nodeMs);

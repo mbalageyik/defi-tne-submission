@@ -1,23 +1,39 @@
 /**
- * Which seeded providers the local stack serves with a provider node (`tne-node serve`): those that
- * sold capacity in a series that is delivering or has not started (a position there), or offer it in
- * one that has not started (a resting primary ask a buyer can lift). A seller with an open position and
- * no node fails the gateway's availability probes and settles as a shortfall, and a buyer of its units
- * gets no answer from the gateway, so these are exactly the providers that need one.
+ * Which providers the local stack serves with a provider node (`tne-node serve`): registered providers
+ * whose key the local node holds (accounts of the public test mnemonic: the seed's providers, or a demo
+ * account a person registered in the app) that sold capacity in a series that is delivering or has not
+ * started (a position there), or offer it in one that has not started (a resting primary ask a buyer
+ * can lift). A seller with an open position and no node fails the gateway's availability probes and
+ * settles as a shortfall, and a buyer of its units gets no answer from the gateway, so these are exactly
+ * the providers that need one. Providers registered with other keys run their own node.
  */
-import { createPublicClient, getAddress, http, type Address } from 'viem';
-import { DEV_ACCOUNTS, capacityExchangeAbi, capacityTokenAbi, contractAddress, devAccount, type Deployment } from '@tne/sdk';
+import { createPublicClient, getAddress, http, toHex, type Address, type Hex } from 'viem';
+import {
+  DEV_ACCOUNTS,
+  capacityExchangeAbi,
+  capacityTokenAbi,
+  contractAddress,
+  decodeProviderMetadata,
+  devAccount,
+  providerRegistryAbi,
+  type Deployment,
+} from '@tne/sdk';
 
-export interface SeededProvider {
-  /** Demo account index (SPEC §9). */
+/** Test-mnemonic accounts looked at for provider keys (the seed uses fewer; the rest is headroom). */
+export const LOCAL_ACCOUNT_SCAN = 40;
+
+export interface LocalProvider {
+  /** Index of its account in the public test mnemonic. */
   readonly index: number;
   readonly name: string;
   readonly address: Address;
 }
 
-/** The seed's provider accounts (dev accounts 4–10 of the public test mnemonic). */
-export function seededProviders(): readonly SeededProvider[] {
-  return DEV_ACCOUNTS.filter((a) => a.role === 'provider').map((a) => ({ index: a.index, name: a.name, address: devAccount(a.index).address }));
+/** A registered provider as the registry describes it. */
+export interface ProviderRecord {
+  readonly address: Address;
+  /** Display name from its metadata, when it has one. */
+  readonly name: string | undefined;
 }
 
 /** One series as the scan needs it. */
@@ -40,6 +56,8 @@ export interface RestingOrder {
 export interface MarketReader {
   /** Timestamp of the latest block. */
   now(): Promise<bigint>;
+  /** Every registered provider. */
+  providers(): Promise<readonly ProviderRecord[]>;
   /** Every listed series. */
   series(): Promise<readonly SeriesWindow[]>;
   /** Sellers with a position in a series. */
@@ -48,11 +66,38 @@ export interface MarketReader {
   orders(seriesId: bigint): Promise<readonly RestingOrder[]>;
 }
 
+/** Index of each of the first `count` test-mnemonic accounts, by lower-cased address. */
+export function localAccounts(count = LOCAL_ACCOUNT_SCAN): ReadonlyMap<string, number> {
+  const map = new Map<string, number>();
+  for (let i = 0; i < count; i++) map.set(devAccount(i).address.toLowerCase(), i);
+  return map;
+}
+
+/** The private key of test-mnemonic account `index` (public knowledge; for local chains only). */
+export function localKey(index: number): Hex {
+  const key = devAccount(index).getHdKey().privateKey;
+  if (!key) throw new Error(`no private key for test account ${index}`);
+  return toHex(key);
+}
+
+/** The registered providers whose key is a local test account, by account index. */
+export async function localProviders(reader: MarketReader, accounts: ReadonlyMap<string, number> = localAccounts()): Promise<LocalProvider[]> {
+  const out: LocalProvider[] = [];
+  for (const p of await reader.providers()) {
+    const index = accounts.get(p.address.toLowerCase());
+    if (index === undefined) continue;
+    const name = DEV_ACCOUNTS.find((a) => a.index === index)?.name ?? p.name ?? `test account #${index}`;
+    out.push({ index, name, address: getAddress(p.address) });
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+
 /**
  * The providers among `candidates` that sold capacity in a current or upcoming series, or rest a
  * primary ask in an upcoming one, in candidate order.
  */
-export async function sellingProviders(reader: MarketReader, candidates: readonly SeededProvider[]): Promise<SeededProvider[]> {
+export async function sellingProviders(reader: MarketReader, candidates: readonly LocalProvider[]): Promise<LocalProvider[]> {
+  if (candidates.length === 0) return [];
   const now = await reader.now();
   const open = (await reader.series()).filter((s) => s.end > now);
   const selling = new Set<string>();
@@ -71,9 +116,20 @@ export function rpcMarketReader(rpcUrl: string, deployment: Deployment): MarketR
   const client = createPublicClient({ transport: http(rpcUrl, { batch: { batchSize: 200, wait: 5 }, retryCount: 1, timeout: 20_000 }) });
   const token = contractAddress(deployment, 'CapacityToken');
   const exchange = contractAddress(deployment, 'CapacityExchange');
+  const registry = contractAddress(deployment, 'ProviderRegistry');
   return {
     async now() {
       return (await client.getBlock({ blockTag: 'latest' })).timestamp;
+    },
+    async providers() {
+      const count = await client.readContract({ address: registry, abi: providerRegistryAbi, functionName: 'providerCount' });
+      return Promise.all(
+        Array.from({ length: Number(count) }, async (_, i) => {
+          const address = await client.readContract({ address: registry, abi: providerRegistryAbi, functionName: 'providerAt', args: [BigInt(i)] });
+          const record = await client.readContract({ address: registry, abi: providerRegistryAbi, functionName: 'getProvider', args: [address] });
+          return { address: getAddress(address), name: decodeProviderMetadata(record.metadataURI)?.name };
+        }),
+      );
     },
     async series() {
       const count = await client.readContract({ address: token, abi: capacityTokenAbi, functionName: 'seriesCount' });
