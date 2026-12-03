@@ -8,6 +8,8 @@ import type { Address } from 'viem';
 import { useSignMessage } from 'wagmi';
 import { explainError } from '../../lib/errors.js';
 import { timeText } from '../../lib/format.js';
+import { useSelectedChainId } from '../../lib/network.js';
+import { isSnapshotChain, SNAPSHOT_READ_ONLY } from '../../lib/snapshot.js';
 import { checkApiKey, KEY_LIFETIMES, keyStore, maskKey, signApiKey, useHeldKey } from '../../lib/use.js';
 import { CopyButton } from '../CopyButton.js';
 import { TextField } from '../TextField.js';
@@ -19,6 +21,8 @@ export function ApiKeyPanel({ account }: { readonly account: Address }) {
   const { signMessageAsync } = useSignMessage();
   const [days, setDays] = useState(30);
   const [busy, setBusy] = useState(false);
+  // The Demo snapshot is a recording: there is no wallet to sign with.
+  const readOnly = isSnapshotChain(useSelectedChainId());
   const [error, setError] = useState<string | undefined>(undefined);
   const [pasted, setPasted] = useState('');
   const check = held ? checkApiKey(held.key, account, wallSeconds()) : null;
@@ -86,11 +90,11 @@ export function ApiKeyPanel({ account }: { readonly account: Address }) {
             </button>
           ))}
         </span>
-        <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void sign()}>
+        <button type="button" className="btn btn--primary" disabled={busy || readOnly} title={readOnly ? SNAPSHOT_READ_ONLY : undefined} onClick={() => void sign()}>
           {busy ? 'Confirm in wallet…' : held ? 'Sign a new key' : 'Sign API key'}
         </button>
       </div>
-      {error ? <div className="reason reason--critical">{error}</div> : null}
+      {readOnly ? <div className="reason">{SNAPSHOT_READ_ONLY}</div> : error ? <div className="reason reason--critical">{error}</div> : null}
       <p className="caption">
         Signed by your wallet with personal_sign: the gateway checks the signature and expiry, then that this wallet holds units
         of a series in delivery. No transaction, no fee.

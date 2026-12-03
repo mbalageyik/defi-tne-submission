@@ -47,6 +47,8 @@ import {
   type SliceDetail,
 } from '../../lib/desk.js';
 import { explainError } from '../../lib/errors.js';
+import { useSelectedChainId } from '../../lib/network.js';
+import { isSnapshotChain, SNAPSHOT_READ_ONLY } from '../../lib/snapshot.js';
 import { bpsText, moneyText, timeText } from '../../lib/format.js';
 import { parseDecimalInput, parseIntegerInput } from '../../lib/input.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
@@ -229,8 +231,10 @@ function signerFor(chainId: number, mode: AuthorityMode, authority: `0x${string}
   return undefined;
 }
 
-function SignButton({ mode, busy, onSign, disabledReason }: { readonly mode: AuthorityMode; readonly busy: boolean; readonly onSign: () => void; readonly disabledReason: string | undefined }) {
+function SignButton({ mode, busy, onSign, disabledReason: given }: { readonly mode: AuthorityMode; readonly busy: boolean; readonly onSign: () => void; readonly disabledReason: string | undefined }) {
   const label = mode.kind === 'simulated' ? 'Sign as the authority (simulated)' : 'Sign with your wallet';
+  // The Demo snapshot is a recording: nothing is signed there.
+  const disabledReason = isSnapshotChain(useSelectedChainId()) ? SNAPSHOT_READ_ONLY : given;
   return (
     <span className="row">
       <button type="button" className="btn" disabled={busy || disabledReason !== undefined} onClick={onSign}>
