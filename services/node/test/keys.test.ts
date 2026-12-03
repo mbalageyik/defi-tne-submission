@@ -47,7 +47,7 @@ describe('provider keys', () => {
     const missing = keyFilePath(join(dir, 'missing'));
     assert.throws(() => loadProviderKey({ file: missing }), (e: unknown) => e instanceof ConfigError && /run `tne-node init`/.test(e.message) && e.message.includes(missing));
     assert.throws(() => loadProviderKey({ envKey: '0x1234', file: missing }), /TNE_PROVIDER_KEY must be a 32-byte hex private key/);
-    assert.throws(() => loadProviderKey({ devIndex: 99, file: missing }), /--dev-account must be 0–17/);
+    assert.throws(() => loadProviderKey({ devIndex: 99, file: missing }), /--dev-account must be 0–27/);
     const broken = join(dir, 'broken.json');
     writeFileSync(broken, '{"privateKey": "nope"}');
     assert.throws(() => loadProviderKey({ file: broken }), /holds no valid privateKey/);

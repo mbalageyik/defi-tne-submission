@@ -100,7 +100,7 @@ describe('tne-node CLI', () => {
       [['ask', '--series', 'one', '--price', '2', '--lots', '1'], /--series must be a series id/],
       [['ask', '--series', '1', '--price', 'cheap', '--lots', '1'], /--price/],
       [['ask', '--series', '1', '--price', '2', '--lots', '0'], /--lots must be between 1/],
-      [['status', '--dev-account', '99'], /--dev-account must be between 0 and 17/],
+      [['status', '--dev-account', '99'], /--dev-account must be between 0 and 27/],
       [['serve'], /serve needs --backend ollama\|openai\|mock \(or TNE_BACKEND\)/],
       [['serve', '--backend', 'mock', '--tok-per-sec', '0'], /--tok-per-sec must be a number/],
       [['serve', '--backend', 'mock', '--log-level', 'loud'], /log level|LOG_LEVEL|loud/],
