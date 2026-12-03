@@ -9,6 +9,9 @@ import {DeliveryOracle} from "../../contracts/oracle/DeliveryOracle.sol";
 import {AssuranceVault} from "../../contracts/vault/AssuranceVault.sol";
 import {ComputePriceIndex} from "../../contracts/index/ComputePriceIndex.sol";
 import {CommitmentDesk} from "../../contracts/desk/CommitmentDesk.sol";
+import {CapacityExchange} from "../../contracts/exchange/CapacityExchange.sol";
+import {SettlementKeeper} from "../../contracts/keeper/SettlementKeeper.sol";
+import {ExchangeParams, Source} from "../../contracts/interfaces/ICapacityExchange.sol";
 import {SaleMode} from "../../contracts/interfaces/ICommitmentDesk.sol";
 import {ICapacityToken, Series} from "../../contracts/interfaces/ICapacityToken.sol";
 import {DeliveryReport} from "../../contracts/interfaces/IDeliveryOracle.sol";
@@ -26,7 +29,7 @@ import {Roles} from "../../contracts/libraries/Roles.sol";
 ///           LISTER_ROLE on `token`, and MINTER_ROLE / DEFAULT_ADMIN_ROLE on `usdc` (it deploys it).
 ///         - `attestor1` holds ATTESTOR_ROLE on `registry` and is the only oracle attestor (threshold 1).
 ///         - Nobody holds MINTER_ROLE on `token` or LEVY_ROLE / COVER_ROLE on `vault`: those belong to
-///           CapacityExchange and are granted by the suite that deploys it.
+///           CapacityExchange and are granted by the suite that deploys it ({ExchangeFixtures} below).
 ///         - `index` (ComputePriceIndex, {INDEX_PERIOD} periods) and `desk` (CommitmentDesk, fees to
 ///           `treasury`) are deployed by {_deployCore} through {_deployIndex} and {_deployDesk}. {_wireDesk}
 ///           (called by {_wireRoles}) grants the desk RECORDER_ROLE on the index; on the desk, `attestor1`
@@ -413,5 +416,170 @@ abstract contract Fixtures is Test {
         usdc.approve(address(desk), escrow);
         desk.matchSlice(sliceId);
         vm.stopPrank();
+    }
+}
+
+/// @title ExchangeFixtures — {Fixtures} plus CapacityExchange and SettlementKeeper, wired as the deploy
+///        script wires them.
+/// @notice Extends the pipeline: {_deployCore} also runs {_deployExchange} (params from {_exchangeParams},
+///         the SPEC §3 defaults with the 1 h testnet grace) and {_deployKeeper}; {_wireRoles} also runs
+///         {_wireExchange}, which grants the exchange MINTER_ROLE on `token`, RECORDER_ROLE on `index`,
+///         LEVY_ROLE and COVER_ROLE on `vault`, and `admin` PAUSER_ROLE on the exchange. Suites that do not
+///         need the exchange keep inheriting {Fixtures} unchanged.
+abstract contract ExchangeFixtures is Fixtures {
+    /// @notice Order book, escrow, collateral, settlement and redemption.
+    CapacityExchange public exchange;
+    /// @notice Automation upkeep over `exchange`.
+    SettlementKeeper public keeper;
+
+    // ── Setup pipeline ──────────────────────────────────────────────────────────────────
+
+    function _deployCore() internal virtual override {
+        super._deployCore();
+        _deployExchange();
+        _deployKeeper();
+    }
+
+    function _deployExchange() internal virtual {
+        exchange =
+            new CapacityExchange(admin, usdc, token, registry, oracle, index, vault, treasury, _exchangeParams());
+    }
+
+    function _deployKeeper() internal virtual {
+        keeper = new SettlementKeeper(exchange, token);
+    }
+
+    /// @notice Parameters the exchange is deployed with (default {_defaultExchangeParams}).
+    function _exchangeParams() internal view virtual returns (ExchangeParams memory) {
+        return _defaultExchangeParams();
+    }
+
+    /// @notice SPEC §3 fee table: 600 / 300 / 50 bps fees with a 40 bps levy, collateral 20% Local / 10%
+    ///         DataCenter with $25 / $5,000 minimums, A = max(15% × P_spot, $0.25/M dTok), 1 h report grace.
+    function _defaultExchangeParams() internal pure returns (ExchangeParams memory) {
+        return ExchangeParams({
+            primaryBuyerFeeBps: 600,
+            primarySellerFeeBps: 300,
+            resaleFeeBps: 50,
+            levyBps: 40,
+            collateralBpsLocal: 2_000,
+            collateralBpsDataCenter: 1_000,
+            adderAlphaBps: 1_500,
+            adderFloor: 250_000,
+            reportGrace: 1 hours,
+            minCollateralLocal: 25e6,
+            minCollateralDataCenter: 5_000e6
+        });
+    }
+
+    function _wireRoles() internal virtual override {
+        super._wireRoles();
+        _wireExchange();
+    }
+
+    /// @notice The roles CapacityExchange needs (the deploy script grants the same set).
+    function _wireExchange() internal virtual {
+        vm.startPrank(admin);
+        token.grantRole(Roles.MINTER_ROLE, address(exchange));
+        index.grantRole(Roles.RECORDER_ROLE, address(exchange));
+        vault.grantRole(Roles.LEVY_ROLE, address(exchange));
+        vault.grantRole(Roles.COVER_ROLE, address(exchange));
+        exchange.grantRole(Roles.PAUSER_ROLE, admin);
+        vm.stopPrank();
+    }
+
+    function _labelContracts() internal virtual override {
+        super._labelContracts();
+        vm.label(address(exchange), "CapacityExchange");
+        vm.label(address(keeper), "SettlementKeeper");
+    }
+
+    // ── Accounts and money ──────────────────────────────────────────────────────────────
+
+    /// @notice A fresh registered provider, qualified at `grade` / `dataClass` in `region`.
+    function _newProvider(string memory name, ProviderKind kind, uint8 grade, uint8 region, uint8 dataClass)
+        internal
+        returns (address provider)
+    {
+        provider = makeAddr(name);
+        _registerAndQualify(provider, kind, grade, region, dataClass);
+    }
+
+    /// @notice Funds `seller` with `amount` and deposits it as collateral.
+    function _depositCollateral(address seller, uint256 amount) internal {
+        _fund(seller, amount);
+        vm.startPrank(seller);
+        usdc.approve(address(exchange), amount);
+        exchange.depositCollateral(amount);
+        vm.stopPrank();
+    }
+
+    /// @notice Funds `lp` and deposits `amount` into the Delivery Assurance Fund.
+    function _fundVault(address lp, uint256 amount) internal {
+        _fund(lp, amount);
+        vm.startPrank(lp);
+        usdc.approve(address(vault), amount);
+        vault.deposit(amount, lp);
+        vm.stopPrank();
+    }
+
+    /// @notice notional(price, lots, lotDTok of `seriesId`).
+    function _notional(uint256 seriesId, uint64 price, uint64 lots) internal view returns (uint256) {
+        return DGT.notional(price, lots, token.getSeries(seriesId).lotDTok);
+    }
+
+    // ── Orders and fills ────────────────────────────────────────────────────────────────
+
+    /// @notice Primary ask by `seller` (collateral must already be posted).
+    function _placeAsk(address seller, uint256 seriesId, uint64 price, uint64 lots) internal returns (uint256 orderId) {
+        vm.prank(seller);
+        orderId = exchange.placeAsk(seriesId, price, lots, Source.Primary);
+    }
+
+    /// @notice Resale ask by `holder`: approves the exchange for its units and escrows `lots` of them.
+    function _placeResaleAsk(address holder, uint256 seriesId, uint64 price, uint64 lots)
+        internal
+        returns (uint256 orderId)
+    {
+        vm.startPrank(holder);
+        token.setApprovalForAll(address(exchange), true);
+        orderId = exchange.placeAsk(seriesId, price, lots, Source.Resale);
+        vm.stopPrank();
+    }
+
+    /// @notice Bid by `buyer`, funded with exactly the lock (notional + primary buyer fee).
+    function _placeBid(address buyer, uint256 seriesId, uint64 price, uint64 lots) internal returns (uint256 orderId) {
+        uint256 n = _notional(seriesId, price, lots);
+        uint256 lock = n + DGT.bps(n, exchange.params().primaryBuyerFeeBps);
+        _fund(buyer, lock);
+        vm.startPrank(buyer);
+        usdc.approve(address(exchange), lock);
+        orderId = exchange.placeBid(seriesId, price, lots);
+        vm.stopPrank();
+    }
+
+    /// @notice `buyer` takes `lots` of `askId`, funded with exactly the quoted total (also its maxCost).
+    function _buy(address buyer, uint256 askId, uint64 lots) internal returns (uint256 total) {
+        (,, total) = exchange.quoteBuy(askId, lots);
+        _fund(buyer, total);
+        vm.startPrank(buyer);
+        usdc.approve(address(exchange), total);
+        exchange.buy(askId, lots, total);
+        vm.stopPrank();
+    }
+
+    /// @notice `seller` hits `bidId` for `lots` (Resale: approves the exchange for its units first).
+    function _sell(address seller, uint256 bidId, uint64 lots, Source source) internal {
+        vm.startPrank(seller);
+        if (source == Source.Resale) token.setApprovalForAll(address(exchange), true);
+        exchange.sell(bidId, lots, source);
+        vm.stopPrank();
+    }
+
+    // ── Settlement ──────────────────────────────────────────────────────────────────────
+
+    /// @notice Submits the attestor-signed report for (`seriesId`, `seller`) (the window must have ended).
+    function _report(uint256 seriesId, address seller, uint16 deliveredBps, uint64 spotPrice) internal {
+        _submitReport(_buildReport(seriesId, seller, deliveredBps, spotPrice));
     }
 }
