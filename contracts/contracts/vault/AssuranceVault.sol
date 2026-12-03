@@ -25,11 +25,15 @@ import {Roles} from "../libraries/Roles.sol";
 ///         transaction to shrink the cap): {requestExit} opens a window [request + exitCooldown,
 ///         request + exitCooldown + exitWindow), and withdraw / redeem are possible only inside it
 ///         (maxWithdraw and maxRedeem are 0 outside it, so ERC-4626 reverts ERC4626ExceededMaxWithdraw /
-///         ERC4626ExceededMaxRedeem). The window is fixed when it is requested; receiving shares (deposit,
-///         mint or transfer) cancels a pending request of the receiver, so fresh shares always wait a full
-///         cooldown. Shares in cooldown keep bearing cover paid in the meantime. Governance must keep
-///         exitCooldown above the exchange's report grace plus settlement latency (defaults: 1 day for a
-///         1 h testnet grace). Residual: an LP that requested earlier can still leave inside its window.
+///         ERC4626ExceededMaxRedeem). The window is fixed when it is requested, and the request covers
+///         the shares the owner held then: every share that leaves the account afterwards (transfer,
+///         withdraw, redeem) lowers that amount, and shares that arrive (deposit, mint, transfer) neither
+///         join it nor cancel it (security review C21: cancelling on arrival let anyone block an LP's exit
+///         with one share). Inside the window at most the covered shares can leave, so fresh shares always
+///         wait a full cooldown under a request of their own. Shares in cooldown keep bearing cover paid in
+///         the meantime. Governance must keep exitCooldown above the exchange's report grace plus
+///         settlement latency (defaults: 1 day for a 1 h testnet grace). Residual: an LP that requested
+///         earlier can still leave inside its window.
 /// @dev Uses OpenZeppelin's virtual-offset protection with `_decimalsOffset() = 6` (share decimals =
 ///      asset decimals + 6) against first-depositor inflation. Every path that moves tokens is
 ///      `nonReentrant`. The constructor grants DEFAULT_ADMIN_ROLE and GOVERNOR_ROLE to `admin`;
@@ -81,19 +85,20 @@ contract AssuranceVault is IAssuranceVault, ERC4626, AccessControl, ReentrancyGu
         uint248 amount; // amount paid for it (may be 0 when the fund was empty)
     }
 
-    /// @dev An owner's pending exit window, fixed at request time; all zero when none.
+    /// @dev An owner's exit request, fixed at request time except `shares`, which every share leaving the
+    ///      account lowers; all zero when none.
     struct Exit {
         uint64 opensAt;
         uint64 closesAt;
+        uint256 shares;
     }
 
     mapping(bytes32 claimId => Claim) private _claims;
     mapping(address owner => Exit) private _exits;
 
-    /// @notice `owner` may withdraw or redeem in [opensAt, closesAt).
+    /// @notice `owner` may withdraw or redeem in [opensAt, closesAt), at most the shares it held at the
+    ///         request less those that leave the account before ({exitSharesOf}).
     event ExitRequested(address indexed owner, uint64 opensAt, uint64 closesAt);
-    /// @notice `owner` received shares, which cancelled its pending exit request.
-    event ExitCancelled(address indexed owner);
     event ExitParamsUpdated(uint64 cooldown, uint64 window);
 
     error ZeroAddress();
@@ -117,29 +122,38 @@ contract AssuranceVault is IAssuranceVault, ERC4626, AccessControl, ReentrancyGu
 
     // ── Exits (two-step) ────────────────────────────────────────────────────────────────
 
-    /// @notice Starts the caller's exit: withdraw and redeem for its shares open after exitCooldown, for
-    ///         exitWindow. A new request replaces a pending one (and closes an open window).
+    /// @notice Starts the caller's exit for every share it holds now: withdraw and redeem of those shares
+    ///         open after exitCooldown, for exitWindow. Shares received later are not covered; they need a
+    ///         new request, which replaces a pending one (and closes an open window).
     function requestExit() external {
         uint64 opensAt = uint64(block.timestamp) + exitCooldown;
         uint64 closesAt = opensAt + exitWindow;
-        _exits[msg.sender] = Exit(opensAt, closesAt);
+        _exits[msg.sender] = Exit(opensAt, closesAt, balanceOf(msg.sender));
         emit ExitRequested(msg.sender, opensAt, closesAt);
     }
 
-    /// @notice The exit window of `owner` ([opensAt, closesAt)), all zero without a pending request.
+    /// @notice The exit window of `owner` ([opensAt, closesAt)), all zero without a request.
     function exitWindowOf(address owner) external view returns (uint64 opensAt, uint64 closesAt) {
-        Exit memory e = _exits[owner];
+        Exit storage e = _exits[owner];
         return (e.opensAt, e.closesAt);
     }
 
-    /// @notice 0 outside the owner's exit window, else the ERC-4626 maximum.
-    function maxWithdraw(address owner) public view override returns (uint256) {
-        return _exitOpen(owner) ? super.maxWithdraw(owner) : 0;
+    /// @notice The shares `owner`'s exit request still covers: its balance at the request less every share
+    ///         that has left the account since (0 without a request). At most these leave in its window.
+    function exitSharesOf(address owner) external view returns (uint256) {
+        return _exits[owner].shares;
     }
 
-    /// @notice 0 outside the owner's exit window, else the ERC-4626 maximum.
+    /// @notice 0 outside the owner's exit window, else the value of {maxRedeem} (rounded down).
+    function maxWithdraw(address owner) public view override returns (uint256) {
+        return _convertToAssets(maxRedeem(owner), Math.Rounding.Floor);
+    }
+
+    /// @notice 0 outside the owner's exit window, else the shares its request still covers.
     function maxRedeem(address owner) public view override returns (uint256) {
-        return _exitOpen(owner) ? super.maxRedeem(owner) : 0;
+        Exit storage e = _exits[owner];
+        if (block.timestamp < e.opensAt || block.timestamp >= e.closesAt) return 0;
+        return Math.min(e.shares, balanceOf(owner));
     }
 
     // ── Inflows / outflows ──────────────────────────────────────────────────────────────
@@ -238,18 +252,16 @@ contract AssuranceVault is IAssuranceVault, ERC4626, AccessControl, ReentrancyGu
         super._withdraw(caller, receiver, owner, assets, shares);
     }
 
-    /// @dev Every share movement: shares arriving at an account cancel its pending exit request.
+    /// @dev Every share movement. Shares leaving an account lower what its exit request covers (to no less
+    ///      than 0), so the covered amount never exceeds the balance and a window lets out at most the shares
+    ///      held at the request. Arriving shares leave the receiver's request untouched (security review C21).
     function _update(address from, address to, uint256 value) internal override {
-        if (to != address(0) && value != 0 && _exits[to].closesAt != 0) {
-            delete _exits[to];
-            emit ExitCancelled(to);
+        if (from != address(0) && value != 0) {
+            Exit storage e = _exits[from];
+            uint256 covered = e.shares;
+            if (covered != 0) e.shares = covered > value ? covered - value : 0;
         }
         super._update(from, to, value);
-    }
-
-    function _exitOpen(address owner) private view returns (bool) {
-        Exit memory e = _exits[owner];
-        return block.timestamp >= e.opensAt && block.timestamp < e.closesAt;
     }
 
     function _setCaps(uint256 capAbsolute_, uint16 capBps_) private {
