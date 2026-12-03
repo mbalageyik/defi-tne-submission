@@ -56,8 +56,8 @@ import {
 /**
  * End-to-end checks of the contract scripts on Hardhat's in-process network: the deployAll wiring
  * (SPEC §4), a capacity series from purchase to redemption with exact balances, a Commitment Desk slice
- * from intake to Printed, fuji-keeper passes against a gateway stub, and the SPEC §9 seed (full, live
- * and multichain-local).
+ * from intake to Printed, settlement upkeep and index publication, fuji-keeper passes against a gateway
+ * stub, the SPEC §9 seed (full, live and multichain-local) and the deploy configuration.
  */
 
 const HOUR = 3_600n;
