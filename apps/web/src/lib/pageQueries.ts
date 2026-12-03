@@ -10,7 +10,7 @@ import { loadVault } from './assurance.js';
 import { observeHead } from './clock.js';
 import { loadDesk, loadSliceDetail, SliceNotFoundError } from './desk.js';
 import { fetchKeeperStatus, fetchKeeperTime } from './devtools.js';
-import { appEnv, gatewayUrlFor } from './env.js';
+import { appEnv } from './env.js';
 import { fetchModels, fetchProviders, fetchUsage } from './gateway.js';
 import { IndexKeyNotFoundError, loadIndexKeys, loadKeyDetail } from './indexData.js';
 import { loadNetworkLive } from './networkInfo.js';
@@ -18,10 +18,11 @@ import type { DeployedProtocol } from './protocol.js';
 import { loadProviderConsole } from './provide.js';
 import { refreshMs, useClient } from './queries.js';
 import { untilFailure, useKeeperService } from './services.js';
+import { gatewayBaseFor } from './snapshot.js';
 import { loadHoldings } from './use.js';
 
-/** The gateway this page talks to on `chainId` (configured, or the local default on local chains), or null. */
-export const gatewayBase = (chainId: number): string | null => gatewayUrlFor(appEnv, isLocalChain(chainId));
+/** The gateway this page reads on `chainId` (configured, the local default on local chains, the Demo snapshot's recording), or null. */
+export const gatewayBase = (chainId: number): string | null => gatewayBaseFor(chainId);
 
 export function useProviderConsole(protocol: DeployedProtocol, account: Address | undefined) {
   const client = useClient(protocol.chainId);

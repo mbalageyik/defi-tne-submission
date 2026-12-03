@@ -1,10 +1,12 @@
 /**
  * Chain time per network (docs/DESIGN.md §4: the chain's clock, not the browser's). One @tne/sdk
  * ChainClock per chain, fed by every block the loaders read, so a fast-forwarded local devnet moves
- * the app's "now" with it; `useChainNow` re-renders on a coarse tick for countdowns.
+ * the app's "now" with it; `useChainNow` re-renders on a coarse tick for countdowns. The Demo
+ * snapshot's clock stands still at its recorded chain time (lib/snapshot.ts).
  */
 import { useEffect, useState } from 'react';
 import { ChainClock } from '@tne/sdk';
+import { isSnapshotChain, snapshotNowMs } from './snapshot.js';
 
 const clocks = new Map<number, ChainClock>();
 const heads = new Map<number, bigint>();
@@ -16,6 +18,7 @@ export function chainClock(chainId: number): ChainClock {
     clock = new ChainClock({
       readLatestTimestamp: async () => clock?.latestBlockTimestamp ?? BigInt(Math.floor(Date.now() / 1000)),
       refreshMs: Number.MAX_SAFE_INTEGER,
+      ...(isSnapshotChain(chainId) ? { wallNowMs: () => snapshotNowMs() ?? Date.now() } : {}),
     });
     clocks.set(chainId, clock);
   }

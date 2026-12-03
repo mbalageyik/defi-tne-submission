@@ -15,7 +15,6 @@ import {
   decodeProviderMetadata,
   indexKey,
   instrumentId,
-  isLocalChain,
   seriesTicker,
   sliceIndexKey,
   type ExchangeParams,
@@ -29,6 +28,7 @@ import { blockTimestamps, readLogs, type EventLog } from './logs.js';
 import { compareSeries, isOpenPhase, seriesPhase, type SellerSettlementState, type SeriesPhase } from './seriesState.js';
 import { demoAccountOf } from './demoAccounts.js';
 import type { DeployedProtocol } from './protocol.js';
+import { isDemoChain } from './snapshot.js';
 
 // ── Shared shapes ─────────────────────────────────────────────────────────────────────────────
 
@@ -517,12 +517,12 @@ export async function loadProviders(client: PublicClient, protocol: DeployedProt
 }
 
 /**
- * Display names by lowercase address: registry metadata names first, then (local chains only) the
- * seed's demo names. Everything else renders as a short address.
+ * Display names by lowercase address: registry metadata names first, then (local chains and the Demo
+ * snapshot of one) the seed's demo names. Everything else renders as a short address.
  */
 export function nameBook(chainId: number, providers: readonly ProviderRecord[]): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
-  if (isLocalChain(chainId)) {
+  if (isDemoChain(chainId)) {
     for (const p of providers) {
       const demo = demoAccountOf(p.address);
       if (demo) names.set(p.address.toLowerCase(), demo.name);
@@ -532,9 +532,9 @@ export function nameBook(chainId: number, providers: readonly ProviderRecord[]):
   return names;
 }
 
-/** The display name of `address`: provider metadata, demo account (local chains), or undefined. */
+/** The display name of `address`: provider metadata, demo account (local chains, the Demo snapshot), or undefined. */
 export function nameOf(names: ReadonlyMap<string, string>, chainId: number, address: string): string | undefined {
-  return names.get(address.toLowerCase()) ?? (isLocalChain(chainId) ? demoAccountOf(address)?.name : undefined);
+  return names.get(address.toLowerCase()) ?? (isDemoChain(chainId) ? demoAccountOf(address)?.name : undefined);
 }
 
 // ── Assurance fund (Overview) ───────────────────────────────────────────────────────────────────

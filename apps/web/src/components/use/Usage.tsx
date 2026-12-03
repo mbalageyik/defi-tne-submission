@@ -12,6 +12,7 @@ import { DEFAULT_GATEWAY_URL } from '../../lib/env.js';
 import { gatewayBase, useGatewayUsage } from '../../lib/pageQueries.js';
 import { useGatewayStatus } from '../../lib/services.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { liveGatewayBase } from '../../lib/snapshot.js';
 import { quickstart } from '../../lib/use.js';
 import { CodeBlock } from '../CodeBlock.js';
 import { DataTable, type Column } from '../DataTable.js';
@@ -32,7 +33,7 @@ export const LOCAL_GATEWAY_NOTE = 'These point at the local gateway that pnpm de
 
 export function Quickstart({ chainId, seriesId }: { readonly chainId: number; readonly seriesId: bigint | undefined }) {
   const [lang, setLang] = useState<Lang>('curl');
-  const configured = gatewayBase(chainId);
+  const configured = liveGatewayBase(chainId);
   // Without a gateway for this network, the snippets still show the API: against the local stack's.
   const base = configured ?? DEFAULT_GATEWAY_URL;
   const q = quickstart(base, seriesId);

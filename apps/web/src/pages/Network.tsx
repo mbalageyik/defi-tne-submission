@@ -16,6 +16,7 @@ import { countText, provenanceText, timeText } from '../lib/format.js';
 import { feedRows, MODE_TEXT, type ContractRow } from '../lib/networkInfo.js';
 import { useNetworkLive } from '../lib/pageQueries.js';
 import { useProtocol } from '../lib/protocol.js';
+import { isSnapshotChain } from '../lib/snapshot.js';
 import { CopyButton } from '../components/CopyButton.js';
 
 export function NetworkPage() {
@@ -85,6 +86,7 @@ function NetworkView() {
             Chain
           </h2>
           {isLocalChain(chainId) ? <StatusChip tone="neutral" variant="dashed" label="Local devnet" title="test tokens, no value" /> : null}
+          {isSnapshotChain(chainId) ? <StatusChip tone="neutral" variant="dashed" label="Recorded snapshot" title="a read-only recording of a local run" /> : null}
         </div>
         {live.isError ? (
           <ErrorState label={`Cannot reach ${protocol.network.name} (${chainId})`} error={live.error} onRetry={() => void live.refetch()} />
@@ -128,7 +130,7 @@ function NetworkView() {
             <dt>Index period</dt>
             <dd>{deployment ? paramsText(deployment.params) : '—'}</dd>
             <dt>Wallet</dt>
-            <dd>{chain ? <AddNetworkButton chain={chain} /> : '—'}</dd>
+            <dd>{isSnapshotChain(chainId) ? 'none: a read-only recording' : chain ? <AddNetworkButton chain={chain} /> : '—'}</dd>
           </dl>
         </div>
         {l ? <p className="caption">{provenanceText({ chainId, block: l.head.number, at: l.head.timestamp })}</p> : null}

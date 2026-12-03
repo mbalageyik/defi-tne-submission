@@ -4,11 +4,12 @@
  * (permissionless: the report is in, or end + reportGrace has passed), the gateway's provisional
  * measurement where one runs, and redemption for the connected holder once the series is finalized.
  */
-import { capacityExchangeAbi, isLocalChain, redeemPayout } from '@tne/sdk';
+import { capacityExchangeAbi, redeemPayout } from '@tne/sdk';
 import { useChainNow } from '../../lib/clock.js';
 import { bpsText, clockText, countText, lotsText, moneyText, provenanceText, timeCell } from '../../lib/format.js';
 import { nameOf, type SellerRecord, type SeriesDetail } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { isDemoChain } from '../../lib/snapshot.js';
 import { useGatewayDelivery, useTokenSymbol } from '../../lib/queries.js';
 import { useGatewayStatus } from '../../lib/services.js';
 import { graceEndsAt, settleAvailability } from '../../lib/seriesState.js';
@@ -36,7 +37,7 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
   const now = clock > detail.now ? clock : detail.now;
   const { series, book, params } = detail;
   const graceEnd = graceEndsAt(series.end, params.reportGrace);
-  const measuring = isLocalChain(protocol.chainId) && now >= series.start && !book.finalized && book.sellerCount > 0;
+  const measuring = isDemoChain(protocol.chainId) && now >= series.start && !book.finalized && book.sellerCount > 0;
   const gatewayStatus = useGatewayStatus(protocol.chainId);
   const symbol = useTokenSymbol(protocol);
   const gateway = useGatewayDelivery(protocol, detail.id, measuring && gatewayStatus.state === 'up');

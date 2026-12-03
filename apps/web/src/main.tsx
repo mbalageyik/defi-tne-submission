@@ -9,7 +9,9 @@ import { HashRouter } from 'react-router-dom';
 import { WagmiProvider } from 'wagmi';
 import { App } from './App.js';
 import { ToastProvider } from './components/Toast.js';
+import { getSelectedChainId } from './lib/network.js';
 import { createQueryClient } from './lib/queryClient.js';
+import { prepareSnapshot } from './lib/snapshot.js';
 import { applyTheme, readTheme } from './lib/theme.js';
 import { wagmiConfig } from './lib/wagmi.js';
 import './styles/tokens.css';
@@ -23,6 +25,9 @@ const queryClient = createQueryClient();
 
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root element');
+
+// The Demo snapshot's manifest and deployment (two small files) before the first render, when it is the network shown.
+await prepareSnapshot(getSelectedChainId());
 
 createRoot(root).render(
   <StrictMode>

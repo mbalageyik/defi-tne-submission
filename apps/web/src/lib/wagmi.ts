@@ -5,13 +5,15 @@
  * the demo-accounts connector over the Hardhat node's default accounts (the node holds their keys).
  *
  * Reads batch into JSON-RPC batches on local chains (a Hardhat node has no Multicall3) and into
- * Multicall3 on Fuji.
+ * Multicall3 on Fuji. The Demo snapshot reads from its recording (lib/snapshot.ts), where the demo
+ * accounts connector views as a seed account without signing anything.
  */
 import { createClient, http } from 'viem';
 import { createConfig, createStorage, injected, noopStorage } from 'wagmi';
 import { FUJI_CHAIN_ID, isLocalChain } from '@tne/sdk';
 import { CHAINS } from './chains.js';
 import { demoAccounts } from './demoAccounts.js';
+import { isSnapshotChain, snapshotTransport } from './snapshot.js';
 
 const storage = createStorage({
   key: 'tne.wagmi',
@@ -24,6 +26,7 @@ export const wagmiConfig = createConfig({
   multiInjectedProviderDiscovery: true,
   storage,
   client({ chain }) {
+    if (isSnapshotChain(chain.id)) return createClient({ chain, transport: snapshotTransport(), pollingInterval: 4_000, cacheTime: 2_000 });
     const local = isLocalChain(chain.id);
     return createClient({
       chain,

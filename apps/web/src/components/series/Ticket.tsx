@@ -14,6 +14,7 @@ import { allowanceText, bpsText, countText, lotsText, moneyText, priceText } fro
 import { parseDecimalInput, parseIntegerInput } from '../../lib/input.js';
 import { nameOf, type SeriesDetail } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { isDemoChain, isSnapshotChain } from '../../lib/snapshot.js';
 import { planBuy, planPlaceAsk, planPlaceBid, planSell, type TicketDecision, type TicketEnv } from '../../lib/ticket.js';
 import type { TxPlan, TxStep } from '../../lib/tx.js';
 import { useActAs } from '../../lib/useActAs.js';
@@ -187,14 +188,18 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
       <div className="ticket__body">
         {!address ? (
           <div className="stack">
-            <div className="reason">Connect a wallet to trade{isLocalChain(protocol.chainId) ? ', or act as a seed account:' : '.'}</div>
-            {isLocalChain(protocol.chainId) ? (
+            <div className="reason">
+              {isSnapshotChain(protocol.chainId)
+                ? 'A read-only recording: view it as a seed account to see their side of the ticket.'
+                : `Connect a wallet to trade${isLocalChain(protocol.chainId) ? ', or act as a seed account:' : '.'}`}
+            </div>
+            {isDemoChain(protocol.chainId) ? (
               <div className="row">
                 <button type="button" className="btn btn--small" onClick={() => void actAs(13)}>
-                  Indie developer · buyer
+                  {isSnapshotChain(protocol.chainId) ? 'View as ' : ''}Indie developer · buyer
                 </button>
                 <button type="button" className="btn btn--small" onClick={() => void actAs(5)}>
-                  Brightwater DC · provider
+                  {isSnapshotChain(protocol.chainId) ? 'View as ' : ''}Brightwater DC · provider
                 </button>
               </div>
             ) : null}

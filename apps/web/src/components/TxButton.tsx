@@ -1,9 +1,11 @@
 /**
  * Runs a transaction plan (lib/tx.ts) and says where it is: "Confirm in wallet…", then "Pending…".
- * Disabled with a visible reason, never silently grey (docs/DESIGN.md §5).
+ * Disabled with a visible reason, never silently grey (docs/DESIGN.md §5); on the Demo snapshot, the
+ * reason is that it is a read-only recording.
  */
 import { useAccount } from 'wagmi';
 import type { DeployedProtocol } from '../lib/protocol.js';
+import { isSnapshotChain, SNAPSHOT_READ_ONLY, SNAPSHOT_READ_ONLY_SHORT } from '../lib/snapshot.js';
 import { useTx, type TxPlan } from '../lib/tx.js';
 
 export interface TxButtonProps {
@@ -24,7 +26,8 @@ export interface TxButtonProps {
 export function TxButton({ protocol, plan, label, reason, variant = 'primary', small, block, note, onDone }: TxButtonProps) {
   const { address } = useAccount();
   const tx = useTx(protocol);
-  const why = reason ?? (address ? (plan ? undefined : 'Nothing to send') : 'Connect a wallet');
+  const readOnly = isSnapshotChain(protocol.chainId);
+  const why = readOnly ? (small ? SNAPSHOT_READ_ONLY_SHORT : SNAPSHOT_READ_ONLY) : (reason ?? (address ? (plan ? undefined : 'Nothing to send') : 'Connect a wallet'));
   const disabled = tx.busy || why !== undefined || plan === null;
   let text = label;
   if (tx.phase.kind === 'switching') text = 'Switch network in wallet…';
@@ -45,6 +48,7 @@ export function TxButton({ protocol, plan, label, reason, variant = 'primary', s
         type="button"
         className={cls}
         disabled={disabled}
+        title={readOnly ? SNAPSHOT_READ_ONLY : undefined}
         aria-busy={tx.busy || undefined}
         onClick={async () => {
           if (!plan) return;

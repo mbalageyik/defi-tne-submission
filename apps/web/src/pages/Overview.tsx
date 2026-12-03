@@ -25,6 +25,7 @@ import { useSelectedChainId } from '../lib/network.js';
 import type { IndexPointData, IndexTile } from '../lib/market.js';
 import { keyHref } from '../lib/routes.js';
 import { useFund, useHead, useIndexTiles, useMarket, useProviders, useTokenSymbol } from '../lib/queries.js';
+import { isDemoChain, isSnapshotChain } from '../lib/snapshot.js';
 import { useActAs } from '../lib/useActAs.js';
 
 export function OverviewPage() {
@@ -51,9 +52,11 @@ export function OverviewPage() {
           Read the index
         </Link>
         <span className="reason">
-          {local
-            ? 'Local devnet: no wallet needed, act as a demo account from the header or the table at the end of this page.'
-            : 'Test network: connect a browser wallet; every balance is a test token with no value.'}
+          {isSnapshotChain(chainId)
+            ? 'Demo snapshot: a read-only recording of a local run. View it as a demo account from the header or the table at the end of this page.'
+            : local
+              ? 'Local devnet: no wallet needed, act as a demo account from the header or the table at the end of this page.'
+              : 'Test network: connect a browser wallet; every balance is a test token with no value.'}
         </span>
       </div>
       <Glossary terms={['dgt', 'dtok', 'lot', 'imbalance']} />
@@ -299,7 +302,8 @@ const ROLES: readonly RoleRow[] = [
 
 function WhereToStart() {
   const chainId = useSelectedChainId();
-  const local = isLocalChain(chainId);
+  const local = isDemoChain(chainId);
+  const snapshot = isSnapshotChain(chainId);
   const actAs = useActAs();
   const columns: Column<RoleRow>[] = [
     { key: 'role', header: 'Role', primary: true, render: (r) => r.role },
@@ -314,7 +318,7 @@ function WhereToStart() {
   if (local) {
     columns.push({
       key: 'demo',
-      header: 'Act as (local devnet)',
+      header: snapshot ? 'View as (read-only)' : 'Act as (local devnet)',
       nowrap: true,
       render: (r) =>
         r.demo === null ? (
@@ -332,7 +336,11 @@ function WhereToStart() {
         <h2 className="label" id="start-head">
           Where to start
         </h2>
-        {local ? <span className="section__note">Demo accounts are the seed's fictional participants; the local node holds their keys.</span> : null}
+        {local ? (
+          <span className="section__note">
+            {snapshot ? "Demo accounts are the seed's fictional participants; the recording shows what each one held." : "Demo accounts are the seed's fictional participants; the local node holds their keys."}
+          </span>
+        ) : null}
       </div>
       <DataTable columns={columns} rows={ROLES} rowKey={(r) => r.role} label="Where to start" />
     </section>

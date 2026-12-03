@@ -6,13 +6,17 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAccount } from 'wagmi';
+import { useSelectedChainId } from '../lib/network.js';
 import { useProtocol } from '../lib/protocol.js';
+import { isSnapshotChain } from '../lib/snapshot.js';
 import { useDisclosure } from '../lib/useDisclosure.js';
 import { AccountControl } from './AccountControl.js';
 import { Footer } from './Footer.js';
 import { FastForward } from './HeaderActions.js';
 import { Logo } from './Logo.js';
 import { NetworkSelector } from './NetworkSelector.js';
+import { SnapshotBanner } from './SnapshotBanner.js';
+import { ViewAsControl } from './ViewAs.js';
 import { SwitchNetworkButton } from './Wallet.js';
 
 export const NAV: readonly { readonly to: string; readonly label: string }[] = [
@@ -48,7 +52,7 @@ function Tools() {
     <>
       <NetworkSelector />
       <SwitchNetworkButton />
-      {protocol.status === 'deployed' && isConnected ? (
+      {protocol.status === 'deployed' && isConnected && !isSnapshotChain(protocol.chainId) ? (
         <Suspense fallback={null}>
           <FaucetButton protocol={protocol} />
         </Suspense>
@@ -59,6 +63,7 @@ function Tools() {
 }
 
 export function AppShell({ children }: { readonly children: ReactNode }) {
+  const chainId = useSelectedChainId();
   const menu = useDisclosure<HTMLDivElement>();
   const location = useLocation();
   const { close } = menu;
@@ -75,7 +80,7 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
             <span className="only-wide row">
               <Tools />
             </span>
-            <AccountControl />
+            {isSnapshotChain(chainId) ? <ViewAsControl /> : <AccountControl />}
             <div className="menu only-narrow" ref={menu.ref}>
               <button type="button" className="btn" aria-haspopup="true" aria-expanded={menu.open} onClick={menu.toggle}>
                 Menu
@@ -98,6 +103,7 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
           <NavLinks />
         </nav>
       </header>
+      <SnapshotBanner />
       <main id="main" tabIndex={-1}>
         {children}
       </main>

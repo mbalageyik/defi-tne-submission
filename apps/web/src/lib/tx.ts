@@ -16,6 +16,7 @@ import { observeHead } from './clock.js';
 import { explainError } from './errors.js';
 import { countText } from './format.js';
 import type { DeployedProtocol } from './protocol.js';
+import { isSnapshotChain, SNAPSHOT_READ_ONLY } from './snapshotReplay.js';
 import { wagmiConfig } from './wagmi.js';
 
 export interface WriteRequest {
@@ -87,6 +88,10 @@ export interface TxDeps {
  */
 export async function executePlan(plan: TxPlan, deps: TxDeps): Promise<boolean> {
   const { account, chainId, toasts } = deps;
+  if (isSnapshotChain(chainId)) {
+    toasts.push({ kind: 'error', title: SNAPSHOT_READ_ONLY });
+    return false;
+  }
   if (!account) {
     toasts.push({ kind: 'error', title: 'Connect a wallet first' });
     return false;

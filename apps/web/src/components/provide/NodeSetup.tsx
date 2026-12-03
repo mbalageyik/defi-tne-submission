@@ -5,7 +5,6 @@
  * with probe results (GET /v1/providers).
  */
 import type { Address } from 'viem';
-import { isLocalChain } from '@tne/sdk';
 import { rpcUrlOf } from '../../lib/chains.js';
 import { demoAccountOf } from '../../lib/demoAccounts.js';
 import { DEFAULT_GATEWAY_URL } from '../../lib/env.js';
@@ -14,6 +13,7 @@ import { measurementOf, nodeSocketUrl, type GatewayNode, type GatewaySeller, typ
 import { gatewayBase, useGatewayProviders } from '../../lib/pageQueries.js';
 import { useGatewayStatus } from '../../lib/services.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { isDemoChain, isSnapshotChain, liveGatewayBase } from '../../lib/snapshot.js';
 import { NODE_BACKENDS, nodeCommands, type NodeBackend, type RegistrationForm } from '../../lib/provide.js';
 import { CodeBlock } from '../CodeBlock.js';
 import { DataTable, type Column } from '../DataTable.js';
@@ -33,8 +33,9 @@ export interface NodeSetupProps {
 
 /** The commands to run, in order, for the chosen backend. */
 export function NodeSetup({ protocol, account, form, backend, onBackend, registered }: NodeSetupProps) {
-  const base = gatewayBase(protocol.chainId);
-  const local = isLocalChain(protocol.chainId);
+  // The Demo snapshot only replays a gateway: the commands point at the local stack's.
+  const base = liveGatewayBase(protocol.chainId);
+  const local = isDemoChain(protocol.chainId);
   const demo = local ? demoAccountOf(account) : undefined;
   const blocks = nodeCommands({
     backend,
@@ -46,7 +47,7 @@ export function NodeSetup({ protocol, account, form, backend, onBackend, registe
     digest: form.digest,
     hardware: form.hardware,
     gatewaySocket: nodeSocketUrl(base ?? DEFAULT_GATEWAY_URL),
-    rpcUrl: rpcUrlOf(protocol.chainId) ?? 'http://127.0.0.1:8545',
+    rpcUrl: (isSnapshotChain(protocol.chainId) ? undefined : rpcUrlOf(protocol.chainId)) ?? 'http://127.0.0.1:8545',
     devAccount: demo?.index,
     registered,
   });

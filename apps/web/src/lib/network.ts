@@ -1,19 +1,23 @@
 /**
  * The network the app reads from: the visitor's pick (persisted), else `?chain=` in the URL, else the
- * build default. Independent of the wallet's chain: reads follow this selection, and a write asks the
- * wallet to switch first. A tiny external store so components subscribe without a provider.
+ * build default (lib/snapshot.ts defaultNetwork). Independent of the wallet's chain: reads follow this
+ * selection, and a write asks the wallet to switch first. A tiny external store so components subscribe
+ * without a provider.
  */
 import { useSyncExternalStore } from 'react';
+import { listDeployments } from '@tne/sdk';
 import { CHAINS } from './chains.js';
 import { appEnv } from './env.js';
+import { defaultNetwork, SNAPSHOT_CHAIN_ID } from './snapshot.js';
 
 const KEY = 'tne.chainId';
 const listeners = new Set<() => void>();
 
 const known = (id: number): boolean => CHAINS.some((c) => c.id === id);
 
-/** `?chain=43113` in the hash route (#/series/3?chain=43113) or the query string. */
+/** `?chain=43113` (or `?chain=snapshot`) in the hash route (#/series/3?chain=43113) or the query string. */
 export function chainFromUrl(href: string): number | undefined {
+  if (/[?&]chain=snapshot(?![\w-])/.test(href)) return SNAPSHOT_CHAIN_ID;
   const m = /[?&]chain=(\d+)/.exec(href);
   if (!m) return undefined;
   const id = Number(m[1]);
@@ -29,7 +33,8 @@ function initialChainId(): number {
   } catch {
     // no storage: fall through to the build default
   }
-  return known(appEnv.defaultChainId) ? appEnv.defaultChainId : CHAINS[0].id;
+  const fallback = defaultNetwork(appEnv.defaultChainId, listDeployments());
+  return known(fallback) ? fallback : CHAINS[0].id;
 }
 
 let selected = initialChainId();

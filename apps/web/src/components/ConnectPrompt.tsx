@@ -1,13 +1,16 @@
 /**
  * The wallet state of docs/DESIGN.md §7 for whole panels: "Connect a wallet to …"; on the local devnet
  * buttons that act as the seed accounts that fit the page (names are fictional); on a public network
- * the browser wallets to connect, "Add the network" and where test funds come from.
+ * the browser wallets to connect, "Add the network" and where test funds come from; on the Demo
+ * snapshot, the same seed accounts to view as (read-only, components/ViewAs.tsx).
  */
 import { isLocalChain } from '@tne/sdk';
 import { networkInfo } from '../lib/chains.js';
 import { demoAccountAt, shortDemoName } from '../lib/demoAccounts.js';
+import { isSnapshotChain } from '../lib/snapshot.js';
 import { injectedWallet } from '../lib/walletChain.js';
 import { useActAs } from '../lib/useActAs.js';
+import { ViewAsPrompt } from './ViewAs.js';
 import { AddNetworkButton, chainOf, TestFunds, WalletButtons } from './Wallet.js';
 
 const ROLE_WORD: Readonly<Record<string, string>> = {
@@ -25,6 +28,7 @@ export function ConnectPrompt({ chainId, purpose, accounts }: { readonly chainId
   const actAs = useActAs();
   const local = isLocalChain(chainId);
   const chain = chainOf(chainId);
+  if (isSnapshotChain(chainId)) return <ViewAsPrompt accounts={accounts} />;
   if (!local) {
     // Public network: a browser wallet on this chain, with test funds.
     return (

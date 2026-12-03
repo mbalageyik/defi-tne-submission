@@ -3,16 +3,26 @@
  * function so tests can feed it any environment; `appEnv` is the parsed build environment.
  */
 import { FUJI_CHAIN_ID, LOCALHOST_CHAIN_ID, TNE_L1_CHAIN_ID, isSupportedChainId } from '@tne/sdk';
+import { SNAPSHOT_CHAIN_ID } from './snapshotReplay.js';
 
 export interface AppEnv {
-  /** Network shown on first visit (until the visitor picks another). */
-  readonly defaultChainId: number;
+  /**
+   * Network shown on first visit (until the visitor picks another): VITE_DEFAULT_CHAIN_ID, else the local
+   * devnet on the dev server, else null in a production build: Fuji when the build carries a Fuji
+   * deployment, otherwise the Demo snapshot (lib/snapshot.ts defaultNetwork).
+   */
+  readonly defaultChainId: number | null;
   /** RPC URL per chain id; chains without an entry use their built-in default. */
   readonly rpcUrls: Readonly<Record<number, string>>;
   /** Gateway base URL set at build time, or null (then local chains use DEFAULT_GATEWAY_URL). */
   readonly gatewayUrl: string | null;
   /** Keeper dev server base URL (fast-forward on local chains). */
   readonly keeperUrl: string;
+  /**
+   * Recording builds only (apps/web/scripts/record-snapshot.ts): the Demo snapshot reads through the
+   * recorder's JSON-RPC proxy (`rpc`) and its gateway and keeper proxies under `http`, instead of replaying.
+   */
+  readonly snapshotRecord: { readonly rpc: string; readonly http: string } | null;
 }
 
 export const DEFAULT_GATEWAY_URL = 'http://127.0.0.1:8787';
@@ -35,13 +45,21 @@ const url = (env: RawEnv, name: string): string | undefined => {
 /** Parses VITE_* settings. Throws a TypeError naming the variable when one is malformed. */
 export function readEnv(env: RawEnv): AppEnv {
   const chainText = text(env, 'VITE_DEFAULT_CHAIN_ID');
-  let defaultChainId = LOCALHOST_CHAIN_ID as number;
+  // Unset: a production (static) build follows the default-network rule; the dev server and tests start on the local devnet.
+  let defaultChainId: number | null = env['PROD'] === true ? null : LOCALHOST_CHAIN_ID;
   if (chainText !== undefined) {
     const id = Number(chainText);
-    if (!Number.isSafeInteger(id) || !isSupportedChainId(id)) {
-      throw new TypeError(`VITE_DEFAULT_CHAIN_ID must be ${LOCALHOST_CHAIN_ID}, ${FUJI_CHAIN_ID} or ${TNE_L1_CHAIN_ID}, got ${JSON.stringify(chainText)}`);
+    if (!Number.isSafeInteger(id) || !(isSupportedChainId(id) || id === SNAPSHOT_CHAIN_ID)) {
+      throw new TypeError(
+        `VITE_DEFAULT_CHAIN_ID must be ${LOCALHOST_CHAIN_ID}, ${FUJI_CHAIN_ID}, ${TNE_L1_CHAIN_ID} or ${SNAPSHOT_CHAIN_ID} (Demo snapshot), got ${JSON.stringify(chainText)}`,
+      );
     }
     defaultChainId = id;
+  }
+  const recordRpc = url(env, 'VITE_SNAPSHOT_RECORD_RPC');
+  const recordHttp = url(env, 'VITE_SNAPSHOT_RECORD_HTTP');
+  if ((recordRpc === undefined) !== (recordHttp === undefined)) {
+    throw new TypeError('VITE_SNAPSHOT_RECORD_RPC and VITE_SNAPSHOT_RECORD_HTTP are set together (the snapshot recorder sets both)');
   }
   const rpcUrls: Record<number, string> = {};
   const local = url(env, 'VITE_LOCAL_RPC_URL');
@@ -55,6 +73,7 @@ export function readEnv(env: RawEnv): AppEnv {
     rpcUrls,
     gatewayUrl: url(env, 'VITE_GATEWAY_URL') ?? null,
     keeperUrl: url(env, 'VITE_KEEPER_URL') ?? DEFAULT_KEEPER_URL,
+    snapshotRecord: recordRpc && recordHttp ? { rpc: recordRpc, http: recordHttp } : null,
   };
 }
 

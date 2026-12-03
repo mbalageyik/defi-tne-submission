@@ -5,7 +5,7 @@
  * when it changed (a restarted local devnet, a reorg). Block timestamps are cached the same way.
  */
 import type { Abi, AbiEvent, Address, Hex } from 'viem';
-import { isLocalChain } from '@tne/sdk';
+import { isDemoChain } from './snapshot.js';
 
 /** A decoded log, as viem's getLogs with `events` and `strict: true` delivers it. */
 export interface EventLog {
@@ -31,8 +31,8 @@ export interface LogClient {
   }): Promise<readonly unknown[]>;
 }
 
-/** Default chunk: local nodes answer any range; public RPCs cap it. */
-export const chunkSizeFor = (chainId: number): bigint => (isLocalChain(chainId) ? 100_000n : 2_000n);
+/** Default chunk: local nodes (and the Demo snapshot's recording of one) answer any range; public RPCs cap it. */
+export const chunkSizeFor = (chainId: number): bigint => (isDemoChain(chainId) ? 100_000n : 2_000n);
 
 const RANGE_ERROR = /range|too many|too large|limit|exceed|10000|2048|query returned more/i;
 

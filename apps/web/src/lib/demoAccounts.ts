@@ -3,7 +3,9 @@
  * the fictional roles of the deterministic seed, and a wagmi connector that signs as any one of them,
  * so the whole flow runs without a browser wallet. The addresses are the public Hardhat test mnemonic's
  * (verified against @tne/sdk devAccount in test/demoAccounts.test.ts; deriving them in the browser would
- * cost a PBKDF2 run on every load). Local chains only: the connector refuses any other chain.
+ * cost a PBKDF2 run on every load). Local chains only: the connector refuses any other chain, except the
+ * Demo snapshot (a recording of a local run), where it only views as an account: it signs and sends
+ * nothing there (SnapshotReadOnlyError).
  *
  * Modelled on wagmi's `mock` connector, with three differences the demo needs: one selected account
  * instead of every node account (the node answers eth_accounts with all twenty), a role switcher that
@@ -13,6 +15,7 @@ import { DEV_ACCOUNTS, isLocalChain, type DevAccountRole } from '@tne/sdk';
 import { createConnector } from 'wagmi';
 import { fromHex, getAddress, numberToHex, RpcRequestError, SwitchChainError, type Address, type EIP1193RequestFn, type Hex } from 'viem';
 import { rpc } from 'viem/utils';
+import { isSnapshotChain, SnapshotReadOnlyError } from './snapshotReplay.js';
 
 /** Public addresses of the Hardhat test mnemonic, by index (m/44'/60'/0'/0/i). */
 export const HARDHAT_ADDRESSES: readonly Address[] = [
@@ -151,7 +154,7 @@ export function demoAccounts(options: DemoConnectorOptions = {}) {
   const send = options.send ?? defaultSend;
 
   return createConnector<DemoProvider, DemoConnectorProperties>((config) => {
-    const localChains = config.chains.filter((c) => isLocalChain(c.id));
+    const localChains = config.chains.filter((c) => isLocalChain(c.id) || isSnapshotChain(c.id));
     const firstLocal = localChains[0]?.id;
     const saved = store.get();
     let index = saved && DEMO_ACCOUNTS.some((a) => a.index === saved.index) ? saved.index : DEFAULT_DEMO_INDEX;
@@ -250,6 +253,8 @@ export function demoAccounts(options: DemoConnectorOptions = {}) {
               default:
                 break;
             }
+            // The Demo snapshot is a recording: nothing to sign for, nothing to send to.
+            if (chainId !== undefined && isSnapshotChain(chainId)) throw new SnapshotReadOnlyError(method);
             let forwardMethod = method;
             let forwardParams = params;
             if (method === 'personal_sign') {

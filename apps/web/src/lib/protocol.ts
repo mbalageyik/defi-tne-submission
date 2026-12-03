@@ -4,9 +4,10 @@
  */
 import { useMemo } from 'react';
 import type { Address } from 'viem';
-import { listDeployments, type Deployment } from '@tne/sdk';
+import type { Deployment } from '@tne/sdk';
 import { CHAINS, networkInfo, type NetworkInfo } from './chains.js';
 import { useSelectedChainId } from './network.js';
+import { appDeployments, useSnapshotMeta } from './snapshot.js';
 
 /** Contracts the market pages need on the chain they read. */
 export const MARKET_CONTRACTS = [
@@ -93,8 +94,9 @@ export function resolveProtocol(chainId: number, deployments: readonly Deploymen
   };
 }
 
-/** The protocol on the selected network. */
+/** The protocol on the selected network (the Demo snapshot's deployment counts once it has loaded). */
 export function useProtocol(): Protocol {
   const chainId = useSelectedChainId();
-  return useMemo(() => resolveProtocol(chainId, listDeployments()), [chainId]);
+  const snapshot = useSnapshotMeta();
+  return useMemo(() => resolveProtocol(chainId, appDeployments()), [chainId, snapshot]);
 }

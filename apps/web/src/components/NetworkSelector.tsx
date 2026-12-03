@@ -1,23 +1,25 @@
 /**
  * Network selector: which chain the app reads. Marks networks without a market deployment. A demo
- * account follows the selection between local chains and disconnects when a public network is picked
- * (demo accounts exist on the local devnet only); a browser wallet is asked to switch when it writes.
+ * account follows the selection between local chains and the Demo snapshot (a recording of one, where
+ * it views read-only) and disconnects when a public network is picked (demo accounts exist on the local
+ * devnet only); a browser wallet is asked to switch when it writes.
  */
 import { useId } from 'react';
 import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
-import { isLocalChain, listDeployments } from '@tne/sdk';
 import { CHAINS } from '../lib/chains.js';
 import { isDemoConnector } from '../lib/demoAccounts.js';
 import { setSelectedChainId, useSelectedChainId } from '../lib/network.js';
 import { MARKET_CONTRACTS } from '../lib/protocol.js';
+import { appDeployments, isDemoChain, isRecordingBuild, isSnapshotChain, loadSnapshotMeta, snapshotMeta } from '../lib/snapshot.js';
 
 const hasMarket = (chainId: number): boolean => {
-  const d = listDeployments().find((x) => x.chainId === chainId);
+  const d = appDeployments().find((x) => x.chainId === chainId);
   return d !== undefined && MARKET_CONTRACTS.every((name) => d.contracts[name] !== undefined);
 };
 
-/** A network as the selector lists it: "Avalanche Fuji · 43113", with "no market" where nothing is deployed. */
+/** A network as the selector lists it: "Avalanche Fuji · 43113", with "no market" where nothing is deployed; "Demo snapshot · read-only". */
 export function networkOptionText(chainId: number, name: string, deployed: boolean): string {
+  if (isSnapshotChain(chainId)) return `${name} · read-only`;
   return `${name.replace(/^T&E Compute L1/, 'T&E L1')} · ${chainId}${deployed ? '' : ' · no market'}`;
 }
 
@@ -26,11 +28,16 @@ export function useSelectNetwork(): (chainId: number) => void {
   const { switchChain } = useSwitchChain();
   const { disconnect } = useDisconnect();
   return (chainId: number) => {
-    setSelectedChainId(chainId);
-    if (isDemoConnector(connector)) {
-      if (isLocalChain(chainId)) switchChain({ chainId: chainId as never });
-      else disconnect({ connector: connector as never });
-    }
+    const apply = (): void => {
+      setSelectedChainId(chainId);
+      if (isDemoConnector(connector)) {
+        if (isDemoChain(chainId)) switchChain({ chainId: chainId as never });
+        else disconnect({ connector: connector as never });
+      }
+    };
+    // The Demo snapshot's deployment (one small file) loads first, so its pages render at once.
+    if (isSnapshotChain(chainId) && !isRecordingBuild() && !snapshotMeta()) void loadSnapshotMeta().catch(() => undefined).finally(apply);
+    else apply();
   };
 }
 

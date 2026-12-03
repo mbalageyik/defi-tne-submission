@@ -5,13 +5,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import type { Address } from 'viem';
-import { isLocalChain } from '@tne/sdk';
 import { refreshMs, useClient } from './chainQueries.js';
 import { observeHead } from './clock.js';
 import { fetchDelivery } from './devtools.js';
-import { appEnv, gatewayUrlFor } from './env.js';
 import { loadFund, loadIndexTiles, loadMarket, loadProviders, loadSeriesDetail, nameBook, SeriesNotFoundError } from './market.js';
 import type { DeployedProtocol } from './protocol.js';
+import { gatewayBaseFor } from './snapshot.js';
 
 export { refreshMs, useClient, useHead, useLiveness, useToken, useTokenSymbol, type Liveness } from './chainQueries.js';
 
@@ -77,7 +76,7 @@ export function useSeriesDetail(protocol: DeployedProtocol, seriesId: bigint | u
  * `enabled` includes "the gateway answers" (lib/services.ts): a failed request stops the polling.
  */
 export function useGatewayDelivery(protocol: DeployedProtocol, seriesId: bigint, enabled: boolean) {
-  const base = gatewayUrlFor(appEnv, isLocalChain(protocol.chainId));
+  const base = gatewayBaseFor(protocol.chainId);
   return useQuery({
     queryKey: [protocol.chainId, 'gateway-delivery', base, seriesId],
     enabled: enabled && base !== null,

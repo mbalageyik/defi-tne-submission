@@ -8,8 +8,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { isLocalChain } from '@tne/sdk';
 import { getJson, keeperHealth, type Fetch } from './devtools.js';
-import { appEnv, gatewayUrlFor } from './env.js';
+import { appEnv } from './env.js';
 import { useHead } from './chainQueries.js';
+import { gatewayBaseFor } from './snapshot.js';
 
 export type ServiceState = 'none' | 'checking' | 'up' | 'down';
 
@@ -80,9 +81,9 @@ export function composeStatus(
   };
 }
 
-/** The metering gateway of `chainId` (the configured one, else the local default on local chains). */
+/** The metering gateway of `chainId` (the configured one, else the local default on local chains; the Demo snapshot's recording). */
 export function useGatewayStatus(chainId: number): ServiceStatus {
-  const base = gatewayUrlFor(appEnv, isLocalChain(chainId));
+  const base = gatewayBaseFor(chainId);
   const chain = useChainGate(chainId);
   const health = useQuery({
     queryKey: [chainId, 'gateway-health', base],
