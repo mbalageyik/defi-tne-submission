@@ -713,13 +713,12 @@ export async function loadSeriesDetail(
   const trades = recent.map((tr) => ({ ...tr, timestamp: times.get(tr.blockNumber) ?? 0n }));
   const reportTimes = new Map(reportLogs.map((l) => [String(l.args['seller']).toLowerCase(), times.get(l.blockNumber) ?? 0n] as const));
 
-  // primary trades: the key's reference price and the collateral of every maker of a resting primary ask
-  const makerAddresses = [...new Set(orders.asks.filter((o) => o.source === Source.Primary).map((o) => o.maker.toLowerCase()))] as Address[];
-  const [reference, makerCollateral] = await Promise.all([
-    readReference(client, protocol, series.indexKey),
-    Promise.all(makerAddresses.map((m) => readSellerCollateral(client, exchange, m))),
-  ]);
-  const makers = new Map(makerCollateral.flatMap((c, i) => (c.exposureKnown ? [[makerAddresses[i]!, c] as const] : [])));
+  // primary trades: the key's reference price and, where the deployment has the exposure rule, the
+  // collateral of every maker of a resting primary ask (a maker that cannot be read is left out)
+  const reference = await readReference(client, protocol, series.indexKey);
+  const makerAddresses = reference ? ([...new Set(orders.asks.filter((o) => o.source === Source.Primary).map((o) => o.maker.toLowerCase()))] as Address[]) : [];
+  const makerCollateral = await Promise.all(makerAddresses.map((m) => optionalRead(readSellerCollateral(client, exchange, m))));
+  const makers = new Map(makerCollateral.flatMap((c, i) => (c?.exposureKnown ? [[makerAddresses[i]!, c] as const] : [])));
 
   let accountView: AccountView | undefined;
   if (account) {

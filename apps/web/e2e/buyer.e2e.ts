@@ -75,6 +75,14 @@ describe('buyer', () => {
           },
           60_000,
         );
+        // the buyer can hold units of other series in delivery (the seed fills some): draw on the one it bought
+        const pick = session.page.getByRole('combobox', { name: 'Series', exact: true });
+        await eventually(
+          `Try it to offer series #${series.id} once its window opens`,
+          async () => ((await pick.locator(`option[value="${series.id}"]`).count()) > 0 ? true : undefined),
+          60_000,
+        );
+        await pick.selectOption(String(series.id));
         const send = button(session.page, /^Send$/);
         await eventually('Try it to accept a prompt', async () => ((await send.isEnabled()) ? true : undefined), 60_000);
         await send.click();

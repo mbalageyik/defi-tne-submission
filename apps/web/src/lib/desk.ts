@@ -330,8 +330,8 @@ export interface SliceDetail {
    * execution need it to still be the instrument's (review C11). Undefined on a desk without it.
    */
   readonly sliceAuthority: Address | null | undefined;
-  /** Whether the seller is still KYB-cleared (a match needs it, review C12). */
-  readonly sellerKybCleared: boolean;
+  /** Whether the seller is still KYB-cleared (a match needs it, review C12); undefined when it could not be read. */
+  readonly sellerKybCleared: boolean | undefined;
   /** Official value of the instrument's slice index (per 1.000000 of face); 0 when none is published. */
   readonly indexValue: bigint;
   /** The stolen-inventory floor as it applies to a listing now (review C13). */
@@ -410,7 +410,7 @@ export async function loadSliceDetail(
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'executionWindow' }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'paused' }),
     optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'sliceAuthority', args: [sliceId] })),
-    client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'kybCleared', args: [slice.seller] }),
+    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'kybCleared', args: [slice.seller] })),
     optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'stolenInventoryFloor' })),
     optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'MAX_TRANSFER_WINDOW' })),
     optionalRead(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'keyInfo', args: [key] })),

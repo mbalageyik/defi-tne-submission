@@ -222,7 +222,8 @@ export async function loadVault(
     const [shares, maxWithdraw, maxRedeem, balance, allowance, exitWindow, exitShares] = await Promise.all([
       client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'balanceOf', args: [account] }),
       client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'maxWithdraw', args: [account] }),
-      client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'maxRedeem', args: [account] }),
+      // read by this page only since the two-step exits: a recording from before may not hold it
+      optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'maxRedeem', args: [account] })),
       client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'balanceOf', args: [account] }),
       client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [account, vault] }),
       exitRules ? optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitWindowOf', args: [account] })) : Promise.resolve(undefined),
@@ -231,7 +232,7 @@ export async function loadVault(
     const assets = shares === 0n ? 0n : await client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'convertToAssets', args: [shares] });
     const [opensAt, closesAt] = exitWindow ?? [0n, 0n];
     const exit: ExitRequest | null = BigInt(closesAt) === 0n ? null : { opensAt: BigInt(opensAt), closesAt: BigInt(closesAt), shares: exitShares ?? null };
-    accountView = { address: account, shares, assets, maxWithdraw, maxRedeem, exit, balance, allowance };
+    accountView = { address: account, shares, assets, maxWithdraw, maxRedeem: maxRedeem ?? (maxWithdraw > 0n ? shares : 0n), exit, balance, allowance };
   }
 
   return {
