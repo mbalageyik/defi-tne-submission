@@ -26,7 +26,11 @@ export interface DevAccountInfo {
   readonly name: string;
 }
 
-/** SPEC §9 demo seed roles by mnemonic index. All names are fictional. */
+/**
+ * SPEC §9 demo seed roles by mnemonic index (dense from 0). All names are fictional. #18–#27 are the
+ * participants the index rules need: four more US East G1 data centers, two more buyers and four more
+ * holders of unused commitments.
+ */
 export const DEV_ACCOUNTS: readonly DevAccountInfo[] = [
   { index: 0, role: 'ops', name: 'T&E Ops' },
   { index: 1, role: 'attestor', name: 'Attestor 1' },
@@ -46,6 +50,16 @@ export const DEV_ACCOUNTS: readonly DevAccountInfo[] = [
   { index: 15, role: 'buyer', name: 'Fjord Health' },
   { index: 16, role: 'liquidityProvider', name: 'Assurance LP' },
   { index: 17, role: 'corporateSeller', name: 'Corporate holder of an unused commitment' },
+  { index: 18, role: 'provider', name: 'Ashgrove Compute' },
+  { index: 19, role: 'provider', name: 'Tidewater GPU Cloud' },
+  { index: 20, role: 'provider', name: 'Cobalt Ridge AI' },
+  { index: 21, role: 'provider', name: 'Harborline Inference' },
+  { index: 22, role: 'buyer', name: 'Pinecrest Legal Tech' },
+  { index: 23, role: 'buyer', name: 'Orbita Games' },
+  { index: 24, role: 'corporateSeller', name: 'Brackenridge Insurance' },
+  { index: 25, role: 'corporateSeller', name: 'Solenne Retail Group' },
+  { index: 26, role: 'corporateSeller', name: 'Quarry Lane Logistics' },
+  { index: 27, role: 'corporateSeller', name: 'Tamsin Media' },
 ];
 
 /** Mnemonic index of the account that plays `role` first in the seed (e.g. 'ops' → 0, 'attestor' → 1). */

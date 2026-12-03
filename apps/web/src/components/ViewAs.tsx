@@ -78,6 +78,7 @@ export function ViewAsControl() {
       <button
         type="button"
         className={`btn account-button${viewing ? '' : ' btn--primary'}`}
+        data-testid="account-menu"
         aria-haspopup="menu"
         aria-expanded={menu.open}
         title="The demo snapshot is read-only: view it as one of the seed's demo accounts"

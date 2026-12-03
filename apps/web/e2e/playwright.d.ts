@@ -138,6 +138,7 @@ declare module 'playwright' {
     getByRole(role: AriaRole, options?: RoleOptions): Locator;
     getByText(text: string | RegExp, options?: TextOptions): Locator;
     getByLabel(text: string | RegExp, options?: TextOptions): Locator;
+    getByTestId(testId: string | RegExp): Locator;
     waitFor(options?: WaitForOptions): Promise<void>;
     scrollIntoViewIfNeeded(options?: ActionOptions): Promise<void>;
   }
@@ -165,6 +166,7 @@ declare module 'playwright' {
     getByRole(role: AriaRole, options?: RoleOptions): Locator;
     getByText(text: string | RegExp, options?: TextOptions): Locator;
     getByLabel(text: string | RegExp, options?: TextOptions): Locator;
+    getByTestId(testId: string | RegExp): Locator;
     screenshot(options: ScreenshotOptions): Promise<Buffer>;
     content(): Promise<string>;
     setViewportSize(size: ViewportSize): Promise<void>;

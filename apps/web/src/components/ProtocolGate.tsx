@@ -58,7 +58,7 @@ function NotDeployed({ protocol, inline }: { readonly protocol: MissingProtocol;
           <p>
             This build carries no deployment for chain {network.id}. To run the market on your machine, start the whole local stack
             with <code>pnpm dev</code> (chain, contracts, seed, gateway, keeper and this app); to deploy elsewhere, run{' '}
-            <code>pnpm --filter @tne/contracts deploy</code> and rebuild the app.
+            <code>pnpm --filter @tne/contracts run deploy</code> and rebuild the app.
           </p>
         )}
         {protocol.elsewhere.length === 0 ? <p className="caption">No network in this build has a deployment yet.</p> : null}

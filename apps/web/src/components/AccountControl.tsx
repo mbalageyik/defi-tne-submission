@@ -100,6 +100,7 @@ export function AccountControl() {
       <button
         type="button"
         className={`btn account-button${isConnected ? '' : ' btn--primary'}`}
+        data-testid="account-menu"
         aria-haspopup="menu"
         aria-expanded={menu.open}
         onClick={menu.toggle}

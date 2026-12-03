@@ -32,6 +32,16 @@ describe('demo accounts', () => {
     for (const a of DEMO_ACCOUNTS) assert.ok(roles.includes(a.role), `${a.role} is grouped`);
   });
 
+  it('offers the ten later participants (#18–#27) in their groups', () => {
+    assert.equal(DEMO_ACCOUNTS.length, 28);
+    const group = (index: number): string | undefined => DEMO_GROUPS.find((g) => g.roles.includes(demoAccountAt(index).role))?.label;
+    for (const i of [18, 19, 20, 21]) assert.equal(group(i), 'Providers', `#${i}`);
+    for (const i of [22, 23]) assert.equal(group(i), 'Buyers', `#${i}`);
+    for (const i of [24, 25, 26, 27]) assert.equal(group(i), 'Liquidity and commitments', `#${i}`);
+    assert.equal(demoAccountAt(18).name, 'Ashgrove Compute');
+    assert.equal(demoAccountOf('0x87bdce72c06c21cd96219bd8521bdf1f42c78b5e')?.name, 'Tamsin Media');
+  });
+
   it('looks accounts up by address in any case and by index', () => {
     assert.equal(demoAccountOf(ADDR.kestrel.toLowerCase())?.index, 6);
     assert.equal(demoAccountOf('0x0000000000000000000000000000000000000001'), undefined);

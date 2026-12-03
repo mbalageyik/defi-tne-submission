@@ -102,16 +102,16 @@ export class Session {
 
   /** Picks a demo account in the account menu ("Act as…"), on the local devnet. */
   async actAs(name: string): Promise<void> {
-    await this.page.locator('button[aria-haspopup="menu"]').first().click();
+    await this.page.getByTestId('account-menu').click();
     // the item's name is the account's name, then its index and role
     await this.page.getByRole('menuitemradio', { name: new RegExp(`^${escapeRegExp(name)}(?:\\s|$)`) }).first().click();
-    await this.page.locator('button[aria-haspopup="menu"]').first().getByText(name, { exact: true }).waitFor({ timeout: 15_000 });
+    await this.page.getByTestId('account-menu').getByText(name, { exact: true }).waitFor({ timeout: 15_000 });
     await this.settle();
   }
 
   /** Connects the browser wallet installed with `wallet` through the account menu. */
   async connectBrowserWallet(): Promise<void> {
-    await this.page.locator('button[aria-haspopup="menu"]').first().click();
+    await this.page.getByTestId('account-menu').click();
     await this.page.getByRole('menuitem', { name: /Browser wallet/ }).first().click();
     await this.settle();
   }

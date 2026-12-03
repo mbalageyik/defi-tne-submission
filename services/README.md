@@ -9,8 +9,9 @@ Three Node 22 + TypeScript services, run with `tsx` (no build step). Shared code
 | [Node agent](#node-agent-tne-node) `services/node` | Provider CLI `tne-node`: key, registration, collateral, asks, and `serve` (connects a model backend to the gateway) | connects to `ws://127.0.0.1:8787/v1/nodes/connect` | `pnpm --filter @tne/node start <command>` |
 | [Keeper](#keeper) `services/keeper` | Lists hourly series, publishes index periods, settles sellers, relays ICM messages between the two local chains; local fast-forward endpoint | `http://127.0.0.1:8788` (with `--time-travel`) | `pnpm --filter @tne/keeper start` |
 
-For the whole local stack in one command (chain, contracts, seed data, gateway, one mock node, keeper,
-web app) use the root `pnpm dev` script (SPEC §10). The sections below run each service on its own.
+For the whole local stack in one command (chain, contracts, seed data, gateway, keeper, one provider
+node for each seeded provider that sells capacity, the market simulator and the web app) use the root
+`pnpm dev` script (SPEC §10, `scripts/README.md`). The sections below run each service on its own.
 
 ## Before you start
 
