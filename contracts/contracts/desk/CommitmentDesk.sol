@@ -15,6 +15,20 @@ import {IComputePriceIndex} from "../interfaces/IComputePriceIndex.sol";
 import {DGT} from "../libraries/DGT.sol";
 import {Roles} from "../libraries/Roles.sol";
 
+/// @dev The part of ComputePriceIndex the stolen-inventory floor reads (its keyInfo view, ABI-compatible).
+interface IOfficialValueSource {
+    struct OfficialInfo {
+        bool known;
+        uint64 firstPeriod;
+        uint64 nextPeriod;
+        uint64 publishedCount;
+        uint64 officialValue;
+        uint64 officialPeriod;
+    }
+
+    function keyInfo(bytes32 key) external view returns (OfficialInfo memory);
+}
+
 /// @title CommitmentDesk — the assignment market for corporate AI commitments, settled in escrow.
 /// @notice A seller with an unused commitment (reserved throughput under an enterprise agreement) opens a
 ///         slice; the desk attests the documents, clears KYB and confirms a consent authority; the seller lists
@@ -60,14 +74,35 @@ import {Roles} from "../libraries/Roles.sol";
 ///         otherwise non-transferable — transfers and approvals revert NonTransferable. On an exit it stays
 ///         with the seller as the record of the slice.
 ///
+///         Security review fixes (each pinned by a test in test/SecurityRegressionsDesk.t.sol):
+///         - The seller states which exit it means: {withdraw} delists from Listed only (bond back to the
+///           seller); {withdrawAfterMatch} backs out from Matched only (buyer refunded and paid the bond). A
+///           match ordered before a delisting therefore makes the delisting revert instead of turning it into
+///           a bond payment to whoever matched.
+///         - Every payment is pushed with a fallback: a transfer the settlement token refuses (e.g. a
+///           blocklisted address) is credited to {claimable} for that account, which {claim}s it later. So a
+///           blocklisted seller can no longer freeze the buyer's refund, nor the reverse.
+///         - The consent authority is recorded at listing ({sliceAuthority}). Consent and execution must be
+///           signed by it and it must still be the instrument's authority: governance can remove or rotate
+///           an authority (which blocks the slices listed under the old one) but never sign for them with a
+///           new key. A Listed, Matched or ConsentRequested slice whose recorded authority is no longer the
+///           instrument's can be expired at once (full refund, bond to the seller).
+///         - matchSlice requires the slice's authority to be unchanged and the seller still KYB-cleared;
+///           transferBy is at most MAX_TRANSFER_WINDOW after listing.
+///         - The stolen-inventory floor is a governance parameter ({stolenInventoryFloor}, at most
+///           STOLEN_INVENTORY_FLOOR_BPS, 0 = off) and applies only while the index's official value is at
+///           most `maxReferenceAge` old.
+///         - Accepted: intake stays permissionless (a corporate seller opens a slice before KYB); clients
+///           read slices in pages and hide Intake rows from strangers. PAUSER can stop intakes.
+///
 ///         Pausing (PAUSER_ROLE) blocks only new risk: intake, list and matchSlice. Consent, execution,
-///         settlement, withdrawals, expiries and refunds are never paused.
+///         settlement, withdrawals, expiries, claims and refunds are never paused.
 /// @dev Roles: DEFAULT_ADMIN_ROLE and GOVERNOR_ROLE to `admin` at construction; ATTESTOR_ROLE (attest,
 ///      reject), KYB_ROLE (clearKyb, setKyb), OPERATOR_ROLE (precheckConsent, requestConsent, reject) and
 ///      PAUSER_ROLE are granted afterwards. The desk must hold RECORDER_ROLE on the index, or settle() reverts
 ///      and the slice waits in Executed, funds intact, until it is granted. Escrow accounting: the contract's
-///      settlement-token balance equals Σ (escrowed + bond) over open slices; terminal slices hold 0. The
-///      settlement token must be a plain ERC-20 (no transfer fee, no transfer hooks) such as USDC.
+///      settlement-token balance equals Σ (escrowed + bond) over open slices + Σ claimable; terminal slices
+///      hold 0. The settlement token must be a plain ERC-20 (no transfer fee, no transfer hooks) such as USDC.
 contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausable, ReentrancyGuard {
     using SafeERC20 for IERC20;
     using SafeCast for uint256;
@@ -89,8 +124,16 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
     /// @notice EIP-712 type hash of the authority's confirmation of the three operations.
     bytes32 public constant EXECUTION_TYPEHASH = keccak256("Execution(uint256 sliceId,bytes32 executionHash)");
 
-    /// @notice An ask whose price-per-face is below this share (bps) of the official slice index is refused.
+    /// @notice Default (and highest) stolen-inventory floor: an ask whose price-per-face is below this share
+    ///         (bps) of a fresh official slice index value is refused.
     uint256 public constant STOLEN_INVENTORY_FLOOR_BPS = 4_000;
+    /// @notice Default age limit of the official value the floor uses: 90 days.
+    uint64 public constant DEFAULT_MAX_REFERENCE_AGE = 90 days;
+    /// @notice Governance bounds on that age limit.
+    uint64 public constant MIN_REFERENCE_AGE = 1 days;
+    uint64 public constant MAX_REFERENCE_AGE = 365 days;
+    /// @notice Latest transferBy a listing may set, counted from the listing: 180 days.
+    uint64 public constant MAX_TRANSFER_WINDOW = 180 days;
     /// @notice Default listing bond: $250 (6-decimal settlement token).
     uint128 public constant DEFAULT_LISTING_BOND = 250e6;
     /// @notice Default execution window after consent: 14 days.
@@ -113,20 +156,35 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
 
     uint128 private _listingBond;
     uint64 private _executionWindow;
+    uint16 private _floorBps;
+    uint64 private _maxReferenceAge;
     uint256 private _sliceCount;
 
     mapping(uint256 sliceId => Slice) private _slices;
     mapping(uint256 sliceId => uint64) private _executionDeadlines;
     mapping(bytes32 instrument => address) private _consentAuthorities;
     mapping(address account => bool) private _kybCleared;
+    /// @dev The consent authority of the instrument when the slice was listed.
+    mapping(uint256 sliceId => address) private _sliceAuthorities;
+    /// @dev Payments the settlement token refused, held for {claim}.
+    mapping(address account => uint256) private _claimable;
 
     event TreasuryUpdated(address indexed treasury);
+    /// @notice A payment to `to` was refused by the settlement token and is held for {claim}.
+    event PaymentHeld(address indexed to, uint256 amount);
+    /// @notice `account` claimed `amount` of held payments.
+    event Claimed(address indexed account, uint256 amount);
+    event StolenInventoryFloorUpdated(uint16 floorBps, uint64 maxReferenceAge);
 
     error ZeroAddress();
     /// @notice The account must be KYB-cleared (buyers to match, sellers to list).
     error KybRequired(address account);
     /// @notice Listing bond above {MAX_LISTING_BOND} or execution window outside its bounds.
     error InvalidDeskParams(uint128 listingBond, uint64 executionWindow);
+    /// @notice transferBy later than MAX_TRANSFER_WINDOW after the listing.
+    error TransferByTooLate(uint64 transferBy, uint64 latest);
+    /// @notice Floor above STOLEN_INVENTORY_FLOOR_BPS or age limit outside its bounds.
+    error InvalidFloorParams(uint16 floorBps, uint64 maxReferenceAge);
 
     constructor(address admin, IERC20 usdc_, IComputePriceIndex index_, address treasury_)
         ERC721("T&E Commitment Slice", "TNE-SLICE")
@@ -142,6 +200,7 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(GOVERNOR_ROLE, admin);
         _setDeskParams(DEFAULT_LISTING_BOND, DEFAULT_EXECUTION_WINDOW);
+        _setFloor(uint16(STOLEN_INVENTORY_FLOOR_BPS), DEFAULT_MAX_REFERENCE_AGE);
         emit TreasuryUpdated(treasury_);
     }
 
@@ -202,10 +261,12 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
     }
 
     /// @inheritdoc ICommitmentDesk
-    /// @dev Checks, in order: state, seller, askPrice > 0, transferBy > now (DeadlinePassed), consent authority
-    ///      still set, seller still KYB-cleared, price-per-face > 0 (ZeroValue), stolen-inventory floor, empty
-    ///      corridor, ask inside the corridor. Snapshots the current listing bond into the slice and pulls it
-    ///      from the seller (approval needed); a zero bond pulls nothing. Paused: reverts EnforcedPause.
+    /// @dev Checks, in order: state, seller, askPrice > 0, now < transferBy ≤ now + MAX_TRANSFER_WINDOW
+    ///      (DeadlinePassed, TransferByTooLate), consent authority still set, seller still KYB-cleared,
+    ///      price-per-face > 0 (ZeroValue), stolen-inventory floor (only against a fresh official value, see
+    ///      {stolenInventoryFloor}), empty corridor, ask inside the corridor. Records the instrument's consent
+    ///      authority for the slice. Snapshots the current listing bond into the slice and pulls it from the
+    ///      seller (approval needed); a zero bond pulls nothing. Paused: reverts EnforcedPause.
     function list(uint256 sliceId, uint128 askPrice, SaleMode mode, uint64 transferBy)
         external
         whenNotPaused
@@ -216,15 +277,23 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         if (msg.sender != seller) revert NotSeller(sliceId);
         if (askPrice == 0) revert ZeroValue();
         if (transferBy <= block.timestamp) revert DeadlinePassed();
+        if (transferBy > block.timestamp + MAX_TRANSFER_WINDOW) {
+            revert TransferByTooLate(transferBy, uint64(block.timestamp) + MAX_TRANSFER_WINDOW);
+        }
         bytes32 instrument = s.instrument;
-        if (_consentAuthorities[instrument] == address(0)) revert UnknownAuthority(instrument);
+        {
+            address authority = _consentAuthorities[instrument];
+            if (authority == address(0)) revert UnknownAuthority(instrument);
+            _sliceAuthorities[sliceId] = authority;
+        }
         if (!_kybCleared[seller]) revert KybRequired(seller);
-
-        uint256 pricePerFace = _pricePerFace(askPrice, s.faceValue);
-        if (pricePerFace == 0) revert ZeroValue();
-        uint256 referenceValue = index.latest(DGT.sliceIndexKey(instrument)).value;
-        if (referenceValue != 0 && pricePerFace * BPS < referenceValue * STOLEN_INVENTORY_FLOOR_BPS) {
-            revert BelowStolenInventoryFloor(pricePerFace, referenceValue);
+        {
+            uint256 pricePerFace = _pricePerFace(askPrice, s.faceValue);
+            if (pricePerFace == 0) revert ZeroValue();
+            uint256 referenceValue = _floorReference(instrument);
+            if (referenceValue != 0 && pricePerFace * BPS < referenceValue * _floorBps) {
+                revert BelowStolenInventoryFloor(pricePerFace, referenceValue);
+            }
         }
         (uint128 floor, uint128 ceiling, bool empty) = _corridor(s, mode);
         if (empty) revert EmptyCorridor(floor, ceiling);
@@ -244,12 +313,16 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
 
     /// @inheritdoc ICommitmentDesk
     /// @dev The buyer must be KYB-cleared (setKyb) and approve askPrice + buyer fee. Reverts DeadlinePassed
-    ///      after transferBy. Paused: reverts EnforcedPause.
+    ///      after transferBy, UnknownAuthority when the slice's consent authority is no longer the
+    ///      instrument's (removed or rotated: the slice could never be consented), and KybRequired(seller)
+    ///      when the seller's KYB was revoked. Paused: reverts EnforcedPause.
     function matchSlice(uint256 sliceId) external whenNotPaused nonReentrant {
         Slice storage s = _inState(sliceId, SliceState.Listed);
         if (msg.sender == s.seller) revert SellerCannotBuy();
         if (!_kybCleared[msg.sender]) revert KybRequired(msg.sender);
         if (block.timestamp > s.transferBy) revert DeadlinePassed();
+        if (!_authorityCurrent(sliceId, s.instrument)) revert UnknownAuthority(s.instrument);
+        if (!_kybCleared[s.seller]) revert KybRequired(s.seller);
 
         (, uint16 buyerFeeBps) = feesFor(s.mode);
         uint128 askPrice = s.askPrice;
@@ -276,10 +349,11 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
     }
 
     /// @inheritdoc ICommitmentDesk
-    /// @dev `signature` must be valid for {consentDigest}(sliceId, approved, deadline) from the instrument's
-    ///      current consent authority: an ECDSA signature for an EOA authority, ERC-1271 for a contract
-    ///      authority (e.g. a multisig). Reverts DeadlinePassed after `deadline` or after transferBy,
-    ///      UnknownAuthority without an authority, BadSignature otherwise. A decision can be used once: the
+    /// @dev `signature` must be valid for {consentDigest}(sliceId, approved, deadline) from the consent
+    ///      authority recorded at listing ({sliceAuthority}), which must still be the instrument's authority:
+    ///      an ECDSA signature for an EOA authority, ERC-1271 for a contract authority (e.g. a multisig).
+    ///      Reverts DeadlinePassed after `deadline` or after transferBy, UnknownAuthority when the authority was
+    ///      removed or rotated since listing, BadSignature otherwise. A decision can be used once: the
     ///      state moves on, so replaying it reverts InvalidState, and the digest binds sliceId, seller, buyer,
     ///      the decision, this chain and this contract. Approval fixes the execution deadline. The
     ///      transition note is the consent digest.
@@ -291,7 +365,7 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         uint64 transferBy = s.transferBy;
         if (block.timestamp > deadline || block.timestamp > transferBy) revert DeadlinePassed();
         bytes32 digest = _consentDigest(sliceId, s, approved, deadline);
-        _checkAuthority(s.instrument, digest, signature);
+        _checkAuthority(sliceId, s.instrument, digest, signature);
 
         if (approved) {
             uint64 nowTs = uint64(block.timestamp);
@@ -313,15 +387,15 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         Slice storage s = _inState(sliceId, SliceState.Consented);
         if (executionHash == bytes32(0)) revert ZeroValue();
         if (block.timestamp > _executionDeadlines[sliceId]) revert DeadlinePassed();
-        _checkAuthority(s.instrument, _executionDigest(sliceId, executionHash), signature);
+        _checkAuthority(sliceId, s.instrument, _executionDigest(sliceId, executionHash), signature);
         s.executionHash = executionHash;
         _transition(sliceId, s, SliceState.Executed, executionHash);
     }
 
     /// @inheritdoc ICommitmentDesk
     /// @dev No deadline: an executed slice always settles. Seller receives askPrice − sellerFee plus the bond;
-    ///      the treasury receives sellerFee + buyerFee; the print goes to DGT.sliceIndexKey(instrument) at
-    ///      askPrice × 1e6 / faceValue for volume faceValue.
+    ///      the treasury receives sellerFee + buyerFee (each held for {claim} if the token refuses it); the
+    ///      print goes to DGT.sliceIndexKey(instrument) at askPrice × 1e6 / faceValue for volume faceValue.
     function settle(uint256 sliceId) external nonReentrant {
         Slice storage s = _inState(sliceId, SliceState.Executed);
         address seller = s.seller;
@@ -345,9 +419,8 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         index.recordPrint(
             DGT.sliceIndexKey(s.instrument), _pricePerFace(askPrice, faceValue).toUint64(), faceValue, buyer, seller
         );
-        usdc.safeTransfer(seller, uint256(sellerProceeds) + bond);
-        uint256 fees = uint256(sellerFee) + buyerFee;
-        if (fees != 0) usdc.safeTransfer(treasury, fees);
+        _pay(seller, uint256(sellerProceeds) + bond);
+        _pay(treasury, uint256(sellerFee) + buyerFee);
     }
 
     // ── Exits ───────────────────────────────────────────────────────────────────────────
@@ -369,21 +442,24 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         _transition(sliceId, s, SliceState.Rejected, reasonCode);
     }
 
-    /// @notice Seller, from Listed (bond back to the seller) or Matched (buyer refunded in full and paid the
-    ///         bond as documented costs). Reverts DeadlinePassed after transferBy (the slice can only expire).
+    /// @notice Seller delists, from Listed only: the bond goes back to the seller. A slice matched in the
+    ///         meantime reverts InvalidState(sliceId, Matched) (use {withdrawAfterMatch} to back out of a match).
+    ///         Reverts DeadlinePassed after transferBy (the slice can only expire).
     function withdraw(uint256 sliceId) external nonReentrant {
-        Slice storage s = _slices[sliceId];
-        SliceState state = s.state;
-        if (state != SliceState.Listed && state != SliceState.Matched) revert InvalidState(sliceId, state);
-        if (msg.sender != s.seller) revert NotSeller(sliceId);
-        if (block.timestamp > s.transferBy) revert DeadlinePassed();
-        _transition(sliceId, s, SliceState.Withdrawn, bytes32(0));
-        _release(sliceId, s, state == SliceState.Matched ? s.buyer : s.seller);
+        _withdraw(sliceId, SliceState.Listed);
+    }
+
+    /// @notice Seller backs out of a match, from Matched only: the buyer is refunded in full and paid the bond
+    ///         as documented costs. Reverts DeadlinePassed after transferBy (the slice can only expire).
+    function withdrawAfterMatch(uint256 sliceId) external nonReentrant {
+        _withdraw(sliceId, SliceState.Matched);
     }
 
     /// @notice Anyone, from Listed, Matched, ConsentRequested or Consented once transferBy has passed
     ///         (block.timestamp > transferBy, else DeadlineNotPassed): buyer refunded in full, bond back to the
-    ///         seller, no fee. Takes precedence over failExecution once transferBy has passed.
+    ///         seller, no fee. Takes precedence over failExecution once transferBy has passed. From Listed,
+    ///         Matched or ConsentRequested also at once when the consent authority recorded at listing is no
+    ///         longer the instrument's (removed or rotated by governance: the slice can never be consented).
     function expire(uint256 sliceId) external nonReentrant {
         Slice storage s = _slices[sliceId];
         SliceState state = s.state;
@@ -391,7 +467,8 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
             state != SliceState.Listed && state != SliceState.Matched && state != SliceState.ConsentRequested
                 && state != SliceState.Consented
         ) revert InvalidState(sliceId, state);
-        if (block.timestamp <= s.transferBy) revert DeadlineNotPassed();
+        bool orphaned = state != SliceState.Consented && !_authorityCurrent(sliceId, s.instrument);
+        if (block.timestamp <= s.transferBy && !orphaned) revert DeadlineNotPassed();
         _transition(sliceId, s, SliceState.Expired, bytes32(0));
         _release(sliceId, s, s.seller);
     }
@@ -431,6 +508,22 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
     ///      MAX_EXECUTION_WINDOW. Applies to later listings (bond) and later consents (window) only.
     function setDeskParams(uint128 listingBond_, uint64 executionWindow_) external onlyRole(GOVERNOR_ROLE) {
         _setDeskParams(listingBond_, executionWindow_);
+    }
+
+    /// @notice GOVERNOR_ROLE. Stolen-inventory floor (bps of the official slice index value, at most
+    ///         STOLEN_INVENTORY_FLOOR_BPS; 0 switches it off) and the oldest official value it uses
+    ///         (MIN_REFERENCE_AGE ≤ maxReferenceAge ≤ MAX_REFERENCE_AGE). Applies to later listings.
+    function setStolenInventoryFloor(uint16 floorBps, uint64 maxReferenceAge) external onlyRole(GOVERNOR_ROLE) {
+        _setFloor(floorBps, maxReferenceAge);
+    }
+
+    /// @notice Pays the caller the payments the settlement token refused earlier ({claimable}). Never paused.
+    function claim() external nonReentrant {
+        uint256 amount = _claimable[msg.sender];
+        if (amount == 0) revert ZeroValue();
+        _claimable[msg.sender] = 0;
+        emit Claimed(msg.sender, amount);
+        usdc.safeTransfer(msg.sender, amount);
     }
 
     /// @notice GOVERNOR_ROLE. Where fees are paid from the next settlement on.
@@ -497,6 +590,21 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         return _executionWindow;
     }
 
+    /// @notice Payments held for `account` because the settlement token refused them ({claim}).
+    function claimable(address account) external view returns (uint256) {
+        return _claimable[account];
+    }
+
+    /// @notice The instrument's consent authority recorded when the slice was listed (address(0) before).
+    function sliceAuthority(uint256 sliceId) external view returns (address) {
+        return _sliceAuthorities[sliceId];
+    }
+
+    /// @notice Current stolen-inventory floor (bps; 0 = off) and the oldest official value it uses (seconds).
+    function stolenInventoryFloor() external view returns (uint16 floorBps, uint64 maxReferenceAge) {
+        return (_floorBps, _maxReferenceAge);
+    }
+
     /// @notice min(transferBy, consentedAt + executionWindow at consent); 0 until the slice is consented.
     function executionDeadline(uint256 sliceId) external view returns (uint64) {
         return _executionDeadlines[sliceId];
@@ -559,7 +667,16 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         emit SliceTransition(sliceId, from, to, msg.sender, note);
     }
 
-    /// @dev Releases everything the slice holds: the escrow to the buyer, the bond to `bondRecipient`.
+    function _withdraw(uint256 sliceId, SliceState from) private {
+        Slice storage s = _inState(sliceId, from);
+        if (msg.sender != s.seller) revert NotSeller(sliceId);
+        if (block.timestamp > s.transferBy) revert DeadlinePassed();
+        _transition(sliceId, s, SliceState.Withdrawn, bytes32(0));
+        _release(sliceId, s, from == SliceState.Matched ? s.buyer : s.seller);
+    }
+
+    /// @dev Releases everything the slice holds: the escrow to the buyer, the bond to `bondRecipient`. Each leg
+    ///      is paid on its own (see {_pay}), so neither party's address can block the other's money.
     function _release(uint256 sliceId, Slice storage s, address bondRecipient) private {
         uint128 escrow = s.escrowed;
         uint128 bond = s.bond;
@@ -568,12 +685,48 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         s.bond = 0;
         if (escrow != 0) {
             emit Refunded(sliceId, buyer, escrow);
-            usdc.safeTransfer(buyer, escrow);
+            _pay(buyer, escrow);
         }
         if (bond != 0) {
             emit BondReleased(sliceId, bondRecipient, bond);
-            usdc.safeTransfer(bondRecipient, bond);
+            _pay(bondRecipient, bond);
         }
+    }
+
+    /// @dev Transfers `amount` to `to`; a transfer the settlement token refuses is held for `to` ({claim}).
+    function _pay(address to, uint256 amount) private {
+        if (amount == 0) return;
+        if (!usdc.trySafeTransfer(to, amount)) {
+            _claimable[to] += amount;
+            emit PaymentHeld(to, amount);
+        }
+    }
+
+    /// @dev True while the authority recorded for the slice at listing is still the instrument's authority.
+    function _authorityCurrent(uint256 sliceId, bytes32 instrument) private view returns (bool) {
+        address recorded = _sliceAuthorities[sliceId];
+        return recorded != address(0) && recorded == _consentAuthorities[instrument];
+    }
+
+    /// @dev The official slice index value the floor compares against: 0 (no floor) when the floor is off,
+    ///      there is no official value, or it is older than the age limit.
+    function _floorReference(bytes32 instrument) private view returns (uint256) {
+        if (_floorBps == 0) return 0;
+        IOfficialValueSource.OfficialInfo memory info =
+            IOfficialValueSource(address(index)).keyInfo(DGT.sliceIndexKey(instrument));
+        if (info.officialValue == 0) return 0;
+        uint256 age = (uint256(index.currentPeriod()) - info.officialPeriod) * index.periodLength();
+        return age > _maxReferenceAge ? 0 : info.officialValue;
+    }
+
+    function _setFloor(uint16 floorBps, uint64 maxReferenceAge) private {
+        if (
+            floorBps > STOLEN_INVENTORY_FLOOR_BPS || maxReferenceAge < MIN_REFERENCE_AGE
+                || maxReferenceAge > MAX_REFERENCE_AGE
+        ) revert InvalidFloorParams(floorBps, maxReferenceAge);
+        _floorBps = floorBps;
+        _maxReferenceAge = maxReferenceAge;
+        emit StolenInventoryFloorUpdated(floorBps, maxReferenceAge);
     }
 
     function _setKyb(address account, bool cleared) private {
@@ -607,10 +760,14 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         return uint256(askPrice) * PRICE_SCALE / faceValue;
     }
 
-    function _checkAuthority(bytes32 instrument, bytes32 digest, bytes calldata signature) private view {
-        address authority = _consentAuthorities[instrument];
-        if (authority == address(0)) revert UnknownAuthority(instrument);
-        if (!SignatureChecker.isValidSignatureNowCalldata(authority, digest, signature)) revert BadSignature();
+    function _checkAuthority(uint256 sliceId, bytes32 instrument, bytes32 digest, bytes calldata signature)
+        private
+        view
+    {
+        if (!_authorityCurrent(sliceId, instrument)) revert UnknownAuthority(instrument);
+        if (!SignatureChecker.isValidSignatureNowCalldata(_sliceAuthorities[sliceId], digest, signature)) {
+            revert BadSignature();
+        }
     }
 
     function _consentDigest(uint256 sliceId, Slice storage s, bool approved, uint64 deadline)

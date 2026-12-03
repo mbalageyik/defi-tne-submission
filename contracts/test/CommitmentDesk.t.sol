@@ -75,10 +75,11 @@ contract CommitmentDeskTest is Fixtures {
         Reject,
         Withdraw,
         Expire,
-        FailExecution
+        FailExecution,
+        WithdrawAfterMatch
     }
 
-    uint256 internal constant ACTION_COUNT = 13;
+    uint256 internal constant ACTION_COUNT = 14;
 
     address internal seller;
     address internal buyer;
@@ -964,8 +965,12 @@ contract CommitmentDeskTest is Fixtures {
         _assertState(id, SliceState.Consented);
     }
 
-    function test_submitConsent_followsTheCurrentAuthority() public {
+    /// @dev Security review finding 11: a rotation applies to slices listed after it. A slice in flight can
+    ///      be signed neither by the new key (the governor cannot approve it) nor any more by the old one; it
+    ///      can be expired at once, refunding the buyer.
+    function test_submitConsent_aRotationBlocksSlicesListedUnderTheOldAuthority() public {
         uint256 id = _sliceAt(SliceState.ConsentRequested);
+        assertEq(desk.sliceAuthority(id), consentAuthority, "recorded at listing");
         uint64 deadline = uint64(block.timestamp) + 1 days;
         bytes memory byOld = _signConsent(id, true, deadline);
         (address newAuthority, uint256 newKey) = makeAddrAndKey("newAuthority");
@@ -975,10 +980,24 @@ contract CommitmentDeskTest is Fixtures {
         desk.setConsentAuthority(INSTRUMENT_PTU, newAuthority);
         assertEq(desk.consentAuthority(INSTRUMENT_PTU), newAuthority, "rotated");
 
-        vm.expectRevert(ICommitmentDesk.BadSignature.selector);
-        desk.submitConsent(id, true, deadline, byOld);
         bytes memory byNew = signDigest(newKey, desk.consentDigest(id, true, deadline));
+        vm.expectRevert(abi.encodeWithSelector(ICommitmentDesk.UnknownAuthority.selector, INSTRUMENT_PTU));
         desk.submitConsent(id, true, deadline, byNew);
+        vm.expectRevert(abi.encodeWithSelector(ICommitmentDesk.UnknownAuthority.selector, INSTRUMENT_PTU));
+        desk.submitConsent(id, true, deadline, byOld);
+        desk.expire(id); // before transferBy: the slice can never be consented
+        _assertState(id, SliceState.Expired);
+        assertEq(usdc.balanceOf(buyer), ASK, "buyer refunded");
+    }
+
+    function test_submitConsent_slicesListedAfterARotationFollowTheNewAuthority() public {
+        (address newAuthority, uint256 newKey) = makeAddrAndKey("newAuthority");
+        vm.prank(admin);
+        desk.setConsentAuthority(INSTRUMENT_PTU, newAuthority);
+        uint256 id = _sliceAt(SliceState.ConsentRequested);
+        assertEq(desk.sliceAuthority(id), newAuthority, "recorded at listing");
+        uint64 deadline = uint64(block.timestamp) + 1 days;
+        desk.submitConsent(id, true, deadline, signDigest(newKey, desk.consentDigest(id, true, deadline)));
         _assertState(id, SliceState.Consented);
     }
 
@@ -1250,7 +1269,7 @@ contract CommitmentDeskTest is Fixtures {
         vm.expectEmit(true, true, true, true, address(desk));
         emit ICommitmentDesk.BondReleased(id, buyer, BOND);
         vm.prank(seller);
-        desk.withdraw(id);
+        desk.withdrawAfterMatch(id);
 
         _assertState(id, SliceState.Withdrawn);
         _assertHoldsNothing(id);
@@ -1269,7 +1288,14 @@ contract CommitmentDeskTest is Fixtures {
         desk.withdraw(listed);
         vm.expectRevert(abi.encodeWithSelector(ICommitmentDesk.NotSeller.selector, matched));
         vm.prank(buyer);
+        desk.withdrawAfterMatch(matched);
+        // each exit names the state it leaves: a delisting never runs from Matched, nor the reverse
+        vm.expectRevert(abi.encodeWithSelector(ICommitmentDesk.InvalidState.selector, matched, SliceState.Matched));
+        vm.prank(seller);
         desk.withdraw(matched);
+        vm.expectRevert(abi.encodeWithSelector(ICommitmentDesk.InvalidState.selector, listed, SliceState.Listed));
+        vm.prank(seller);
+        desk.withdrawAfterMatch(listed);
 
         // after transferBy the slice can only expire
         vm.warp(transferBy + 1);
@@ -1278,12 +1304,12 @@ contract CommitmentDeskTest is Fixtures {
         desk.withdraw(listed);
         vm.expectRevert(ICommitmentDesk.DeadlinePassed.selector);
         vm.prank(seller);
-        desk.withdraw(matched);
+        desk.withdrawAfterMatch(matched);
 
         vm.warp(transferBy); // inclusive
         vm.startPrank(seller);
         desk.withdraw(listed);
-        desk.withdraw(matched);
+        desk.withdrawAfterMatch(matched);
         vm.stopPrank();
         _assertState(listed, SliceState.Withdrawn);
         _assertState(matched, SliceState.Withdrawn);
@@ -1883,7 +1909,7 @@ contract CommitmentDeskTest is Fixtures {
         } else if (target == SliceState.Withdrawn) {
             id = _sliceAt(SliceState.Matched);
             vm.prank(seller);
-            desk.withdraw(id);
+            desk.withdrawAfterMatch(id);
         } else if (target == SliceState.Expired) {
             id = _sliceAt(SliceState.ConsentRequested);
             vm.warp(transferBy + 1);
@@ -2097,9 +2123,12 @@ contract CommitmentDeskTest is Fixtures {
         _advance(id, source);
         _assertAccounting();
 
-        if (ending <= 1) {
+        if (ending == 0) {
             vm.prank(seller);
             desk.withdraw(id);
+        } else if (ending == 1) {
+            vm.prank(seller);
+            desk.withdrawAfterMatch(id);
         } else if (ending <= 5) {
             vm.warp(transferBy + 1);
             desk.expire(id);
@@ -2235,7 +2264,8 @@ contract CommitmentDeskTest is Fixtures {
             return s == SliceState.Intake || s == SliceState.Attested || s == SliceState.KybCleared
                 || s == SliceState.ConsentPrecheck;
         }
-        if (a == Action.Withdraw) return s == SliceState.Listed || s == SliceState.Matched;
+        if (a == Action.Withdraw) return s == SliceState.Listed; // delisting only
+        if (a == Action.WithdrawAfterMatch) return s == SliceState.Matched;
         if (a == Action.Expire) {
             return s == SliceState.Listed || s == SliceState.Matched || s == SliceState.ConsentRequested
                 || s == SliceState.Consented;
@@ -2297,10 +2327,13 @@ contract CommitmentDeskTest is Fixtures {
         } else if (a == Action.Withdraw) {
             vm.prank(seller);
             desk.withdraw(id);
+        } else if (a == Action.WithdrawAfterMatch) {
+            vm.prank(seller);
+            desk.withdrawAfterMatch(id);
         } else if (a == Action.Expire) {
             vm.prank(relayer);
             desk.expire(id);
-        } else {
+        } else if (a == Action.FailExecution) {
             vm.prank(relayer);
             desk.failExecution(id);
         }
