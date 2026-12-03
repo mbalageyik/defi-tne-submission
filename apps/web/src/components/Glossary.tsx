@@ -28,7 +28,7 @@ export function Glossary({ terms }: { readonly terms: readonly GlossaryKey[] }) 
   const list = (
     <dl
       aria-label="Terms on this page"
-      className={cx('grid min-w-0', wide ? cx('grid-cols-2 gap-x-6 gap-y-5', WIDE_COLUMNS[terms.length] ?? 'lg:grid-cols-4') : 'grid-cols-1')}
+      className={cx('grid min-w-0', wide ? cx('grid-cols-2 gap-x-6 gap-y-5', WIDE_COLUMNS[terms.length] ?? 'lg:grid-cols-4') : 'grid-cols-1 gap-0')}
     >
       {terms.map((k) => (
         <div key={k} className={cx('min-w-0', wide ? 'border-t border-rule pt-3' : 'border-b border-rule py-3')}>

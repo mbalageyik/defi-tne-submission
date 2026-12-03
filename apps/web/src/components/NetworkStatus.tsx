@@ -73,6 +73,11 @@ export function networkStatusText(input: NetworkStatusInput): NetworkStatusText 
       sentence: [word, name, ...tail].join(SEP),
     };
   }
+  if (input.headError && !input.head) {
+    // The Demo snapshot replays recorded reads: a head it lacks is missing from the recording, not a dead RPC.
+    const word = 'Head not recorded';
+    return { state: 'down', word, full: `${name} · the chain head is not in the recording`, strip: 'the chain head is not in the recording', short: 'not in the recording', sentence: `${word} · ${name}` };
+  }
   if (!input.head) {
     const reading = `Reading chain ${chainId}…`;
     return { state: 'reading', word: reading, full: '', strip: '', short: '', sentence: reading };

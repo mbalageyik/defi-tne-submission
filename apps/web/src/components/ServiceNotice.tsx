@@ -5,6 +5,7 @@
  */
 import type { ServiceStatus } from '../lib/services.js';
 import { buttonClass, cx, INSET } from './atlas/classes.js';
+import { Command } from './States.js';
 
 const NAMES = { gateway: 'gateway', keeper: "keeper's dev server" } as const;
 
@@ -32,13 +33,13 @@ export function ServiceNotice({ service, status, what }: ServiceNoticeProps) {
         {status.state === 'none' ? (
           <>
             This public build reads the chain directly and hosts no {name}. To see it work, run the whole stack on your machine
-            with <code>pnpm dev</code> (chain, contracts, demo data, gateway, keeper and this app) and open the app it serves.
+            with <Command>pnpm dev</Command> (chain, contracts, demo data, gateway, keeper and this app) and open the app it serves.
           </>
         ) : status.state === 'checking' ? (
           <>Asking the {name} at {status.base}…</>
         ) : (
           <>
-            The {name} at <code>{status.base}</code> is not answering. Start the local stack with <code>pnpm dev</code>, then check
+            The {name} at <code>{status.base}</code> is not answering. Start the local stack with <Command>pnpm dev</Command>, then check
             again.
           </>
         )}

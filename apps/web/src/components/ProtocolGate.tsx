@@ -12,7 +12,7 @@ import { useLiveness } from '../lib/chainQueries.js';
 import { useSelectNetwork } from './NetworkSelector.js';
 import { buttonClass, cx } from './atlas/classes.js';
 import { PAGE_COLUMN } from './Page.js';
-import { Notice } from './States.js';
+import { Command, Notice } from './States.js';
 
 /** `inline`: the notice renders in place (inside a page) instead of as the whole page. */
 export function ProtocolGate({ children, inline = false }: { readonly children: ReactNode; readonly inline?: boolean }) {
@@ -61,8 +61,8 @@ function NotDeployed({ protocol, inline }: { readonly protocol: MissingProtocol;
         ) : (
           <p>
             This build carries no deployment for chain {network.id}. To run the market on your machine, start the whole local stack
-            with <code>pnpm dev</code> (chain, contracts, seed, gateway, keeper and this app); to deploy elsewhere, run{' '}
-            <code>pnpm --filter @tne/contracts run deploy</code> and rebuild the app.
+            with <Command>pnpm dev</Command> (chain, contracts, seed, gateway, keeper and this app); to deploy elsewhere, run{' '}
+            <Command>pnpm --filter @tne/contracts run deploy</Command> and rebuild the app.
           </p>
         )}
         {protocol.elsewhere.length === 0 ? <p className="text-caption text-fg-3">No network in this build has a deployment yet.</p> : null}
@@ -86,7 +86,7 @@ function Live({ protocol, inline, children }: { readonly protocol: DeployedProto
           The RPC at <code>{url}</code> did not answer ({errorSummary(state.error)}).{' '}
           {protocol.network.local ? (
             <>
-              Start the local stack with <code>pnpm dev</code>, or pick another network.
+              Start the local stack with <Command>pnpm dev</Command>, or pick another network.
             </>
           ) : (
             'Try again shortly, or pick another network.'
@@ -106,7 +106,7 @@ function Live({ protocol, inline, children }: { readonly protocol: DeployedProto
       body = (
         <p>
           No code at {state.missing.map((m) => `${m.name} (${m.address})`).join(', ')}. The deployments file is stale: was the
-          local chain restarted? Redeploy with <code>pnpm dev</code>, then reload.
+          local chain restarted? Redeploy with <Command>pnpm dev</Command>, then reload.
         </p>
       );
     }

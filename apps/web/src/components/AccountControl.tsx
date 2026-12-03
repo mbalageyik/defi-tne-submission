@@ -186,7 +186,14 @@ export function AccountControl() {
               </>
             ) : (
               wallets.map(({ connector: c, label: name }) => (
-                <button key={c.uid} type="button" role="menuitem" className={MENU_ITEM} onClick={() => void connect(c).then((ok) => (ok ? close() : undefined))}>
+                <button
+                  key={c.uid}
+                  type="button"
+                  role="menuitem"
+                  className={MENU_ITEM}
+                  // the wallet already connected: nothing to do but close the menu
+                  onClick={() => (connector?.uid === c.uid ? close() : void connect(c).then((ok) => (ok ? close() : undefined)))}
+                >
                   <span className="min-w-0">{name}</span>
                   <MenuMeta>{connector?.uid === c.uid ? 'connected' : 'connect'}</MenuMeta>
                 </button>

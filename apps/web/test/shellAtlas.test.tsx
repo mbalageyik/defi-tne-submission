@@ -13,6 +13,7 @@ import { AccountButton } from '../src/components/AccountMenu.js';
 import { Footer, FOOTER_COLUMNS, testNetworkText } from '../src/components/Footer.js';
 import { networkStatusText, type NetworkStatusInput } from '../src/components/NetworkStatus.js';
 import { Page, PageHeader } from '../src/components/Page.js';
+import { Command } from '../src/components/States.js';
 import { MODE_TEXT } from '../src/lib/networkInfo.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
 import { SNAPSHOT_CHAIN_ID } from '../src/lib/snapshot.js';
@@ -70,6 +71,14 @@ describe('network status', () => {
     assert.equal(t.word, 'Recorded');
     assert.equal(t.full, 'Demo snapshot · block 969 · chain time 5 Dec 2026 10:04 UTC');
     assert.doesNotMatch(t.sentence, /gateway|keeper|Live/);
+  });
+
+  it('says a head missing from the Demo snapshot is not recorded, never "Reading chain" for ever nor a dead RPC', () => {
+    const t = networkStatusText({ ...base, chainId: 313370, name: 'Demo snapshot', snapshot: true, head: undefined, headError: true });
+    assert.equal(t.state, 'down');
+    assert.equal(t.word, 'Head not recorded');
+    assert.equal(t.full, 'Demo snapshot · the chain head is not in the recording');
+    assert.doesNotMatch(t.sentence, /Reading chain|RPC/);
   });
 
   it('says the RPC is not answering, with its address', () => {
@@ -173,7 +182,8 @@ describe('account button', () => {
   it('carries the test id, the "View ·" or "Demo ·" prefix in the label face, and the name as its own element', () => {
     const out = renderToStaticMarkup(<AccountButton buttonRef={ref} open={false} onToggle={() => undefined} name="Indie developer" prefix="View" connected />);
     assert.match(out, /data-testid="account-menu"/);
-    assert.match(out, /<span class="type-label shrink-0 text-fg-3">View ·<\/span>/);
+    // From 768 px it reads "View ·" (innerText "VIEW ·", which the snapshot recorder waits for at 1440); on phones "View" sits over the name.
+    assert.match(out, /<span class="type-label [^"]*">View<span class="max-md:hidden"> ·<\/span><\/span>/);
     assert.match(out, /<span class="[^"]*truncate[^"]*">Indie developer<\/span>/);
     assert.match(out, /title="Indie developer"/, 'the full name as the title, for the ellipsis on phones');
     assert.match(out, /max-md:max-w-30/, 'at most 120 px on phones');
@@ -187,5 +197,18 @@ describe('account button', () => {
     const on = renderToStaticMarkup(<AccountButton buttonRef={ref} open onToggle={() => undefined} name="0x1CBd…C9Ec" connected caution />);
     assert.match(on, /border-edge/);
     assert.match(on, /rotate-45 bg-caution-mark/, 'a wallet on another chain: the caution diamond');
+  });
+});
+
+describe('shell commands in running text', () => {
+  it('keeps a short command on one line', () => {
+    assert.equal(renderToStaticMarkup(<Command>pnpm dev</Command>), '<code class="whitespace-nowrap">pnpm dev</code>');
+  });
+
+  it('breaks a long command only between its words, never at the hyphens of a flag, and copies as written', () => {
+    const out = renderToStaticMarkup(<Command>pnpm --filter @tne/contracts run deploy</Command>);
+    assert.equal(out.match(/<span class="whitespace-nowrap">/g)?.length, 5);
+    assert.match(out, /<span class="whitespace-nowrap">--filter<\/span>/);
+    assert.equal(out.replace(/<[^>]+>/g, ''), 'pnpm --filter @tne/contracts run deploy', 'the text nodes give the command as written');
   });
 });

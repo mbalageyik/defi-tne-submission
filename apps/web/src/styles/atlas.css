@@ -566,8 +566,8 @@
   }
 
   @media (max-width: 639.98px) {
-    .atlas-table td[data-hide-phone],
-    .atlas-table th[data-hide-phone] {
+    table.atlas-table td[data-hide-phone],
+    table.atlas-table th[data-hide-phone] {
       display: none;
     }
 

@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { buttonClass, cx, PANEL } from './atlas/classes.js';
-import { ExternalMark } from './atlas/icons.js';
+import { Chevron, ExternalMark } from './atlas/icons.js';
 import { StatusDot, type StatusTone } from './atlas/StatusDot.js';
 
 export type ToastKind = 'pending' | 'ok' | 'error' | 'info';
@@ -150,8 +150,11 @@ export function ToastRegion({ toasts, onDismiss }: { readonly toasts: readonly T
             </div>
           ) : null}
           {t.detail && t.detail !== t.title ? (
-            <details className="mt-2 text-caption text-fg-2">
-              <summary className="cursor-pointer text-fg">Details</summary>
+            <details className="group mt-2 text-caption text-fg-2">
+              <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-fg [&::-webkit-details-marker]:hidden">
+                Details
+                <Chevron className="text-fg-3 transition-transform duration-200 ease-atlas group-open:rotate-180" />
+              </summary>
               <div className="mt-1 max-h-40 overflow-y-auto break-code font-mono">{t.detail}</div>
             </details>
           ) : null}

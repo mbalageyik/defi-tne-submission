@@ -4,9 +4,29 @@
  * with the network's kicker, the title, what to run and actions) and Loading ("Reading chain {id}…": the
  * layout renders at once, no spinner).
  */
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { explainError } from '../lib/errors.js';
 import { buttonClass, cx, INSET } from './atlas/classes.js';
+
+/**
+ * A shell command in running text (`pnpm --filter @tne/contracts run deploy`): one `<code>` whose words
+ * never break inside, so a line ends between words and never at the hyphens of a flag ("pnpm -" over
+ * "-filter"); a short command stays whole. Copying it gives the command as written.
+ */
+export function Command({ children }: { readonly children: string }) {
+  // a short command ("pnpm dev") stays on one line; a long one breaks between its words
+  if (children.length <= 24) return <code className="whitespace-nowrap">{children}</code>;
+  return (
+    <code>
+      {children.split(' ').map((word, i) => (
+        <Fragment key={i}>
+          {i > 0 ? ' ' : null}
+          <span className="whitespace-nowrap">{word}</span>
+        </Fragment>
+      ))}
+    </code>
+  );
+}
 
 /** Inline code and links inside the running text of a state. */
 const RICH = '[&_a]:text-fg [&_a]:underline [&_a]:decoration-rule-2 [&_a]:underline-offset-4 hover:[&_a]:decoration-fg [&_code]:break-code [&_code]:rounded-xs [&_code]:bg-inset [&_code]:px-1 [&_code]:font-mono [&_code]:text-caption [&_code]:text-fg';

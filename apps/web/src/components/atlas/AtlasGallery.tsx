@@ -25,6 +25,7 @@ import { LotStepper, TicketNote, TicketSummary } from './LotTicket.js';
 import { RollingFigure } from './RollingFigure.js';
 import { SettlementFlow, type FlowBuyer, type FlowLink, type FlowSeller } from './SettlementFlow.js';
 import { SheetHeader } from './SheetHeader.js';
+import { ShellSpecimens } from './ShellSpecimens.js';
 import { StatStrip } from './StatStrip.js';
 import { StatusDot } from './StatusDot.js';
 import { StepLine, type StepPoint } from './StepLine.js';
@@ -298,7 +299,7 @@ export function AtlasGallery() {
               Buy compute
             </a>
             <a href="#/provide" className="inline-flex h-13 items-center rounded-md border border-edge bg-surface px-6 font-semibold text-fg">
-              Sell your GPU&apos;s capacity
+              Sell capacity
             </a>
           </div>
           <p className="mt-4 text-caption text-fg-3">Local devnet · tUSDC is a test token with no value.</p>
@@ -602,6 +603,10 @@ export function AtlasGallery() {
               </Specimen>
             ))}
           </div>
+        </Section>
+
+        <Section n={11} label="Shell" title="The shared components every page uses" dek="Figures, statuses, form fields, the states of an empty, failed or missing part, code, terms and toasts.">
+          <ShellSpecimens />
         </Section>
         </div>
       </div>

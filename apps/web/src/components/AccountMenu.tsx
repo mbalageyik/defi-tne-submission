@@ -81,12 +81,19 @@ export interface AccountButtonProps {
   readonly title?: string | undefined;
 }
 
+/**
+ * From 768 px one line: the dot, "Demo · Indie developer", the chevron. Below 768 px the button is at most
+ * 120 px wide, so the prefix sits over the name like the sub-line of a map label ("DEMO" over "Indie
+ * developer") and the name keeps the whole width: an ellipsis (with the full name as the title) only for
+ * names longer than that. 12 px side padding on phones (the `!` wins over the recipe's 16 px), so
+ * "Connect wallet" fits beside the lockup from 360 px.
+ */
 export function AccountButton({ buttonRef, open, onToggle, name, prefix, connected, caution = false, title }: AccountButtonProps) {
   return (
     <button
       ref={buttonRef}
       type="button"
-      className={cx(buttonClass(connected ? 'secondary' : 'ink', 'sm'), 'min-w-0 max-w-64 gap-1.5 max-md:max-w-30 max-md:px-3')}
+      className={cx(buttonClass(connected ? 'secondary' : 'ink', 'sm'), 'min-w-0 max-w-64 gap-1.5 max-md:max-w-30 max-md:px-3!')}
       data-testid="account-menu"
       aria-haspopup="menu"
       aria-expanded={open}
@@ -96,8 +103,15 @@ export function AccountButton({ buttonRef, open, onToggle, name, prefix, connect
       {connected ? (
         <span aria-hidden="true" className={cx('inline-block size-1.5 shrink-0', caution ? 'rotate-45 bg-caution-mark' : 'rounded-full bg-fg', prefix && !caution && 'max-md:hidden')} />
       ) : null}
-      {prefix ? <span className="type-label shrink-0 text-fg-3">{prefix} ·</span> : null}
-      <span className="min-w-0 truncate py-0.5 leading-normal">{name}</span>
+      <span className="flex min-w-0 items-baseline gap-1.5 max-md:flex-col max-md:items-start max-md:gap-0.5">
+        {prefix ? (
+          <span className="type-label shrink-0 text-fg-3 max-md:leading-none">
+            {prefix}
+            <span className="max-md:hidden"> ·</span>
+          </span>
+        ) : null}
+        <span className="min-w-0 max-w-full truncate py-0.5 leading-normal max-md:py-0 max-md:leading-tight">{name}</span>
+      </span>
       <Chevron className={cx('-mr-0.5 shrink-0 text-fg-3 transition-transform duration-200 ease-atlas max-md:hidden', open && 'rotate-180')} />
     </button>
   );
