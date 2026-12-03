@@ -241,8 +241,11 @@ tneL1Local 202612), `dgt.ts` (constants, ticker/labels, lot math mirroring DGT.s
 - `GET /v1/usage` (buyer, authed) · `GET /v1/providers` (connected nodes + measured tok/s, availability,
   probes) · `GET /v1/series/:id/delivery` (per-seller contracted dTok, availability, traffic shortfall,
   provisional deliveredBps) · `GET /v1/evidence/:seriesId/:seller`.
-- Node WebSocket `GET /v1/nodes/connect`: `challenge{nonce}` → `hello{provider, signature, models[{id,
-  digest}], backend, version}` (personal_sign of `"Exchange of AI node login\nnonce: <nonce>"`) → `welcome`;
+- Node WebSocket `GET /v1/nodes/connect`: `challenge{nonce, protocol, chainId}` → `hello{provider, gateway,
+  signature, models[{id, digest}], backend, version}` (personal_sign of `"Exchange of AI node login\ngateway:
+  <origin>\nchain: <chainId>\nnonce: <nonce>"`, `gateway` = the origin of the URL the node dialed; the gateway
+  accepts its `GATEWAY_PUBLIC_URL` origins, or loopback ones when none is set, so a login cannot be relayed
+  through another server; nodes dial remote gateways over wss://) → `welcome`;
   `job{jobId, request}` → `chunk{jobId, delta}`* → `done{jobId, usage{prompt_tokens,
   completion_tokens, reasoning_tokens?}, finish_reason}` | `error{jobId, message, reason?}` (`reason:
   "rejected"` when the backend refused the request itself: HTTP 400, 413 or 422); ping/pong.

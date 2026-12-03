@@ -15,6 +15,7 @@ import {
   devAccountForChain,
   devAccountIndex,
   isLocalChain,
+  isLoopbackOrigin,
   selectDeployment,
   type Deployment,
 } from '@tne/sdk';
@@ -94,9 +95,12 @@ export async function startGateway(env: GatewayEnv, logger: Logger): Promise<Sta
     intervalMs: env.attestIntervalSeconds * 1000,
   });
   const gateway = createGateway(
-    { chainId, instance, version: VERSION, corsOrigins: env.corsOrigins, probeIntervalSeconds },
+    { chainId, instance, version: VERSION, corsOrigins: env.corsOrigins, probeIntervalSeconds, publicUrls: env.publicUrls },
     { chain, market, auth, meter, registry, router, ledger, prober, attestor, logger },
   );
+  if (env.publicUrls.length === 0 && !isLoopbackOrigin(`ws://${env.host.includes(':') ? `[${env.host}]` : env.host}`)) {
+    logger.warn('GATEWAY_PUBLIC_URL is not set: only nodes on this machine can log in; set it to the URL remote nodes dial', { host: env.host });
+  }
   const { port } = await gateway.listen(env.port, env.host);
   prober.start();
   attestor.start();

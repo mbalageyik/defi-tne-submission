@@ -2,9 +2,10 @@
  * Gateway ↔ provider node WebSocket protocol (SPEC §5.1), shared by the gateway and the `tne-node`
  * agent. JSON text frames on `GET /v1/nodes/connect`:
  *
- *   gateway → node   challenge{nonce}
- *   node → gateway   hello{provider, signature, models[{id, digest}], backend, version}
- *                    signature = EIP-191 personal_sign of nodeLoginMessage(nonce) by `provider`
+ *   gateway → node   challenge{nonce, protocol, chainId}
+ *   node → gateway   hello{provider, gateway, signature, models[{id, digest}], backend, version}
+ *                    signature = EIP-191 personal_sign by `provider` of nodeLoginMessage({gateway, chainId, nonce}),
+ *                    `gateway` = the origin of the URL the node dialed
  *   gateway → node   welcome{provider, connectionId}            (or close 4001 on a bad login)
  *   gateway → node   job{jobId, request}                         · cancel{jobId}
  *   node → gateway   chunk{jobId, delta}* then done{jobId, usage, finish_reason, metrics?} | error{jobId, message, reason?}
@@ -24,8 +25,8 @@ import { getAddress, isAddress, isHex, recoverMessageAddress, size, type Address
 
 /** Path of the node WebSocket endpoint on the gateway. */
 export const NODE_CONNECT_PATH = '/v1/nodes/connect';
-/** Protocol revision carried in `challenge` and `welcome`. */
-export const NODE_PROTOCOL_VERSION = 1;
+/** Protocol revision carried in `challenge` and `welcome` (2: the login signs the gateway origin and chain). */
+export const NODE_PROTOCOL_VERSION = 2;
 /** Largest frame either side accepts. */
 export const NODE_MAX_MESSAGE_BYTES = 1_048_576;
 
@@ -44,10 +45,59 @@ export const NodeCloseCode = {
 } as const;
 export type NodeCloseCode = (typeof NodeCloseCode)[keyof typeof NodeCloseCode];
 
-/** The exact text a node signs to log in: `Exchange of AI node login\nnonce: <nonce>`. */
-export function nodeLoginMessage(nonce: string): string {
-  if (!NONCE_RE.test(nonce)) throw new NodeProtocolError(`invalid login nonce ${JSON.stringify(nonce)}`);
-  return `Exchange of AI node login\nnonce: ${nonce}`;
+/** What a node login signs. */
+export interface NodeLogin {
+  /** Origin of the gateway URL the node dialed, as gatewayOrigin() gives it (`wss://gw.example`). */
+  readonly gateway: string;
+  /** Chain id the gateway named in its challenge. */
+  readonly chainId: number;
+  readonly nonce: string;
+}
+
+/**
+ * `ws(s)://host[:port]` of a gateway URL: http(s) become ws(s), the host is lowercased and a default
+ * port dropped. Throws a NodeProtocolError for anything else.
+ */
+export function gatewayOrigin(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new NodeProtocolError(`not a gateway URL: ${JSON.stringify(url)}`);
+  }
+  const scheme = u.protocol === 'ws:' || u.protocol === 'http:' ? 'ws' : u.protocol === 'wss:' || u.protocol === 'https:' ? 'wss' : undefined;
+  if (!scheme || !u.host) throw new NodeProtocolError(`a gateway URL is ws(s):// or http(s)://, got ${JSON.stringify(url)}`);
+  // ws/http and wss/https share their default ports (80, 443), which URL leaves out of `host`
+  return `${scheme}://${u.host}`;
+}
+
+/** True for loopback origins (localhost, 127.0.0.0/8, [::1]): only a node on the same machine dials them. */
+export function isLoopbackOrigin(origin: string): boolean {
+  let host: string;
+  try {
+    host = new URL(origin).hostname;
+  } catch {
+    return false;
+  }
+  return host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
+/**
+ * The exact text a node signs to log in:
+ *
+ *   Exchange of AI node login
+ *   gateway: <origin>
+ *   chain: <chainId>
+ *   nonce: <nonce>
+ *
+ * Naming the gateway and the chain makes the signature useless anywhere else: a server the node was
+ * pointed at cannot pass it on to log in as the provider at the real gateway.
+ */
+export function nodeLoginMessage(login: NodeLogin): string {
+  if (!NONCE_RE.test(login.nonce)) throw new NodeProtocolError(`invalid login nonce ${JSON.stringify(login.nonce)}`);
+  if (!Number.isSafeInteger(login.chainId) || login.chainId <= 0) throw new NodeProtocolError(`invalid login chain id ${String(login.chainId)}`);
+  if (gatewayOrigin(login.gateway) !== login.gateway) throw new NodeProtocolError(`login gateway must be an origin such as wss://gw.example, got ${JSON.stringify(login.gateway)}`);
+  return `Exchange of AI node login\ngateway: ${login.gateway}\nchain: ${login.chainId}\nnonce: ${login.nonce}`;
 }
 
 /** 128-bit random login nonce, lowercase hex (Web Crypto). */
@@ -57,10 +107,10 @@ export function newNodeLoginNonce(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** True iff `signature` is `provider`'s personal_sign of the login message for `nonce`. Never throws. */
-export async function verifyNodeLogin(provider: Address, nonce: string, signature: Hex): Promise<boolean> {
+/** True iff `signature` is `provider`'s personal_sign of the login message for `login`. Never throws. */
+export async function verifyNodeLogin(provider: Address, login: NodeLogin, signature: Hex): Promise<boolean> {
   try {
-    const signer = await recoverMessageAddress({ message: nodeLoginMessage(nonce), signature });
+    const signer = await recoverMessageAddress({ message: nodeLoginMessage(login), signature });
     return signer.toLowerCase() === provider.toLowerCase();
   } catch {
     return false;
@@ -144,6 +194,8 @@ export interface PongMessage {
 export interface HelloMessage {
   readonly type: 'hello';
   readonly provider: Address;
+  /** Origin of the gateway URL the node dialed (signed in the login message). */
+  readonly gateway: string;
   readonly signature: Hex;
   readonly models: readonly NodeModel[];
   readonly backend: string;
@@ -336,7 +388,9 @@ export function parseNodeToGatewayMessage(raw: string | Uint8Array): NodeToGatew
   const o = parseJson(raw);
   switch (o['type']) {
     case 'hello': {
-      only(o, ['type', 'provider', 'signature', 'models', 'backend', 'version', 'protocol'], 'hello');
+      only(o, ['type', 'provider', 'gateway', 'signature', 'models', 'backend', 'version', 'protocol'], 'hello');
+      const gateway = str(o['gateway'], 'hello.gateway', 256);
+      if (gatewayOrigin(gateway) !== gateway) fail('hello.gateway must be an origin such as wss://gw.example');
       const signature = o['signature'];
       if (typeof signature !== 'string' || !isHex(signature, { strict: true }) || size(signature) !== 65) {
         fail('hello.signature must be a 65-byte hex signature');
@@ -352,6 +406,7 @@ export function parseNodeToGatewayMessage(raw: string | Uint8Array): NodeToGatew
       return {
         type: 'hello',
         provider: address(o['provider'], 'hello.provider'),
+        gateway,
         signature: signature as Hex,
         models: parsed,
         backend: str(o['backend'], 'hello.backend', 32),

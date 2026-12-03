@@ -72,6 +72,7 @@ pnpm --filter @tne/gateway start
 | `PROBE_INTERVAL_SECONDS` | `10` local, `60` elsewhere | How often each selling node is probed for availability and speed. |
 | `TRUST_MOCK_SPEED` | `true` on the local Hardhat chain (31337) and local multichain devnets only | Judge `mock` nodes by the speed they report rather than the measured one (keeps CI and demos deterministic). Off on a deployed L1, whose chain id 202612 is also the local L1's. |
 | `GATEWAY_CORS_ORIGINS` | any origin | Comma-separated list of allowed browser origins. |
+| `GATEWAY_PUBLIC_URL` | none | Comma-separated URLs nodes use to reach the gateway (e.g. `https://gw.example`, behind a TLS proxy). A node signs the URL it dialed into its login, and the gateway accepts only these, so a login cannot be relayed through another server. Unset, only nodes on the same machine (loopback URLs) can log in; when set, list a loopback URL too (`http://127.0.0.1:8787`) for a node on the gateway's machine. |
 | `REVOKED_KEY_NONCES` | none | API key nonces to refuse (16–64 hex characters each), comma-separated. |
 
 ### Endpoints
@@ -86,7 +87,7 @@ pnpm --filter @tne/gateway start
 | `GET /v1/series/:id/delivery` | – | Per seller: contracted dTok, availability, traffic shortfall, provisional deliveredBps. |
 | `GET /v1/evidence/:seriesId/:seller` | – | The evidence bundle, byte for byte (its keccak256 is the report's `evidenceHash`). |
 | `GET /v1/evidence/:seriesId/:seller/report` | – | The signed `DeliveryReport` and whether it was submitted. |
-| `GET /v1/nodes/connect` (WebSocket) | provider signature | Node agent connection (challenge signed with the provider key). |
+| `GET /v1/nodes/connect` (WebSocket) | provider signature | Node agent connection (the provider key signs the gateway URL it dialed, the chain and the challenge nonce). |
 
 ### Calling the API
 
@@ -212,7 +213,9 @@ Global options: `--rpc <url>`, `--chain-id <id>`, `--deployments <file>`, `--key
 
 `serve` also takes `--model <ids>` (comma-separated; default: every model the backend lists),
 `--max-concurrency <n>` (default 4), and for the mock backend `--tok-per-sec <n>` (default 120) and
-`--mock-fail-every <n>`.
+`--mock-fail-every <n>`. A gateway on another machine is dialed over `wss://` only (buyers' prompts and the
+answers cross that link); `--allow-insecure-gateway` allows plain `ws://` on a private network, and the gateway
+must then list that URL in `GATEWAY_PUBLIC_URL`.
 
 ### Quickstart on a local chain
 

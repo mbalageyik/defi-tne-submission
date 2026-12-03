@@ -1,9 +1,11 @@
 /**
  * The node agent's gateway connection (SPEC §5.1/§5.2): logs in with the provider key (personal_sign
- * of the login message for the gateway's nonce), answers every job (availability probes are ordinary
- * jobs) by streaming chunks from the backend, and reconnects with exponential backoff (1 s doubling
- * to 30 s, ±20% jitter) after any disconnect. A silent connection is dropped after the heartbeat
- * timeout. A job the backend refused (HTTP 400, 413 or 422) is reported with reason `rejected`.
+ * of the login message naming the origin of the gateway URL it dialed, the gateway's chain and nonce,
+ * so the signature is worthless at any other gateway), answers every job (availability probes are
+ * ordinary jobs) by streaming chunks from the backend, and reconnects with exponential backoff (1 s
+ * doubling to 30 s, ±20% jitter) after any disconnect. A silent connection is dropped after the
+ * heartbeat timeout. A job the backend refused (HTTP 400, 413 or 422) is reported with reason
+ * `rejected`. A gateway off this machine is dialed over wss:// only, unless allowed otherwise.
  */
 import { WebSocket, type RawData } from 'ws';
 import {
@@ -13,6 +15,8 @@ import {
   NodeCloseCode,
   NodeProtocolError,
   encodeNodeMessage,
+  gatewayOrigin,
+  isLoopbackOrigin,
   nodeLoginMessage,
   parseGatewayToNodeMessage,
   type ChallengeMessage,
@@ -45,14 +49,20 @@ export interface NodeClientOptions {
   readonly heartbeatTimeoutMs?: number;
   /** Refuse to log in unless the gateway serves one of these chain ids (e.g. local chains for a dev key). */
   readonly allowedChainIds?: readonly number[];
+  /** Allow plain ws:// to a gateway that is not on this machine (default: wss:// only). */
+  readonly allowInsecure?: boolean;
   readonly onWelcome?: (welcome: WelcomeMessage) => void;
   readonly onDisconnect?: (code: number, reason: string) => void;
 }
 
 export type ClientState = 'idle' | 'connecting' | 'ready' | 'backoff' | 'stopped';
 
-/** `ws://host:port` → `ws://host:port/v1/nodes/connect`; http(s) schemes become ws(s). */
-export function gatewayUrl(url: string): string {
+/**
+ * `ws://host:port` → `ws://host:port/v1/nodes/connect`; http(s) schemes become ws(s). A gateway that
+ * is not on this machine must be wss:// unless `allowInsecure` (plain ws:// would let anyone on the
+ * path read buyers' prompts and the jobs' answers).
+ */
+export function gatewayUrl(url: string, options: { readonly allowInsecure?: boolean } = {}): string {
   let u: URL;
   try {
     u = new URL(url);
@@ -62,6 +72,9 @@ export function gatewayUrl(url: string): string {
   if (u.protocol === 'http:') u.protocol = 'ws:';
   else if (u.protocol === 'https:') u.protocol = 'wss:';
   if (u.protocol !== 'ws:' && u.protocol !== 'wss:') throw new TypeError(`gateway URL must be ws:// or wss://, got ${url}`);
+  if (u.protocol === 'ws:' && !options.allowInsecure && !isLoopbackOrigin(`ws://${u.host}`)) {
+    throw new TypeError(`a gateway on another machine is reached over wss:// (got ${url}); for a private network, allow plain ws:// explicitly`);
+  }
   if (u.pathname === '/' || u.pathname === '') u.pathname = NODE_CONNECT_PATH;
   return u.toString();
 }
@@ -81,6 +94,8 @@ const rawToText = (data: RawData): string => {
 export class NodeClient {
   private readonly o: NodeClientOptions;
   private readonly url: string;
+  /** Origin of the dialed URL: what the login signature names. */
+  private readonly origin: string;
   private ws: WebSocket | undefined;
   private stateValue: ClientState = 'idle';
   private attempt = 0;
@@ -98,7 +113,8 @@ export class NodeClient {
 
   constructor(options: NodeClientOptions) {
     this.o = options;
-    this.url = gatewayUrl(options.url);
+    this.url = gatewayUrl(options.url, { allowInsecure: options.allowInsecure === true });
+    this.origin = gatewayOrigin(this.url);
   }
 
   get state(): ClientState {
@@ -267,10 +283,17 @@ export class NodeClient {
       await this.stop();
       return;
     }
-    const signature = await this.o.account.signMessage({ message: nodeLoginMessage(challenge.nonce) });
+    if (challenge.chainId === undefined) {
+      this.o.logger.error('the gateway did not name its chain; not logging in');
+      ws.close(NodeCloseCode.ProtocolError, 'challenge without chainId');
+      return;
+    }
+    // the signature names the gateway this node dialed and its chain: it cannot be used anywhere else
+    const signature = await this.o.account.signMessage({ message: nodeLoginMessage({ gateway: this.origin, chainId: challenge.chainId, nonce: challenge.nonce }) });
     this.send(ws, {
       type: 'hello',
       provider: this.o.account.address,
+      gateway: this.origin,
       signature,
       models: this.o.models,
       backend: this.o.backend.name,

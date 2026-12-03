@@ -1,8 +1,9 @@
 /**
  * Provider node connections (SPEC §5.1, WebSocket `GET /v1/nodes/connect`):
  *
- *   gateway → challenge{nonce}            node → hello{provider, signature, models, backend, version}
- *   gateway → welcome{connectionId}       (signature = personal_sign of the login message for the nonce)
+ *   gateway → challenge{nonce, chainId}   node → hello{provider, gateway, signature, models, backend, version}
+ *   gateway → welcome{connectionId}       (signature = personal_sign of the login message naming the gateway
+ *                                          origin the node dialed, the chain and the nonce)
  *   gateway → job{jobId, request}         node → chunk{jobId, delta}* then done{jobId, usage, …} | error{jobId, message, reason?}
  *   gateway → cancel{jobId}               either side → ping{t} / pong{t}
  *
@@ -323,6 +324,11 @@ export class NodeSession {
 
 export interface NodeServerOptions {
   readonly chainId: number;
+  /**
+   * Whether a login signed for this gateway origin (`ws(s)://host[:port]`, the URL the node dialed) is
+   * a login to this gateway. A signature for any other origin was made for another server.
+   */
+  readonly acceptsGateway: (origin: string) => boolean;
   readonly logger: Logger;
   /** Called for a provider that proved its key; resolves to a reason to refuse it, or null to admit it. */
   readonly admit: (provider: Address) => Promise<string | null>;
@@ -365,8 +371,12 @@ export function acceptNodeConnection(ws: WebSocket, request: IncomingMessage, op
     if (ws.readyState === ws.OPEN) ws.send(encodeNodeMessage(message));
   };
 
-  const login = async (provider: Address, signature: `0x${string}`, models: readonly NodeModel[], backend: string, version: string): Promise<void> => {
-    if (!(await verifyNodeLogin(provider, nonce, signature))) {
+  const login = async (provider: Address, gateway: string, signature: `0x${string}`, models: readonly NodeModel[], backend: string, version: string): Promise<void> => {
+    if (!options.acceptsGateway(gateway)) {
+      close(NodeCloseCode.AuthFailed, `login signed for another gateway (${gateway})`);
+      return;
+    }
+    if (!(await verifyNodeLogin(provider, { gateway, chainId: options.chainId, nonce }, signature))) {
       close(NodeCloseCode.AuthFailed, 'login signature does not recover to the provider');
       return;
     }
@@ -429,7 +439,7 @@ export function acceptNodeConnection(ws: WebSocket, request: IncomingMessage, op
       return;
     }
     state = 'auth';
-    void login(getAddress(message.provider), message.signature, message.models, message.backend, message.version);
+    void login(getAddress(message.provider), message.gateway, message.signature, message.models, message.backend, message.version);
   });
 
   ws.on('close', (code: number, reasonBuf: Buffer) => {

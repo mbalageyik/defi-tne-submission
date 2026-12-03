@@ -4,7 +4,7 @@
  * id is known.
  */
 import { join } from 'node:path';
-import { LOCALHOST_CHAIN_ID } from '@tne/sdk';
+import { LOCALHOST_CHAIN_ID, gatewayOrigin } from '@tne/sdk';
 import { ConfigError, Env, dataDir } from '../../shared/env.js';
 import { parseLogLevel, type LogLevel } from '../../shared/log.js';
 
@@ -31,6 +31,12 @@ export interface GatewayEnv {
   readonly trustMockSpeed: boolean | undefined;
   /** GATEWAY_CORS_ORIGINS, comma-separated; default any origin. */
   readonly corsOrigins: readonly string[];
+  /**
+   * GATEWAY_PUBLIC_URL, comma-separated: the URLs nodes and buyers use to reach this gateway (http(s) or
+   * ws(s); a reverse proxy's public address). Node logins must name one of them; unset, only nodes on this
+   * machine (loopback URLs) can log in.
+   */
+  readonly publicUrls: readonly string[];
   /** REVOKED_KEY_NONCES: API key nonces to refuse, comma-separated. */
   readonly revokedNonces: readonly string[];
   /** `<TNE_DATA_DIR or <repo>/.tne>/gateway`. */
@@ -43,6 +49,14 @@ export function readGatewayEnv(source: Readonly<Record<string, string | undefine
   const env = new Env(source);
   const nonces = env.list('REVOKED_KEY_NONCES').map((n) => n.toLowerCase());
   for (const n of nonces) if (!/^[0-9a-f]{16,64}$/.test(n)) throw new ConfigError(`REVOKED_KEY_NONCES: ${JSON.stringify(n)} is not a key nonce (16–64 hex characters)`);
+  const publicUrls = env.list('GATEWAY_PUBLIC_URL');
+  for (const u of publicUrls) {
+    try {
+      gatewayOrigin(u);
+    } catch {
+      throw new ConfigError(`GATEWAY_PUBLIC_URL: ${JSON.stringify(u)} is not an http(s):// or ws(s):// URL`);
+    }
+  }
   let logLevel: LogLevel;
   try {
     logLevel = parseLogLevel(env.get('LOG_LEVEL'));
@@ -61,6 +75,7 @@ export function readGatewayEnv(source: Readonly<Record<string, string | undefine
     attestIntervalSeconds: env.int('ATTEST_INTERVAL_SECONDS', 5, 1, 3_600),
     trustMockSpeed: env.get('TRUST_MOCK_SPEED') === undefined ? undefined : env.bool('TRUST_MOCK_SPEED', false),
     corsOrigins: env.list('GATEWAY_CORS_ORIGINS').length > 0 ? env.list('GATEWAY_CORS_ORIGINS') : ['*'],
+    publicUrls,
     revokedNonces: nonces,
     dataDir: join(dataDir(source as NodeJS.ProcessEnv, cwd), 'gateway'),
     logLevel,

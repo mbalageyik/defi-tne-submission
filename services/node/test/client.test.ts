@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, test } from 'node:test';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { NODE_PROTOCOL_VERSION, NodeCloseCode, devAccount, verifyNodeLogin, type NodeToGatewayMessage } from '@tne/sdk';
+import { NODE_PROTOCOL_VERSION, NodeCloseCode, devAccount, gatewayOrigin, verifyNodeLogin, type NodeToGatewayMessage } from '@tne/sdk';
 import { silentLogger } from '../../shared/log.js';
 import { MockBackend } from '../src/backends/mock.js';
 import { BackendError, type Backend } from '../src/backends/types.js';
@@ -18,9 +18,12 @@ class Peer {
   private waiters: { match: (m: NodeToGatewayMessage) => boolean; resolve: (m: NodeToGatewayMessage) => void }[] = [];
   readonly closed: Promise<{ code: number; reason: string }>;
   readonly ws: WebSocket;
+  /** Origin of the URL the node dialed. */
+  readonly origin: string;
 
-  constructor(ws: WebSocket) {
+  constructor(ws: WebSocket, origin: string) {
     this.ws = ws;
+    this.origin = origin;
     ws.on('message', (data) => {
       const m = JSON.parse(data.toString()) as NodeToGatewayMessage;
       this.received.push(m);
@@ -44,12 +47,13 @@ class Peer {
     return new Promise((resolve) => this.waiters.push({ match: (m) => m.type === type && match(m as Extract<NodeToGatewayMessage, { type: T }>), resolve: resolve as (m: NodeToGatewayMessage) => void }));
   }
 
-  /** Challenge → hello (checked) → welcome. */
+  /** Challenge → hello (checked: it signs the origin the node dialed and the chain) → welcome. */
   async login(chainId = 31337): Promise<void> {
     this.send({ type: 'challenge', nonce: NONCE, protocol: NODE_PROTOCOL_VERSION, chainId });
     const hello = await this.next('hello');
     assert.equal(hello.provider, PROVIDER.address);
-    assert.ok(await verifyNodeLogin(hello.provider, NONCE, hello.signature));
+    assert.equal(hello.gateway, this.origin);
+    assert.ok(await verifyNodeLogin(hello.provider, { gateway: this.origin, chainId, nonce: NONCE }, hello.signature));
     this.send({ type: 'welcome', provider: hello.provider, connectionId: 'node_test', protocol: NODE_PROTOCOL_VERSION });
   }
 }
@@ -67,7 +71,7 @@ describe('node client', () => {
     await new Promise<void>((resolve) => wss.once('listening', () => resolve()));
     url = `ws://127.0.0.1:${(wss.address() as AddressInfo).port}/v1/nodes/connect`;
     wss.on('connection', (ws) => {
-      const peer = new Peer(ws);
+      const peer = new Peer(ws, gatewayOrigin(url));
       peers.push(peer);
       const waiting = arrivals;
       arrivals = [];
@@ -100,8 +104,13 @@ describe('node client', () => {
     assert.equal(gatewayUrl('http://127.0.0.1:8787'), 'ws://127.0.0.1:8787/v1/nodes/connect');
     assert.equal(gatewayUrl('https://gw.example'), 'wss://gw.example/v1/nodes/connect');
     assert.equal(gatewayUrl('ws://127.0.0.1:8787/custom/path'), 'ws://127.0.0.1:8787/custom/path');
+    assert.equal(gatewayUrl('ws://localhost:8787'), 'ws://localhost:8787/v1/nodes/connect');
     assert.throws(() => gatewayUrl('ftp://x'), /must be ws:\/\/ or wss:\/\//);
     assert.throws(() => gatewayUrl('nonsense'), /not a gateway URL/);
+    // a gateway on another machine is reached over TLS unless plain ws:// is allowed explicitly
+    assert.throws(() => gatewayUrl('ws://gw.example:8787'), /wss:\/\//);
+    assert.throws(() => gatewayUrl('http://192.168.1.5:8787'), /wss:\/\//);
+    assert.equal(gatewayUrl('ws://192.168.1.5:8787', { allowInsecure: true }), 'ws://192.168.1.5:8787/v1/nodes/connect');
   });
 
   test('backoff doubles from the initial delay up to the cap, with ±20% jitter', () => {

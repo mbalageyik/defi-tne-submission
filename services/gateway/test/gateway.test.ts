@@ -15,6 +15,7 @@ import {
   devAccount,
   encodeApiKey,
   encodeNodeMessage,
+  gatewayOrigin,
   nodeLoginMessage,
   recoverDeliveryReportSigner,
   vwap,
@@ -782,27 +783,42 @@ describe('node login', () => {
       ws.on('error', reject);
     });
 
-  const hello = (provider: Address, signature: string): string =>
-    encodeNodeMessage({ type: 'hello', provider, signature: signature as `0x${string}`, models: [{ id: 'mock-1', digest: null }], backend: 'mock', version: 'test' });
+  const origin = (): string => gatewayOrigin(h.wsUrl);
+  const hello = (provider: Address, signature: string, gateway = origin()): string =>
+    encodeNodeMessage({ type: 'hello', provider, gateway, signature: signature as `0x${string}`, models: [{ id: 'mock-1', digest: null }], backend: 'mock', version: 'test' });
+  const sign = (account: typeof A, nonce: string, gateway = origin(), chainId = 31337): Promise<`0x${string}`> =>
+    account.signMessage({ message: nodeLoginMessage({ gateway, chainId, nonce }) });
 
   test('the challenge names the protocol and chain', async () => {
     const r = await login(async () => undefined);
-    assert.equal(r.challenge['protocol'], 1);
+    assert.equal(r.challenge['protocol'], 2);
     assert.equal(r.challenge['chainId'], 31337);
     assert.match(String(r.challenge['nonce']), /^[0-9a-f]{32,}$/);
     assert.equal(r.code, NodeCloseCode.HelloTimeout);
   });
 
   test('refuses a provider that is not registered', async () => {
-    const r = await login(async (nonce) => hello(OUTSIDER.address, await OUTSIDER.signMessage({ message: nodeLoginMessage(nonce) })));
+    const r = await login(async (nonce) => hello(OUTSIDER.address, await sign(OUTSIDER, nonce)));
     assert.equal(r.code, NodeCloseCode.AuthFailed);
     assert.match(r.reason, /not registered in ProviderRegistry/);
   });
 
   test('refuses a signature that does not recover to the claimed provider', async () => {
-    const r = await login(async (nonce) => hello(A.address, await OUTSIDER.signMessage({ message: nodeLoginMessage(nonce) })));
+    const r = await login(async (nonce) => hello(A.address, await sign(OUTSIDER, nonce)));
     assert.equal(r.code, NodeCloseCode.AuthFailed);
     assert.match(r.reason, /does not recover/);
+  });
+
+  test('refuses a login signed for another gateway or another chain', async () => {
+    const elsewhere = await login(async (nonce) => hello(A.address, await sign(A, nonce, 'wss://evil.example'), 'wss://evil.example'));
+    assert.equal(elsewhere.code, NodeCloseCode.AuthFailed);
+    assert.match(elsewhere.reason, /signed for another gateway \(wss:\/\/evil\.example\)/);
+    // the right origin in the hello, but the signature names another one
+    const mismatch = await login(async (nonce) => hello(A.address, await sign(A, nonce, 'wss://evil.example')));
+    assert.equal(mismatch.code, NodeCloseCode.AuthFailed);
+    const otherChain = await login(async (nonce) => hello(A.address, await sign(A, nonce, origin(), 43113)));
+    assert.equal(otherChain.code, NodeCloseCode.AuthFailed);
+    assert.match(otherChain.reason, /does not recover/);
   });
 
   test('accepts a registered provider and drops it from routing when it disconnects', async () => {

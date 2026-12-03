@@ -116,6 +116,7 @@ export const COMMANDS: readonly CommandSpec[] = [
       { name: 'tok-per-sec', type: 'string', valueName: 'n', description: 'mock speed, tokens per second (default 120)' },
       { name: 'mock-fail-every', type: 'string', valueName: 'n', description: 'mock: fail every n-th job (default never)' },
       { name: 'max-concurrency', type: 'string', valueName: 'n', description: 'jobs run at once (default 4)' },
+      { name: 'allow-insecure-gateway', type: 'boolean', description: 'allow plain ws:// to a gateway on another machine (private networks only)' },
     ],
   },
 ];
@@ -300,6 +301,7 @@ async function cmdServe(ctx: Context): Promise<void> {
     version: `tne-node/${VERSION}`,
     logger,
     maxConcurrency: intOption(ctx.parsed, 'max-concurrency', 1, 256) ?? 4,
+    allowInsecure: flag(ctx.parsed, 'allow-insecure-gateway'),
     ...(key.source === 'dev' ? { allowedChainIds: [LOCALHOST_CHAIN_ID, TNE_L1_CHAIN_ID] } : {}),
   });
   logger.info('serving', { provider: key.account.address, key: keyLabel(key), backend: backendName, models: models.map((m) => m.id).join(',') });

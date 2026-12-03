@@ -522,6 +522,9 @@ describe('configuration', () => {
       '/',
     );
     assert.deepEqual([custom.port, custom.attestorKeys, custom.trustMockSpeed, custom.corsOrigins, custom.revokedNonces], [0, [key], false, ['http://a.test', 'http://b.test'], ['feedfacefeedface']]);
+    assert.deepEqual(env.publicUrls, []);
+    assert.deepEqual(readGatewayEnv({ GATEWAY_PUBLIC_URL: 'https://gw.example, wss://gw2.example' }, '/').publicUrls, ['https://gw.example', 'wss://gw2.example']);
+    assert.throws(() => readGatewayEnv({ GATEWAY_PUBLIC_URL: 'gw.example' }), /GATEWAY_PUBLIC_URL/);
     assert.throws(() => readGatewayEnv({ GATEWAY_PORT: 'eighty' }), /GATEWAY_PORT must be an integer/);
     assert.throws(() => readGatewayEnv({ RPC_URL: 'ftp://x' }), /RPC_URL/);
     assert.throws(() => readGatewayEnv({ ATTESTOR_KEY: '0x1234' }), /ATTESTOR_KEY/);

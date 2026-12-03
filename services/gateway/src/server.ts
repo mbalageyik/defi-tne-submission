@@ -27,6 +27,8 @@ import {
   ProviderStatus,
   SSE_DONE,
   encodeNodeMessage,
+  gatewayOrigin,
+  isLoopbackOrigin,
   encodeSseComment,
   encodeSseEvent,
   formatIsoUtc,
@@ -87,6 +89,12 @@ export interface GatewayConfig {
   readonly keepAliveMs?: number;
   /** Node login and heartbeat timing (tests shorten them). */
   readonly node?: { readonly helloTimeoutMs?: number; readonly pingIntervalMs?: number; readonly heartbeatTimeoutMs?: number };
+  /**
+   * URLs by which nodes and buyers reach this gateway (GATEWAY_PUBLIC_URL), e.g. `https://gw.example`.
+   * Node logins (and API keys) must name one of them; without any, only loopback origins are accepted,
+   * which suits a gateway that nodes reach on the same machine.
+   */
+  readonly publicUrls?: readonly string[];
 }
 
 export interface GatewayServices {
@@ -835,6 +843,10 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
   const wss = new WebSocketServer({ noServer: true, maxPayload: NODE_MAX_MESSAGE_BYTES });
   const nodeLog = log.child('nodes');
 
+  // a node login names the origin the node dialed: one of the public URLs, or loopback when there are none
+  const publicOrigins = new Set((config.publicUrls ?? []).map((u) => gatewayOrigin(u)));
+  const acceptsGateway = (origin: string): boolean => (publicOrigins.size > 0 ? publicOrigins.has(origin) : isLoopbackOrigin(origin));
+
   const admit = async (provider: Address): Promise<string | null> => {
     const info = await chain.getProvider(provider);
     if (info.status === ProviderStatus.None) return `${provider} is not registered in ProviderRegistry (run tne-node register)`;
@@ -850,6 +862,7 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
     wss.handleUpgrade(req, socket, head, (ws) => {
       acceptNodeConnection(ws, req, {
         chainId: config.chainId,
+        acceptsGateway,
         logger: nodeLog,
         admit,
         ...(config.node ?? {}),

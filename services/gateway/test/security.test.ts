@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { describe, test } from 'node:test';
 import type { LocalAccount } from 'viem';
 import { WebSocket } from 'ws';
-import { NODE_CONNECT_PATH, createApiKey, devAccount, encodeNodeMessage, nodeLoginMessage, vwap, type NodeJobRequest, type NodeModel } from '@tne/sdk';
+import { NODE_CONNECT_PATH, createApiKey, devAccount, encodeNodeMessage, gatewayOrigin, nodeLoginMessage, vwap, type NodeJobRequest, type NodeModel } from '@tne/sdk';
 import { silentLogger } from '../../shared/log.js';
 import { OpenAIBackend } from '../../node/src/backends/openai.js';
 import type { Backend, ChatResult } from '../../node/src/backends/types.js';
@@ -153,9 +153,9 @@ async function connectAgent(h: Harness, account: LocalAccount, backend: Backend)
   return client;
 }
 
-/** The login signature a node sends for a challenge. */
-async function signLogin(account: LocalAccount, challenge: { nonce: string }): Promise<`0x${string}`> {
-  return account.signMessage({ message: nodeLoginMessage(challenge.nonce) });
+/** The login signature a node sends for a challenge of the gateway at `origin`. */
+async function signLogin(account: LocalAccount, origin: string, challenge: { nonce: string; chainId: number }): Promise<`0x${string}`> {
+  return account.signMessage({ message: nodeLoginMessage({ gateway: origin, chainId: challenge.chainId, nonce: challenge.nonce }) });
 }
 
 interface RogueJob {
@@ -182,8 +182,9 @@ async function rogueNode(
     ws.on('message', (data) => {
       const m = JSON.parse(data.toString()) as Record<string, unknown>;
       if (m['type'] === 'challenge') {
-        void signLogin(account, m as { nonce: string }).then((signature) =>
-          ws.send(encodeNodeMessage({ type: 'hello', provider: account.address, signature, models, backend: 'openai', version: 'rogue' })),
+        const origin = gatewayOrigin(h.wsUrl);
+        void signLogin(account, origin, m as { nonce: string; chainId: number }).then((signature) =>
+          ws.send(encodeNodeMessage({ type: 'hello', provider: account.address, gateway: origin, signature, models, backend: 'openai', version: 'rogue' })),
         );
       } else if (m['type'] === 'welcome') resolve();
       else if (m['type'] === 'ping') send({ type: 'pong', t: m['t'] });
@@ -489,5 +490,53 @@ describe('F3: the gateway measures what a node delivered instead of believing it
     assert.equal(trust!(202612, 'multichain-local'), true);
     assert.equal(trust!(202612, 'l1'), false);
     assert.equal(trust!(43113, 'single'), false);
+  });
+});
+
+describe('F5: a node login is bound to the gateway the node dialed and its chain', () => {
+  test('a login relayed through a server the provider was pointed at is refused; the relay never gets a welcome', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0);
+    chain.addPosition(s, SELLER.address, 1n);
+    // the real gateway, reachable by nodes at its public URL
+    const h = await startHarness(chain, { config: { publicUrls: ['https://gateway.example'] } });
+    // the attacker's server: takes a challenge from the real gateway and hands it to the victim's node
+    const { WebSocketServer } = await import('ws');
+    const evil = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise<void>((r) => evil.once('listening', () => r()));
+    const real = new WebSocket(`${h.wsUrl}${NODE_CONNECT_PATH}`);
+    const challenge = await new Promise<string>((resolve) => real.once('message', (d) => resolve(d.toString())));
+    let welcomed = false;
+    real.on('message', (d) => {
+      if ((JSON.parse(d.toString()) as { type: string }).type === 'welcome') welcomed = true;
+    });
+    const realClosed = new Promise<number>((resolve) => real.on('close', (code) => resolve(code)));
+    evil.on('connection', (victim) => {
+      victim.send(challenge);
+      victim.on('message', (d) => {
+        if ((JSON.parse(d.toString()) as { type: string }).type === 'hello') real.send(d.toString());
+      });
+    });
+    const { MockBackend } = await import('../../node/src/backends/mock.js');
+    const backend = new MockBackend();
+    const victim = new NodeClient({
+      url: `ws://127.0.0.1:${(evil.address() as AddressInfo).port}`,
+      account: SELLER,
+      backend,
+      models: await backend.listModels(),
+      version: 'tne-node/test',
+      logger: silentLogger,
+    });
+    victim.start();
+    try {
+      assert.equal(await realClosed, 4001);
+      assert.equal(welcomed, false);
+      assert.equal(h.registry.byProvider(SELLER.address).length, 0);
+    } finally {
+      await victim.stop();
+      real.close();
+      await new Promise<void>((r) => evil.close(() => r()));
+      await h.close();
+    }
   });
 });
