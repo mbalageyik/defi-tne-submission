@@ -366,8 +366,9 @@ describe('Index pages with the chain read', () => {
     assert.match(t, new RegExp(`^Index / ${LABEL.replace(/\./g, '\\.')} ${LABEL.replace(/\./g, '\\.')} Graded throughput, G2 Workhorse, EU West hub, zero data retention, index key`));
     assert.match(out, /<h1[^>]*>/);
     assert.ok(t.includes('G2 Workhorse · EU West · D2 ZDR: one value per 1 h period, in $/M dTok, from the primary trades of every series under this key. 3 published points so far.'), t);
-    assert.ok(t.includes(`key ${KEY.slice(0, 10)}…${KEY.slice(-6)} Copy`), t);
-    assert.ok(out.includes(`title="${KEY}"`));
+    // The key id is whole, with its copy button, first in the Feed list (never cut short outside a dense table).
+    assert.ok(t.includes(`Index key (bytes32) ${KEY} Copy Address ${FEED} Copy`), t);
+    assert.ok(out.includes(`aria-label="Copy ${LABEL} key id"`));
     const span = `${timeCell(START - HOUR)}–${timeCell(START).split(' ').pop()} UTC`;
     assert.ok(t.includes(`Official value $2.460 /M dTok period ${span} · 30 min ago ${timeText(START + 30n)} · n = 12 prints`), t);
     assert.ok(t.includes(`Latest period $2.460 /M dTok ${span} Sufficient ${timeText(START + 30n)} · n = 12 prints`), t);
@@ -409,7 +410,8 @@ describe('Index pages with the chain read', () => {
     const seed = (d: KeyDetail) => (qc: QueryClient) => qc.setQueryData([31337, 'index-key', A.index, LABEL], d);
     const none = page(`/index/${LABEL}`, '/index/:label', <IndexKeyPage />, seed(base));
     const t = keyed(none);
-    assert.ok(t.includes(`No feed for this key The deployment has no IndexFeed for ${LABEL}. All feeds`), t);
+    assert.ok(t.includes(`No feed for this key The deployment has no IndexFeed for ${LABEL}. A contract reads its official value from ComputePriceIndex.keyInfo(key) with the key above. All feeds`), t);
+    assert.ok(t.includes(`Index key (bytes32) ${KEY} Copy`), t);
     assert.ok(none.includes('href="/index"'));
     assert.match(t, /No published point yet The keeper publishes each period once it has ended\./);
     assert.match(t, /None excluded Every print under this key so far was between unrelated entities\./);
@@ -472,7 +474,7 @@ describe('Assurance page with the chain read', () => {
     assert.ok(t.includes(`Levies received · ${SYM} $12.00 n = 7 levies`), t);
     assert.ok(t.includes(`Cover paid · ${SYM} $20.00 n = 1 claim`), t);
     assert.ok(t.includes(`Cap per claim · ${SYM} $15,000.00 15.00% of assets, at most $250,000.00`), t);
-    assert.ok(t.includes('ERC-4626 shares of T&E Delivery Assurance Fund ·'), t);
+    assert.ok(t.includes(`ERC-4626 shares of T&E Delivery Assurance Fund ${A.vault.slice(0, 21)}`), t);
     // the fund's address, whole in its tooltip and copyable (it breaks only in its middle)
     assert.ok(out.includes(`title="${A.vault}"`));
     assert.match(out, /aria-label="Copy fund address"/);
@@ -516,7 +518,7 @@ describe('Network page', () => {
     assert.match(t, /^Network Chain and contracts Where the market runs: one chain holds every contract of this deployment\./);
     // The lede claims no L1 on a single chain: the L1 is the one we are building.
     assert.ok(t.includes('the T&E Compute L1 we are building'));
-    assert.match(out, /title="test tokens, no value"><span aria-hidden="true"[^>]*>.*?<\/span><span>Local devnet: test tokens, no value<\/span>/);
+    assert.match(out, /title="a chain on this machine: every token on it is a test token with no value"><span aria-hidden="true"[^>]*>.*?<\/span><span>Local devnet: test tokens, no value<\/span>/);
     // The deployment as a map: this chain and its contracts grouped by what they do.
     assert.match(t, /Sheet 1 · Chain Local devnet, chain 31337 Single chain: every contract on this network, no ICM\./);
     assert.match(out, /aria-label="Deployment map"/);

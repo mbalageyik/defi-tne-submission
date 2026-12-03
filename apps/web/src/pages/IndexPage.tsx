@@ -13,14 +13,14 @@ import { FlagDots } from '../components/cpi/Flags.js';
 import { FeedSnippet, FeedsTable, Methodology } from '../components/cpi/Methodology.js';
 import { KeysTable, printsSoFar, ProvisionalTable } from '../components/cpi/KeysTable.js';
 import { useKeyHistories } from '../components/cpi/queries.js';
-import { AddressValue, Code, EditionText, Kv } from '../components/network/Kv.js';
+import { AddressValue, Code, CopyValue, EditionText, Kv } from '../components/network/Kv.js';
 import { Figure, Provenance } from '../components/atlas/Figure.js';
 import { LinkArrow } from '../components/atlas/icons.js';
+import { NBSP } from '../components/atlas/tokens.js';
 import { KeyDecoder } from '../components/atlas/KeyDecoder.js';
 import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { StatStrip } from '../components/atlas/StatStrip.js';
 import { StepLine } from '../components/atlas/StepLine.js';
-import { CopyButton } from '../components/CopyButton.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
@@ -185,6 +185,18 @@ export function sparkPoints(history: readonly IndexPointData[]) {
   return history.map((h) => (h.value > 0n ? { value: Number(h.value), carried: (h.flags & IndexFlag.CARRIED) !== 0 } : null));
 }
 
+/**
+ * The source line of a figure in the key's strip: when it was published and how many prints it rests on,
+ * each part kept whole so a narrow cell breaks the line between them, never inside "n = 7 prints".
+ */
+function StatSource({ at, n }: { readonly at?: bigint | undefined; readonly n: number }) {
+  return (
+    <span className="text-fg-3">
+      <EditionText parts={[at !== undefined ? timeText(at) : null, `n = ${countText(n)} ${n === 1 ? 'print' : 'prints'}`]} />
+    </span>
+  );
+}
+
 /** The key page's header: the breadcrumb, the key decoded as the h1, a lede and, on the right, the edition line. */
 function KeyHeader({ label, lede, aside }: { readonly label: string; readonly lede?: ReactNode; readonly aside?: ReactNode }) {
   return (
@@ -192,7 +204,7 @@ function KeyHeader({ label, lede, aside }: { readonly label: string; readonly le
       crumbs={[{ to: '/index', label: 'Index' }]}
       kicker={label}
       ownHeading
-      title={<KeyDecoder ticker={label} as="h1" size="xl" />}
+      title={<KeyDecoder ticker={label} as="h1" size="md" />}
       lede={lede}
       aside={aside}
     />
@@ -310,19 +322,12 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           label={d.label}
           lede={lede}
           aside={
-            <div className="flex flex-col gap-2 lg:items-end">
-              <Provenance className="text-left">
-                <span className="block">
-                  <EditionText parts={[`chain ${protocol.chainId}`, `block ${countText(d.head.number)}`]} />
-                </span>
-                <span className="block">chain time {timeText(d.head.timestamp)}</span>
-              </Provenance>
-              <span className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 lg:justify-end">
-                <span className="text-caption text-fg-3">key</span>
-                <Code title={d.key}>{`${d.key.slice(0, 10)}…${d.key.slice(-6)}`}</Code>
-                <CopyButton text={d.key} what={`${d.label} key`} />
+            <Provenance className="text-left">
+              <span className="block">
+                <EditionText parts={[`chain ${protocol.chainId}`, `block ${countText(d.head.number)}`]} />
               </span>
-            </div>
+              <span className="block">chain time {timeText(d.head.timestamp)}</span>
+            </Provenance>
           }
         />
         <StatStrip lead label="Key figures">
@@ -332,10 +337,19 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
             value={h.official ? fmt(h.official.value) : null}
             unit={suffix}
             tone="transacted"
-            at={h.official?.publishedAt}
-            n={h.official ? [h.official.n, h.official.n === 1 ? 'print' : 'prints'] : undefined}
             missing="no official value yet"
-            note={h.official ? `period ${h.official.period.text} · ${h.official.age}` : `${h.none?.title ?? 'No official value yet'}: ${h.none?.detail ?? ''}`}
+            note={
+              h.official ? (
+                <span className="flex flex-col gap-1">
+                  <span>
+                    <EditionText parts={[`period ${h.official.period.text}`, h.official.age]} />
+                  </span>
+                  <StatSource at={h.official.publishedAt} n={h.official.n} />
+                </span>
+              ) : (
+                `${h.none?.title ?? 'No official value yet'}: ${h.none?.detail ?? ''}`
+              )
+            }
           />
           <Stat
             label="Latest period"
@@ -344,13 +358,12 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
             unit={suffix}
             tone="transacted"
             missing={h.latest ? 'the latest period published no value' : 'no period published yet'}
-            at={latest?.publishedAt}
-            n={latest ? [latest.n, latest.n === 1 ? 'print' : 'prints'] : undefined}
             note={
               h.latest ? (
                 <span className="flex flex-col gap-1">
-                  <span>{h.latest.period.text}</span>
+                  <span>{h.latest.period.text.replace(/ UTC$/, `${NBSP}UTC`)}</span>
                   <FlagDots flags={h.latest.flags} point={h.latest} className="text-caption" />
+                  {latest ? <StatSource at={latest.publishedAt} n={latest.n} /> : null}
                 </span>
               ) : undefined
             }
@@ -361,9 +374,15 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
             value={d.provisional.vwap > 0n ? fmt(d.provisional.vwap) : null}
             unit={suffix}
             tone="transacted"
-            n={[d.provisional.n, d.provisional.n === 1 ? 'print' : 'prints']}
             missing="no print this period"
-            note={`${plural(d.provisional.pairs, 'pair')} · ends ${timeCell(current.end)} UTC`}
+            note={
+              <span className="flex flex-col gap-1">
+                <span>
+                  <EditionText parts={[plural(d.provisional.pairs, 'pair'), `ends ${timeCell(current.end)} UTC`]} />
+                </span>
+                <StatSource n={d.provisional.n} />
+              </span>
+            }
           />
         </StatStrip>
       </div>
@@ -472,43 +491,55 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           title="Feed"
           dek="The key's IndexFeed answers Chainlink's AggregatorV3Interface, so a contract reads the official value the way it reads any price feed."
         />
-        <div className="mt-8">
-          {d.feed ? (
-            <div className="grid min-w-0 grid-cols-1 gap-10 lg:grid-cols-12">
-              <Kv
-                className="lg:col-span-9 2xl:col-span-8"
-                label="Feed"
-                rows={[
-                  {
+        <div className="mt-8 grid min-w-0 grid-cols-1 gap-10 lg:grid-cols-12">
+          <Kv
+            className="lg:col-span-9 2xl:col-span-8"
+            label="Feed"
+            rows={[
+              {
+                term: 'Index key (bytes32)',
+                value: <CopyValue value={d.key} what={`${d.label} key id`} />,
+              },
+              d.feed
+                ? {
                     term: 'Address',
                     value: <AddressValue value={d.feed.address} what={`${d.label} feed address`} href={explorerUrl(protocol.chainId, 'address', d.feed.address, protocol.explorer)} />,
-                  },
-                  { term: 'description()', value: <Code>{d.feed.description}</Code> },
-                  { term: 'decimals()', value: d.feed.decimals },
-                  {
+                  }
+                : null,
+              d.feed ? { term: 'description()', value: <Code>{d.feed.description}</Code> } : null,
+              d.feed ? { term: 'decimals()', value: d.feed.decimals } : null,
+              d.feed
+                ? {
                     term: 'latestRoundData()',
                     value: d.feed.latest ? (
                       <span>
-                        round <Code>{String(d.feed.latest.roundId)}</Code> · answer <span className="font-semibold">{fmt(d.feed.latest.answer)}</span> · updated {timeText(d.feed.latest.updatedAt)}
+                        <span className="whitespace-nowrap">
+                          round <Code>{String(d.feed.latest.roundId)}</Code> ·
+                        </span>{' '}
+                        <span className="whitespace-nowrap">
+                          answer <span className="font-semibold">{fmt(d.feed.latest.answer)}</span> ·
+                        </span>{' '}
+                        <span className="whitespace-nowrap">updated {timeText(d.feed.latest.updatedAt)}</span>
                       </span>
                     ) : (
                       <span className="text-fg-2">reverts NoData(): no official value yet</span>
                     ),
-                  },
-                ]}
-              />
-              <div className="min-w-0 lg:col-span-12">
-                <FeedSnippet feed={d.feed.address} label={d.label} periodLength={d.periodLength} />
-              </div>
-            </div>
-          ) : (
-            <Empty label="No feed for this key">
-              The deployment has no IndexFeed for {d.label}.{' '}
-              <Link to="/index">
-                <LinkArrow>All feeds</LinkArrow>
-              </Link>
-            </Empty>
-          )}
+                  }
+                : null,
+            ]}
+          />
+          <div className="min-w-0 lg:col-span-12">
+            {d.feed ? (
+              <FeedSnippet feed={d.feed.address} label={d.label} periodLength={d.periodLength} />
+            ) : (
+              <Empty label="No feed for this key">
+                The deployment has no IndexFeed for {d.label}. A contract reads its official value from <Code>ComputePriceIndex.keyInfo(key)</Code> with the key above.{' '}
+                <Link to="/index">
+                  <LinkArrow>All feeds</LinkArrow>
+                </Link>
+              </Empty>
+            )}
+          </div>
         </div>
       </section>
     </>

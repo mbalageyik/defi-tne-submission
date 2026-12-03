@@ -99,3 +99,16 @@ export function AddressValue({
     </span>
   );
 }
+
+/**
+ * A long code that is not an address (a key id, a blockchain ID, a hash): the whole value, wrapped where it
+ * must be, with its copy button. Never cut short (docs/DESIGN.md §6.6).
+ */
+export function CopyValue({ value, what, className }: { readonly value: string; readonly what: string; readonly className?: string | undefined }) {
+  return (
+    <span className={cx('flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5', className)}>
+      <Code className="min-w-0">{value}</Code>
+      <CopyButton text={value} what={what} />
+    </span>
+  );
+}

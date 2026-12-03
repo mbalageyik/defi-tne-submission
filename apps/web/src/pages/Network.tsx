@@ -102,7 +102,7 @@ function NetworkView() {
           dek={deployment ? `${MODE_TEXT[deployment.mode]}.` : 'No deployment of the market for this chain in this build.'}
           aside={
             isLocalChain(chainId) ? (
-              <StatusDot tone="muted" hollow label="Local devnet: test tokens, no value" title="test tokens, no value" />
+              <StatusDot tone="muted" hollow label={`${protocol.network.name}: test tokens, no value`} title="a chain on this machine: every token on it is a test token with no value" />
             ) : snapshot ? (
               <StatusDot tone="ink" label="Recorded snapshot" title="a read-only recording of a local run" />
             ) : null
@@ -213,7 +213,15 @@ function NetworkView() {
           dek="How the L1 and C-Chain pass index points and USDC to each other when the market runs on the L1."
         />
         <div className="mt-8">
-          {live.isLoading && deployment?.icm ? <p className="text-caption text-fg-3">Reading chain {chainId}…</p> : <IcmPanel icm={l?.icm ?? null} mode={deployment?.mode} />}
+          {!deployment ? (
+            <Empty label="No ICM link">
+              This build carries no deployment of the market on {protocol.network.name}, so there is no ICM link to read here.
+            </Empty>
+          ) : live.isLoading && deployment.icm ? (
+            <p className="text-caption text-fg-3">Reading chain {chainId}…</p>
+          ) : (
+            <IcmPanel icm={l?.icm ?? null} mode={deployment.mode} chainId={chainId} explorer={explorer} />
+          )}
         </div>
       </section>
 

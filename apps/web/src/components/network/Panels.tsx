@@ -4,14 +4,14 @@
  * precompiles and an add-network button; the ICM link; and the local devnet's chain-time controls through
  * the keeper's dev server.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Chain } from 'viem';
-import { isLocalChain, type Deployment } from '@tne/sdk';
+import { explorerUrl, isLocalChain, type Deployment } from '@tne/sdk';
 import { advanceTime } from '../../lib/devtools.js';
 import { appEnv } from '../../lib/env.js';
 import { explainError } from '../../lib/errors.js';
-import { countText, durationText, moneyText, timeText } from '../../lib/format.js';
+import { countText, durationText, moneyText, plural, timeText } from '../../lib/format.js';
 import { contractRows, L1_FACTS, PRECOMPILES, type ContractRow, type IcmView, type NetworkLive, type Precompile } from '../../lib/networkInfo.js';
 import { useKeeperStatus, useKeeperTime } from '../../lib/pageQueries.js';
 import { useKeeperService } from '../../lib/services.js';
@@ -23,7 +23,7 @@ import { Empty } from '../States.js';
 import { useToasts } from '../Toast.js';
 import { AddNetworkButton } from '../Wallet.js';
 import { Missing } from '../Value.js';
-import { AddressValue, Code, Kv } from './Kv.js';
+import { AddressValue, Code, CopyValue, Kv } from './Kv.js';
 
 export function ContractsTable({ deployment, explorer, live }: { readonly deployment: Deployment; readonly explorer: string | null; readonly live: NetworkLive | undefined }) {
   const rows = contractRows(deployment, explorer);
@@ -63,14 +63,35 @@ export function ContractsTable({ deployment, explorer, live }: { readonly deploy
 
 export { AddNetworkButton };
 
+/**
+ * The precompiles the L1 genesis enables, as a ruled legend (two columns from 1024 px): the name, its
+ * fixed address, why it is on and its genesis key, each whole on its own line, so no column squeezes an
+ * address or a key into broken pieces.
+ */
+function PrecompileList() {
+  return (
+    <div className="min-w-0">
+      <h3 className="type-label text-fg-3">Precompiles · enabled at genesis</h3>
+      <ul aria-label="Precompiles" className="mt-3 grid min-w-0 grid-cols-1 gap-x-12 border-t border-fg lg:grid-cols-2">
+        {PRECOMPILES.map((p: Precompile) => (
+          <li key={p.address} className="flex min-w-0 flex-col gap-1 border-b border-rule py-3">
+            <span className="text-ui font-semibold text-fg">{p.name}</span>
+            {/* 13 px: the 42 characters fit one line at 390 px */}
+            <Code className="text-code">{p.address}</Code>
+            <span className="text-caption text-fg-2">{p.what}</span>
+            <span className="text-caption text-fg-3">
+              genesis key <Code className="text-fg-2">{p.configKey}</Code>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 text-caption text-fg-3">enabled in the L1 genesis (l1/genesis.local.json) at the fixed subnet-evm addresses</p>
+    </div>
+  );
+}
+
 export function L1Panel({ chain }: { readonly chain: Chain }) {
   const f = L1_FACTS.feeConfig;
-  const columns: Column<Precompile>[] = [
-    { key: 'name', header: 'Precompile', primary: true, render: (p) => <span className="font-medium text-fg">{p.name}</span> },
-    { key: 'address', header: 'Address', block: true, render: (p) => <Code>{p.address}</Code> },
-    { key: 'what', header: 'Why it is on', block: true, render: (p) => <span className="text-fg-2">{p.what}</span> },
-    { key: 'key', header: 'Genesis key', hidePhone: true, render: (p) => <Code className="text-fg-2">{p.configKey}</Code> },
-  ];
   return (
     <div className="flex min-w-0 flex-col gap-10">
       <div className="grid min-w-0 grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-2">
@@ -81,7 +102,7 @@ export function L1Panel({ chain }: { readonly chain: Chain }) {
             { term: 'VM', value: <Code>{L1_FACTS.vm}</Code> },
             { term: 'Gas token', value: `${L1_FACTS.gasToken} · gas only, allocated by the native minter` },
             { term: 'Validators', value: L1_FACTS.validators },
-            { term: 'Admin', value: <Code>{L1_FACTS.admin}</Code> },
+            { term: 'Admin', value: <CopyValue value={L1_FACTS.admin} what="L1 admin address" /> },
             { term: 'RPC', value: <Code>{chain.rpcUrls.default.http[0] ?? '—'}</Code> },
           ]}
         />
@@ -100,7 +121,7 @@ export function L1Panel({ chain }: { readonly chain: Chain }) {
           ]}
         />
       </div>
-      <DataTable label="Precompiles" columns={columns} rows={PRECOMPILES} rowKey={(p) => p.address} caption="enabled in the L1 genesis (l1/genesis.local.json) at the fixed subnet-evm addresses" />
+      <PrecompileList />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <AddNetworkButton chain={chain} />
         <span className="text-caption text-fg-3">adds the L1 with this build's RPC URL (wallet_addEthereumChain)</span>
@@ -109,9 +130,27 @@ export function L1Panel({ chain }: { readonly chain: Chain }) {
   );
 }
 
-const hex = (h: string): string => `${h.slice(0, 10)}…${h.slice(-6)}`;
+/** What a value of the ICM link says under its address, in one caption line. */
+const Says = ({ children }: { readonly children: ReactNode }) => <span className="block text-caption text-fg-2">{children}</span>;
 
-export function IcmPanel({ icm, mode }: { readonly icm: IcmView | null; readonly mode: Deployment['mode'] | undefined }) {
+/**
+ * The ICM link of an `l1` or `multichain-local` deployment: the messenger, this chain's blockchain ID, the
+ * peer chain, and the index broadcaster or mirror and the USDC bridge home or remote that this chain holds.
+ * Every address and ID is whole (copy, and the explorer for this chain's own contracts); the far side's
+ * addresses are named in the caption under each.
+ */
+export function IcmPanel({
+  icm,
+  mode,
+  chainId,
+  explorer = null,
+}: {
+  readonly icm: IcmView | null;
+  readonly mode: Deployment['mode'] | undefined;
+  /** This chain, for explorer links to its own contracts. */
+  readonly chainId?: number | undefined;
+  readonly explorer?: string | null | undefined;
+}) {
   if (!icm) {
     return (
       <Empty label="Single chain: no ICM">
@@ -126,6 +165,7 @@ export function IcmPanel({ icm, mode }: { readonly icm: IcmView | null; readonly
       </Empty>
     );
   }
+  const href = (a: string): string | null => (chainId === undefined ? null : explorerUrl(chainId, 'address', a, explorer));
   return (
     <Kv
       label="ICM link"
@@ -133,28 +173,23 @@ export function IcmPanel({ icm, mode }: { readonly icm: IcmView | null; readonly
         {
           term: 'Messenger',
           value: (
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Code>{icm.messenger}</Code>
-              {icm.messengerHasCode ? null : <StatusDot tone="down" label="No code" />}
+            <span className="flex flex-col gap-1.5">
+              <AddressValue value={icm.messenger} what="ICM messenger address" href={href(icm.messenger)} />
+              {icm.messengerHasCode ? null : <StatusDot tone="down" label="No code" title="nothing at this address: no messenger deployed on this chain" />}
             </span>
           ),
         },
-        {
-          term: 'This blockchain ID',
-          value: (
-            <Code title={icm.blockchainID}>
-              {hex(icm.blockchainID)}
-            </Code>
-          ),
-        },
+        { term: 'This blockchain ID', value: <CopyValue value={icm.blockchainID} what="this chain's blockchain ID" /> },
         { term: 'Peer chain', value: icm.peerChainId ?? <Missing why="no peer chain in the deployment" /> },
         icm.broadcaster
           ? {
               term: 'IndexBroadcaster',
               value: (
-                <span>
-                  <Code>{icm.broadcaster.address}</Code> to the mirror <Code>{icm.broadcaster.mirror}</Code> on <Code title={icm.broadcaster.destinationBlockchainID}>{hex(icm.broadcaster.destinationBlockchainID)}</Code> · epoch{' '}
-                  {String(icm.broadcaster.destinationEpoch)}
+                <span className="flex flex-col gap-1.5">
+                  <AddressValue value={icm.broadcaster.address} what="IndexBroadcaster address" href={href(icm.broadcaster.address)} />
+                  <Says>
+                    to the mirror <Code>{icm.broadcaster.mirror}</Code> on <Code>{icm.broadcaster.destinationBlockchainID}</Code> · epoch {String(icm.broadcaster.destinationEpoch)}
+                  </Says>
                 </span>
               ),
             }
@@ -163,8 +198,11 @@ export function IcmPanel({ icm, mode }: { readonly icm: IcmView | null; readonly
           ? {
               term: 'IndexMirror',
               value: (
-                <span>
-                  <Code>{icm.mirror.address}</Code> from the broadcaster <Code>{icm.mirror.broadcaster}</Code> · {countText(icm.mirror.keys)} keys mirrored
+                <span className="flex flex-col gap-1.5">
+                  <AddressValue value={icm.mirror.address} what="IndexMirror address" href={href(icm.mirror.address)} />
+                  <Says>
+                    from the broadcaster <Code>{icm.mirror.broadcaster}</Code> · {plural(icm.mirror.keys, 'key')} mirrored
+                  </Says>
                 </span>
               ),
             }
@@ -173,8 +211,11 @@ export function IcmPanel({ icm, mode }: { readonly icm: IcmView | null; readonly
           ? {
               term: 'SettlementTokenHome',
               value: (
-                <span>
-                  <Code>{icm.home.address}</Code> · {moneyText(icm.home.locked)} locked for the remote <Code>{icm.home.remote}</Code>
+                <span className="flex flex-col gap-1.5">
+                  <AddressValue value={icm.home.address} what="SettlementTokenHome address" href={href(icm.home.address)} />
+                  <Says>
+                    {moneyText(icm.home.locked)} locked for the remote <Code>{icm.home.remote}</Code>
+                  </Says>
                 </span>
               ),
             }
@@ -183,8 +224,11 @@ export function IcmPanel({ icm, mode }: { readonly icm: IcmView | null; readonly
           ? {
               term: 'SettlementTokenRemote',
               value: (
-                <span>
-                  <Code>{icm.remote.address}</Code> · {moneyText(icm.remote.totalSupply)} minted against the home <Code>{icm.remote.home}</Code>
+                <span className="flex flex-col gap-1.5">
+                  <AddressValue value={icm.remote.address} what="SettlementTokenRemote address" href={href(icm.remote.address)} />
+                  <Says>
+                    {moneyText(icm.remote.totalSupply)} minted against the home <Code>{icm.remote.home}</Code>
+                  </Says>
                 </span>
               ),
             }
@@ -257,9 +301,10 @@ export function DevnetPanel({ chainId }: { readonly chainId: number }) {
         <Kv
           label="Chain time"
           rows={[
-            { term: 'Chain time', value: t ? timeText(t.now) : <Missing why="reading the keeper" /> },
+            // the keeper's own estimate of chain time (its last block plus the time since); the chain sheet shows the last block's
+            { term: "Keeper's chain clock", value: t ? timeText(t.now) : <Missing why="reading the keeper" /> },
             { term: 'Ahead of wall clock', value: t ? durationText(BigInt(Math.max(0, t.aheadOfWallClockSeconds))) : <Missing why="reading the keeper" /> },
-            { term: 'Chains moved', value: t ? t.chains.map((c) => `${c.chainId} at ${timeText(c.timestamp)}`).join(' · ') : <Missing why="reading the keeper" /> },
+            { term: 'Latest block time', value: t ? t.chains.map((c) => `chain ${c.chainId}: ${timeText(c.timestamp)}`).join(' · ') : <Missing why="reading the keeper" /> },
           ]}
         />
         <Kv

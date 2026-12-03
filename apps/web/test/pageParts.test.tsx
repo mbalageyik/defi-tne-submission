@@ -388,7 +388,7 @@ describe('slice list', () => {
     assert.match(out, /href="\/desk\/3"[^>]*>#3</);
     const fjord = demoAccountOf(ADDR.fjord)!.name;
     const t = keyText(out);
-    assert.ok(t.includes(`#3 PTU.AZURE-OPENAI 50 PTU · 4 months left · prepaid USE $100,000.00 $60,000.00 Desk Listed ${shortDemoName(fjord)}`), t);
+    assert.ok(t.includes(`#3 PTU.AZURE-OPENAI 50 PTU · 4 months left · prepaid · US East Listed since ${timeCell(LISTED.updatedAt)} $100,000.00 $60,000.00 Desk mode ${shortDemoName(fjord)}`), t);
     // The state is a dot and its word, what it means in the tooltip; the seller's short name keeps the full name and address in its own.
     assert.ok(out.includes('title="listed: a KYB-cleared buyer can match it"'));
     assert.ok(out.includes(`title="${attr(fjord)} · ${ADDR.fjord}"`));
@@ -398,11 +398,11 @@ describe('slice list', () => {
     assert.ok(!out.includes('tone-'));
   });
 
-  it('leaves face, ask and mode as the em dash until attestation and listing set them', () => {
+  it('leaves face and ask as the em dash until attestation and listing set them, and names no sale mode before listing', () => {
     const out = inApp(<SliceTable protocol={LOCAL} snapshot={SNAP} rows={[INTAKE]} names={NO_NAMES} symbol={SYM} />);
     assert.ok(out.includes(dash('set at attestation')));
     assert.ok(out.includes(dash('set when the seller lists')));
-    assert.ok(out.includes(dash('chosen when the seller lists')));
+    assert.doesNotMatch(text(out), / mode\b/);
     assert.match(text(out), /Intake/);
   });
 
@@ -1276,7 +1276,10 @@ describe('assurance fund', () => {
     assert.ok(out.includes(dash('paid in full')));
     // what the cap or the idle assets left uncovered is a shortfall: caution, with its word
     assert.match(out, /<span class="text-caution" title="above the cap or the idle assets">\$150\.00 short<\/span>/);
-    assert.ok(t.includes(`0x${'ef'.repeat(4)}…`));
+    // a claim with no series to link: a middle ellipsis, the whole id as its title and a copy button beside it
+    assert.ok(t.includes(`0x${'ef'.repeat(2)}…${'ef'.repeat(2)} Copy`), t);
+    assert.ok(out.includes(`title="0x${'ef'.repeat(32)}"`));
+    assert.match(out, /aria-label="Copy claim id"/);
     assert.ok(out.includes(`href="https://testnet.snowtrace.io/tx/${tx(30)}"`));
     assert.match(t, /n = 2 claims covered/);
     const local = inApp(<CoverLog protocol={LOCAL} view={VAULT} symbol={SYM} names={NAMES} />);
@@ -1338,13 +1341,18 @@ describe('network panels', () => {
     };
     const out = inApp(<IcmPanel icm={icm} mode="l1" />);
     const t = text(out);
-    assert.match(out, /class="[^"]*text-down[^"]*"><span aria-hidden="true"[^>]*>.*?<\/span><span>No code<\/span>/);
-    assert.ok(t.includes(`This blockchain ID 0x12121212…121212 Peer chain 43113`), t);
-    assert.ok(out.includes(`title="${id('12')}"`), 'the full blockchain ID is the title of its short form');
-    assert.ok(t.includes(`IndexBroadcaster ${CONTRACTS.SettlementKeeper} to the mirror ${CONTRACTS.ComputePriceIndex} on 0x34343434…343434 · epoch 3`), t);
-    assert.ok(t.includes(`IndexMirror ${CONTRACTS.ComputePriceIndex} from the broadcaster ${CONTRACTS.SettlementKeeper} · 5 keys mirrored`), t);
-    assert.ok(t.includes(`SettlementTokenHome ${CONTRACTS.USDC} · $1,000.00 locked for the remote ${CONTRACTS.CapacityToken}`));
-    assert.ok(t.includes(`SettlementTokenRemote ${CONTRACTS.CapacityToken} · $1,000.00 minted against the home ${CONTRACTS.USDC}`));
+    assert.match(out, /class="[^"]*text-down[^"]*"(?: title="[^"]*")?><span aria-hidden="true"[^>]*>.*?<\/span><span>No code<\/span>/);
+    // Every address and ID is whole (no middle ellipsis outside dense tables), each with its copy button.
+    assert.ok(t.includes(`This blockchain ID ${id('12')} Copy Peer chain 43113`), t);
+    assert.ok(!t.includes('…'), 'nothing is cut short');
+    assert.ok(out.includes('aria-label="Copy IndexBroadcaster address"'));
+    assert.ok(t.includes(`IndexBroadcaster ${CONTRACTS.SettlementKeeper} Copy to the mirror ${CONTRACTS.ComputePriceIndex} on ${id('34')} · epoch 3`), t);
+    assert.ok(t.includes(`IndexMirror ${CONTRACTS.ComputePriceIndex} Copy from the broadcaster ${CONTRACTS.SettlementKeeper} · 5 keys mirrored`), t);
+    assert.ok(t.includes(`SettlementTokenHome ${CONTRACTS.USDC} Copy $1,000.00 locked for the remote ${CONTRACTS.CapacityToken}`));
+    assert.ok(t.includes(`SettlementTokenRemote ${CONTRACTS.CapacityToken} Copy $1,000.00 minted against the home ${CONTRACTS.USDC}`));
+    // On a chain with an explorer, this chain's own contracts link to it.
+    const fuji = inApp(<IcmPanel icm={icm} mode="l1" chainId={43113} explorer="https://testnet.snowtrace.io" />);
+    assert.ok(fuji.includes(`href="https://testnet.snowtrace.io/address/${CONTRACTS.SettlementKeeper}"`));
     const lone = inApp(<IcmPanel icm={{ ...icm, messengerHasCode: true, peerChainId: undefined, broadcaster: null, mirror: null, home: null, remote: null }} mode="l1" />);
     assert.ok(lone.includes(missing('no peer chain in the deployment')));
     assert.ok(!lone.includes('No code'));
