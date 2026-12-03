@@ -18,8 +18,8 @@ export default defineConfig({
     },
   },
   networks: {
-    // `npx hardhat node` runs the simulated network named "node", which unlocks and funds 20 accounts by
-    // default; the demo seed (SPEC §9) uses #0–#27, so unlock 30 (same mnemonic and balance as before).
+    // `npx hardhat node` runs the simulated network named "node", which funds and signs for 20 accounts by
+    // default; the demo seed (SPEC §9) uses #0–#27, so it serves 30 (same mnemonic and balance as before).
     node: {
       type: "edr-simulated",
       accounts: { count: 30 },

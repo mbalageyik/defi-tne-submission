@@ -263,7 +263,7 @@ contract SecurityRegressionsVaultTest is ExchangeTestBase {
         }
     }
 
-    /// @dev One random action around `me`; returns the shares that left `me`.
+    /// @dev One random action around `me`; `gone` is the number of shares that left `me`.
     function _randomStep(address me, address other, uint256 r) internal returns (uint256 gone) {
         uint256 op = r % 5;
         uint256 x = r >> 8;

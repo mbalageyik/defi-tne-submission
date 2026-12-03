@@ -3,7 +3,7 @@
  *
  * - Local devnets (31337, 202612) without DEPLOYER_KEY: the public Hardhat test mnemonic, index i
  *   (`devAccount(i)`). These keys are public and only ever used on local chains (`npx hardhat node`
- *   unlocks 30 of them).
+ *   funds and signs for 30 of them).
  * - Any chain with DEPLOYER_KEY: index 0 is the deployer key itself and index i ≥ 1 is the child key
  *   `keccak256(abi.encodePacked(bytes32 deployerKey, uint256 i))`, so one secret recreates every
  *   demo account (the Fuji workflows hold only FUJI_DEPLOYER_KEY).

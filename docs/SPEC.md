@@ -85,14 +85,26 @@ feed and broadcast from the T&E L1 to C-Chain over Avalanche Interchain Messagin
 | Primary buyer fee | 600 bps of notional, at trade | of which **40 bps levy → AssuranceVault**, rest → treasury |
 | Primary seller fee | 300 bps of **delivered** notional, at settlement | success-only; of which 40 bps levy → vault |
 | Resale fee | 50 bps each side | of which 40 bps each side levy → vault |
-| Seller collateral | Local 20% / DataCenter 10% of open notional | minimum $25 (Local) / $5,000 (DataCenter) once any notional is open |
+| Reference price R | the key's index value, else a value governance sets per key | `setReferencePrice`; the index value always wins; without R no primary trading on the key (`NoReferencePrice`). The deploy sets $4.80 / $2.45 / $1.15 / $0.62 for the four §9 keys |
+| Primary price floor | 70% of R | a primary price below it reverts `PriceBelowReference`, at `placeAsk` and again at every primary fill against the R of that moment; resale is not banded |
+| Seller collateral | max(minimum, rate × open notional, open default exposure) | rate Local 20% / DataCenter 10%; minimum $25 (Local) / $5,000 (DataCenter) once any notional is open; open notional = unsettled positions + resting primary asks. Each primary fill adds its default exposure ⌈lots × lotDTok × (max(0, R − P) + max(α × R, A_floor) + 1) / 1e6⌉ at the R of the fill until its position settles, so a total default reported at spot ≤ R is paid from collateral alone; tested at every primary ask, fill and withdrawal |
 | Imbalance adder | A = max(15% × P_spot, $0.25/M dTok) | IP = max(0, P_spot − P_k) + A ; Pay = S/1e6 × IP |
-| Assurance cover cap | min($250,000, 15% of fund) per claim | claim = one seller-series settlement |
+| Assurance cover cap | min($250,000, 15% of fund) per claim | claim = one seller-series settlement, paid once; the fund pays only what collateral cannot (with exposure collateral: a spot above the fill's R) |
+| Assurance fund exits | two-step: `requestExit`, then withdraw / redeem in [request + 1 d, request + 3 d) | the window lets out at most the shares held at the request, less any that left the account since; shares received later wait for a request of their own |
 | Report grace | 1 h (testnet/local) · 3 d (mainnet) | after it, a seller without a report settles as full delivery |
 | Desk fees | Desk 10% seller · RFQ 8% seller · Posted 8% seller + 2% buyer | success-only; nothing on refused / expired / failed |
-| Desk listing bond | $250 | paid to the buyer as documented costs if the seller withdraws after match |
-| Desk execution window | 14 days after consent | then anyone can mark failed_execution → refund |
+| Desk listing bond | $250 | back to the seller on every exit except `withdrawAfterMatch` (seller backs out of a match): then to the buyer as documented costs |
+| Desk deadlines | execution 14 days after consent; `transferBy` ≤ 180 days after listing | after the execution deadline anyone can mark failed_execution → refund; after `transferBy` only expiry |
+| Stolen-inventory floor | 40% of the slice key's official value | an ask whose price per 1.00 of face is lower is refused at listing, only while that value is at most 90 days old |
 | Index period | 1 h (testnet/local) · 1 d (mainnet) | |
+
+Governance hard caps (each contract refuses parameters outside them): fees ≤ 10%, resale fee ≤ primary
+buyer fee, levy ≤ resale and seller fees; collateral rates 5–100%; α ≤ 50%; A_floor ≤ $10/M dTok; minimum
+collateral ≤ $1,000 (Local) / $100,000 (DataCenter); report grace 1 h – 30 d (exchange). Cover cap ≤ 50% of
+the fund and ≤ $10,000,000 per claim; exit cooldown and window 1 h – 30 d each (fund). Listing bond ≤
+$100,000; execution window 1 h – 90 d; stolen-inventory floor ≤ 40% (0 switches it off), its reference age
+1–365 days (desk). Reference prices, attestors, consent authorities and hold releases have no cap
+(`docs/SECURITY-REVIEW.md` §7).
 
 ## 4. Contracts (Solidity 0.8.28, OpenZeppelin 5.6.1, evm cancun, optimizer 200)
 
@@ -122,8 +134,14 @@ collateral, settlement, redemption, refunds or expiries (users can always exit).
 | `icm/SettlementTokenRemote.sol` | SettlementTokenRemote | `(address admin, address messenger, bytes32 homeBlockchainID, address home)` | ERC20 "USDC (bridged via ICM)", "USDC.e", 6 dp. |
 
 ### 4.1 ProviderRegistry
-Behaviour per interface NatSpec. `entityOf(a)` returns the provider's entityId if registered, else
-`bytes32(uint256(uint160(a)))`. `providerAt(i)` enumerates registration order.
+Behaviour per interface NatSpec. `register` needs a non-zero `entityId` that is not an address entity (its
+high 96 bits all zero: `ReservedEntity`), so nobody can merge into another account's address entity.
+`entityOf(a)` is the provider's declared entityId only once an attestor has confirmed it, else
+`bytes32(uint256(uint160(a)))` (also for every unregistered account). Confirmation: `qualify` confirms the
+registration, entity included; `confirmEntity(provider, entityId)` (ATTESTOR_ROLE; same rules as at
+registration) sets and confirms one, to link the wallets of one operator or correct a declaration
+(`ProviderEntityConfirmed`). `entityConfirmed(provider)` tells whether it happened. The index tests
+arm's-length pairs and concentration with `entityOf`. `providerAt(i)` enumerates registration order.
 
 ### 4.2 CapacityToken
 `createSeries` (LISTER_ROLE): `DGT.validateTerms`, `DGT.checkWindowLength`, `start > block.timestamp`; stores
@@ -132,24 +150,46 @@ indexKey: DGT.indexKey(grade,region,dataClass)}`. `mint`/`burn` MINTER_ROLE only
 
 ### 4.3 CapacityExchange — exact semantics
 Storage: orders (sequential ids from 1), per-series active order id set (swap-remove), per-series seller list,
-positions, `SeriesBook`, collateral `deposited[seller]`, `openNotional[seller]`, bid locks.
+positions (each with the default exposure its fills added), `SeriesBook`, collateral `deposited[seller]`,
+`openNotional[seller]`, `openExposure[seller]`, bid locks, governance reference prices per index key,
+`treasuryAccrued`.
 
+- **Reference price and floor** (primary only): `referencePrice(key)` = `index.latest(key).value` when
+  non-zero, else the governance value (`setReferencePrice(key, price)`, GOVERNOR_ROLE, 0 clears it). Every
+  primary `placeAsk` and every primary fill (buy of a primary ask, primary `sell`) needs R ≠ 0
+  (`NoReferencePrice(key)`) and `price × 1e4 ≥ R × PRIMARY_PRICE_FLOOR_BPS` (7,000; else
+  `PriceBelowReference(price, R)`), against the R of that moment.
+- **Collateral**: `required = 0` without open notional, else `max(minCollateral[kind], openNotional ×
+  collateralBps[kind] / 1e4, openExposure)`. A primary fill's default exposure is `⌈lots × lotDTok ×
+  (max(0, R − price) + max(alpha × R, adderFloor) + 1) / 1e6⌉` (the + 1 per M dTok absorbs the flooring of a
+  multi-fill position VWAP at settlement); it joins the position and `openExposure[seller]` and leaves them
+  at settlement. `depositCollateral` is open to anyone (`ZeroAmount` for 0); `withdrawCollateral(amount)` needs
+  `deposited ≥ required + amount` (`InsufficientCollateral(deposited, required + amount)`), so the imbalance of
+  a failure reported at a spot ≤ R stays behind until settlement. Views `collateralOf(seller) → (deposited,
+  required, openNotional)` and `exposureOf(seller)`.
 - **placeAsk(Primary)**: series exists, `now < start`, price > 0 and `price % tick == 0`, `lots ≥ minLots`,
-  `registry.isEligible(maker, grade, region, dataClass)`; `openNotional += notional(price, lots)`; require
-  `deposited ≥ required`. **placeAsk(Resale)**: `now < end`; transfer `lots` units maker → exchange.
+  `registry.isEligible(maker, grade, region, dataClass)`, R and the floor; `openNotional += notional(price,
+  lots)`; require `deposited ≥ required`. **placeAsk(Resale)**: `now < end`; transfer `lots` units maker →
+  exchange.
 - **placeBid**: `now < end`; lock `notional + primaryBuyerFee` (transferFrom).
-- **buy(askId, lots)**: taker ≠ maker; `lots ≤ remaining`; Primary requires `now < start` and seller still
-  eligible; Resale requires `now < end`. Cost = notional + fee; `cost ≤ maxCost`. Primary: notional →
-  escrow (`book.escrow`), fee split levy/treasury, `token.mint(buyer)`, position += (lots, notional), add
-  seller to `sellersOf` on first fill (`sellerCount++`), `book.primaryLots += lots`, record print to index
-  (`series.indexKey, price, lots × lotDTok, buyer, seller`). The ask's reserve becomes position notional
-  (openNotional unchanged). Resale: seller gets notional − resale fee, buyer pays notional + resale fee,
-  levies to vault, units exchange → buyer. No print for resale.
-- **sell(bidId, lots, source)**: taker ≠ maker. Primary: `now < start`, eligibility, `openNotional += notional`,
-  collateral check, mint to bidder, same accounting as primary buy, print. Resale: `now < end`, units
-  taker → bidder (requires approval), seller gets notional − resale fee, bidder's lock pays notional +
-  resale fee, surplus of the lock for those lots refunded to the bidder immediately.
+- **buy(askId, lots, maxCost)**: taker ≠ maker; `lots ≤ remaining`; Primary requires `now < start`, the seller
+  still eligible and the price still clear of the floor; Resale requires `now < end`. Cost = notional + fee;
+  `cost ≤ maxCost`. Primary: the fill's exposure joins the maker's `openExposure` and the maker's collateral is
+  tested again (`InsufficientCollateral` until the maker tops up, e.g. after a slash on another series);
+  notional → escrow (`book.escrow`), fee split levy/treasury, `token.mint(buyer)`, position += (lots,
+  notional, exposure), add seller to `sellersOf` on first fill (`sellerCount++`), `book.primaryLots += lots`,
+  record print to index (`series.indexKey, price, lots × lotDTok, buyer, seller`). The ask's reserve becomes
+  position notional (openNotional unchanged). Resale: seller gets notional − resale fee, buyer pays notional +
+  resale fee, levies to vault, units exchange → buyer. No print for resale.
+- **sell(bidId, lots, source)**: taker ≠ maker. Primary: `now < start`, eligibility, R and the floor on the
+  bid's price, `openNotional += notional`, `openExposure += exposure`, collateral check, mint to bidder, same
+  accounting as primary buy, print. Resale: `now < end`, units taker → bidder (requires approval), seller gets
+  notional − resale fee, bidder's lock pays notional + resale fee, surplus of the lock for those lots refunded
+  to the bidder immediately.
 - **cancel**: maker only, any time; Primary ask releases reserve; Resale ask returns units; Bid refunds lock.
+- **Fees**: levy → vault (`depositLevy`), the rest → treasury. A treasury transfer the settlement token refuses
+  is kept in `treasuryAccrued` (`TreasuryFeeAccrued`) and paid to the current treasury by `sweepTreasury()`
+  (anyone), so a blocked treasury stops no trade or settlement.
 - **settleSeller**: `now ≥ end`; position exists and unsettled. Report present ⇒ use `deliveredBps`,
   `spotPrice`; else require `now ≥ end + reportGrace` ⇒ `deliveredBps = 10_000`, `spot = vwap`, `defaulted`.
   `delivered = notional × d / 1e4`; `refund = notional − delivered`; `sellerFee = bps(delivered,
@@ -157,29 +197,71 @@ positions, `SeriesBook`, collateral `deposited[seller]`, `openNotional[seller]`,
   `(imb,,) = DGT.imbalance(shortfall, vwap(notional,lots,lotDTok), spot, alpha, floor)`;
   `slash = min(imb, deposited[seller])`; `covered = vault.cover(keccak256(seriesId, seller), this, imb − slash)`
   if `imb > slash`; `uncovered = imb − slash − covered`; `buyerPool += refund + slash + covered`;
-  `escrow −= notional`; pay seller `delivered − sellerFee`; levy → vault; `sellerFee − levy` → treasury;
-  `openNotional −= notional`; mark settled; when `settledSellers == sellerCount` ⇒ `finalized` + event.
-- **redeem(seriesId, lots)**: finalized; burns caller's units; `payout = buyerPool × lots / primaryLots`
-  (floor); transfers; tracks `redeemedLots`, `redeemedAmount`.
-- **Invariants (tested, incl. invariant/fuzz)**: token balance of exchange ≥ Σ escrow + Σ unredeemed pool +
-  Σ deposited collateral + Σ bid locks; `totalSupply(series) + redeemedLots == primaryLots`; a settled seller
-  never receives more than its notional; a buyer pool never exceeds escrowed notional + imbalance funded;
-  no path lets a non-maker cancel or move another account's funds.
+  `escrow −= notional`; pay seller `delivered − sellerFee` (a payout the token refuses is credited to the
+  seller's collateral instead, `PayoutCredited`); levy → vault; `sellerFee − levy` → treasury;
+  `openNotional −= notional`; `openExposure −=` the position's exposure; mark settled; when
+  `settledSellers == sellerCount` ⇒ `finalized` + event.
+- **redeem(seriesId, lots)**: finalized; `lots > 0` (`ZeroAmount`) and `lots ≤ primaryLots − redeemedLots`
+  (`InsufficientRemaining`: units minted outside a primary trade never draw on the pool); burns caller's units;
+  `payout = buyerPool × lots / primaryLots` (floor); transfers; tracks `redeemedLots`, `redeemedAmount`.
+- **Reads**: `activeOrderIds(seriesId)` (normative, unbounded); `activeOrderCount(seriesId)` and
+  `activeOrderIdsPage(seriesId, offset, limit)` (bounded: clients read resting orders in pages);
+  `referencePrice(key)`, `exposureOf(seller)`, `treasuryAccrued()`.
+- **Invariants (tested, incl. invariant/fuzz)**: token balance of exchange = Σ escrow + Σ (buyerPool −
+  redeemedAmount) + Σ deposited collateral + Σ bid locks + `treasuryAccrued` (≥ once someone transfers the
+  token in directly); `totalSupply(series) + redeemedLots == primaryLots`; `openNotional` = the notional of
+  unsettled positions and resting primary asks; no exposure without an unsettled position; `required` follows
+  the collateral rule; a settled seller never receives more than its notional; slashed + covered ≤ imbalance;
+  a buyer pool = refunds + slashed collateral + fund cover; redemption never pays ahead of the pro rata share
+  (dust < 1 base unit per redemption); no path lets a non-maker cancel or move another account's funds.
 
 ### 4.4 ComputePriceIndex
 `period = block.timestamp / periodLength`. Per (key, period): `n, volume, notional (Σ price×volume)`,
 per-pair volume (pair = keccak(buyerEntity, sellerEntity)), distinct pair count, max pair volume, per
 seller-entity and buyer-entity volume and their maxima — all updated in `recordPrint` (O(1)). VWAP =
 Σ price × volume / Σ volume. Related prints (same entity) are excluded (`PrintExcluded`, reason
-`"RELATED"`). `publish` after the period ends computes flags (thresholds: n ≥ 5, pairs ≥ 3, pair ≤ 40%,
-seller ≤ 30%, buyer ≤ 20%, outlier band 30%) per the interface NatSpec, appends to `publishedPeriods`,
-updates `latest` (newest published point, whatever its flags) and `lastOfficial` (value used for
-carry/outlier). Keys become known on first print or `setLabel`.
+`"RELATED"`; entities are `registry.entityOf`, so only attestor-confirmed entities link wallets, §4.1).
+`publish` after the period ends computes flags (thresholds: n ≥ 5, pairs ≥ 3, pair ≤ 40%, seller ≤ 30%,
+buyer ≤ 20%, outlier band 30%) per the interface NatSpec, appends to `publishedPeriods`, updates `latest`
+(newest published point, whatever its flags) and the official value (used for carry and the outlier test).
+Keys become known on first print or `setLabel`.
+
+- **Holds**: a sufficient point more than 30% from the official value is published `OUTLIER_HOLD | CARRIED`
+  with the official value. So is a sufficient point inside that band whose VWAP is more than 50% from the drift
+  reference (**drift hold**, so the band cannot walk the value 29% a period without limit): the value of the
+  point published 24 periods earlier, or of the drift anchor if that is later. The anchor is the key's first
+  official period, moved forward by every release (`driftAnchorPeriod(key)`). A key's first sufficient point
+  has no outlier or drift test.
+- **Release**: `releaseHold(key, period)` (GOVERNOR_ROLE) turns a held point into value = VWAP, flags
+  `SUFFICIENT | RELEASED`, `publishedAt` = the release time; the VWAP becomes the official value unless a later
+  period already set one, and the drift anchor moves to `period`. It reverts `NotHeld` for a point that is not
+  held and `ReleaseTooSoon(key, period)` in the second the point was published, so every released version
+  carries a strictly newer `publishedAt` (broadcasters and the C-Chain mirror key versions on it).
 
 ### 4.5 AssuranceVault
-ERC4626 with OZ virtual-offset protection. `depositLevy` pulls tokens; `totalLevies` increments. `cover`
-pays `min(requested, coverCap(), asset.balanceOf(this))`, `totalCovered` increments, emits `Covered`.
-Defaults `capAbsolute = 250_000e6`, `capBps = 1_500`.
+ERC4626 with OZ virtual-offset protection (`_decimalsOffset() = 6`); a deposit or mint that would issue no
+shares reverts `ZeroShares`. `depositLevy` (LEVY_ROLE) pulls tokens; `totalLevies` increments; 0 is a no-op.
+`cover` (COVER_ROLE) pays `min(requested, coverCap(), asset.balanceOf(this))` once per claim id (again:
+`ClaimAlreadyCovered`), `totalCovered` increments, emits `Covered`. Defaults `capAbsolute = 250_000e6`,
+`capBps = 1_500`; `setCaps` refuses `capBps > 5,000` and `capAbsolute > MAX_CAP_ABSOLUTE` ($10,000,000).
+Deposits and levies are never paused.
+
+**Exits are two-step**, so an LP cannot leave between a public, final deficient report and the settlement
+that draws the claim, nor redeem, settle and deposit again in one transaction to shrink the cap:
+- `requestExit()` records the caller's share balance and opens a window [now + `exitCooldown`, … +
+  `exitWindow`) (defaults 1 day and 2 days; `setExitParams`, GOVERNOR_ROLE, 1 h – 30 d each; a pending window
+  keeps its times). A new request replaces the pending one.
+- `maxWithdraw` and `maxRedeem` are 0 outside the window; inside it they cover at most the shares the request
+  still covers (`exitSharesOf(owner)`): the balance at the request less every share that has left the account
+  since (transfer, withdraw, redeem). Beyond that ERC-4626 reverts `ERC4626ExceededMaxWithdraw` /
+  `ERC4626ExceededMaxRedeem`.
+- Shares that arrive later (deposit, mint, transfer, also from a third party) neither join nor cancel the
+  request: they wait a full cooldown under a request of their own. So nobody can keep an LP from exiting by
+  sending it shares (security review C21), and shares moved to an address that requested earlier cannot leave
+  through its window. Shares in cooldown keep bearing cover paid in the meantime.
+- Views: `exitWindowOf(owner) → (opensAt, closesAt)`, `exitSharesOf(owner)`, `exitCooldown`, `exitWindow`.
+  Governance keeps the cooldown above the exchange's report grace plus settlement latency (testnet: 1 day
+  against a 1 h grace; mainnet: more than 3 days).
 
 ### 4.6 CommitmentDesk
 Exactly the lifecycle in `ICommitmentDesk.sol`. Every transition emits `SliceTransition(id, from, to,
@@ -187,6 +269,31 @@ actor, note)`. On-chain deviation from the fiat rulebook, deliberate: buyer fund
 contract **at match** (not at consent) so a provider's consent is never spent on an unfunded buyer;
 the contract, not T&E, holds them, and every exit refunds them in full. Price print on settlement:
 key `DGT.sliceIndexKey(instrument)`, price `ask × 1e6 / faceValue`, volume `faceValue`, buyer/seller.
+
+- **Listing** (`list`, seller): the instrument has a consent authority, which is recorded for the slice
+  (`sliceAuthority(sliceId)`); the seller is KYB-cleared; `now < transferBy ≤ now + MAX_TRANSFER_WINDOW`
+  (180 days, else `TransferByTooLate`); then, in this order, price per face > 0, the stolen-inventory floor
+  and the corridor. The floor refuses `pricePerFace × 1e4 < V × floorBps` (`BelowStolenInventoryFloor`),
+  where V is the slice key's official value, applied only while V is at most `maxReferenceAge` old
+  (`setStolenInventoryFloor(floorBps, maxReferenceAge)`, GOVERNOR_ROLE: floorBps ≤ 4,000, 0 switches it off;
+  age 1–365 days, default 90). The listing bond is pulled from the seller.
+- **Match** (`matchSlice`, buyer): the buyer and, still, the seller are KYB-cleared, `now ≤ transferBy`, and
+  the authority recorded at listing is still the instrument's (else `UnknownAuthority`).
+- **Consent and execution**: signed (EIP-712) by the authority recorded at listing, and only while it is still
+  the instrument's authority. A rotation or removal by governance (`setConsentAuthority`) therefore blocks the
+  slices in flight instead of letting a new key approve them: Listed, Matched and ConsentRequested slices can
+  then be expired at once (`expire`: full refund, bond to the seller); Consented ones fail execution after
+  their deadline.
+- **Seller exits name the state they leave**: `withdraw` delists from Listed only (bond back to the seller);
+  `withdrawAfterMatch` backs out from Matched only (buyer refunded in full and paid the bond as documented
+  costs). A match that lands before a delisting makes the delisting revert `InvalidState` and moves nothing.
+- **Payments**: every refund, bond, proceeds and fee transfer is pushed with a fallback: an amount the
+  settlement token refuses (e.g. a blocklisted address) is credited to `claimable(account)` (`PaymentHeld`) and
+  that account collects it with `claim()` (never paused). One blocked party never freezes the other's money.
+- **Parameters**: `setDeskParams(listingBond ≤ $100,000, executionWindow 1 h – 90 d)` apply to later listings
+  and consents. Escrow accounting: the desk's balance = Σ (escrowed + bond) over open slices + Σ claimable.
+- Intake stays permissionless (a corporate seller opens a slice before KYB); clients read slices in pages and
+  show Intake rows to staff only (accepted, `docs/SECURITY-REVIEW.md` C14).
 
 ### 4.7 ICM contracts
 - **MockTeleporterMessenger**: `sendCrossChainMessage` stores the message, returns
@@ -347,20 +454,26 @@ All names are fictional.
 | 22–23 | Buyers | Pinecrest Legal Tech · Orbita Games | — |
 | 24–27 | Corporate sellers | Brackenridge Insurance · Solenne Retail Group · Quarry Lane Logistics · Tamsin Media | — |
 
-#0–#17 are the SDK's `DEV_ACCOUNTS` (the web app's demo-account switcher). #18–#27 (`contracts/scripts/lib/accounts.ts`)
-exist because the index rules need them: `DGT.G1.USE.D2` had a single eligible seller (four more US East G1 data
-centers give it five), seven buyers keep every buyer under the 20% limit without exact equality, and a SUFFICIENT
-commitment-slice point needs five unrelated sellers. Eligible demo sellers per key: G1.USE.D2 5, G2.EUW.D2 4,
-G3.EUW.D1 5, G4.EUW.D0 6.
+#0–#27 are the SDK's `DEV_ACCOUNTS` (the web app's demo-account switcher; `npx hardhat node` funds and signs
+for 30 accounts). #18–#27 exist because the index rules need them: `DGT.G1.USE.D2` had a single eligible
+seller (four more US East G1 data centers give it five), seven buyers keep every buyer under the 20% limit
+without exact equality, and a SUFFICIENT commitment-slice point needs five unrelated sellers. Eligible demo
+sellers per key: G1.USE.D2 5, G2.EUW.D2 4, G3.EUW.D1 5, G4.EUW.D0 6.
 
 Seed content (local, using time travel to build history; Fuji: steps marked † only). Steps run in this order, so
 the history ends where the demo starts:
 1. † Deploy, wire roles, labels for keys `DGT.G1.USE.D2`, `DGT.G2.EUW.D2`, `DGT.G3.EUW.D1`, `DGT.G4.EUW.D0`,
-   `SLICE.PTU.AZURE-OPENAI`; faucet tUSDC to every account; LP deposits 50,000 into the fund; the 11 providers
-   register, attestor qualifies them, providers post collateral (DataCenter 6,000–10,000; Local 60–100).
-2. A completed G4.EUW.D0 D series with mixed delivery: sellers at 100%, 82% (imbalance paid from collateral) and a
-   local seller at 40% (collateral exhausted → AssuranceVault cover); reports signed by the attestor; all sellers
-   settled; two buyers redeem.
+   `SLICE.PTU.AZURE-OPENAI`, and the exchange's reference prices of the four DGT keys ($4.80, $2.45, $1.15,
+   $0.62; used until the index publishes a value for the key, §3); faucet tUSDC to every account; LP deposits
+   50,000 into the fund; the 11 providers register with their own entity ids, the attestor qualifies them
+   (which confirms each entity, §4.1), providers post collateral (DataCenter 6,000–10,000; Local 150, enough
+   for the default exposure of their step-2 sales and of all their step-5 asks taken at once).
+2. A completed G4.EUW.D0 D series with mixed delivery: sellers at 100%, 82% (Kestrel Labs, 20 lots) and a local
+   seller at 40% (Lisbon Homelab, 33 lots); reports signed by the attestor; all sellers settled; two buyers
+   redeem. The key has no index value yet, so the reports price the shortfall at each seller's VWAP (the gateway
+   attestor's rule, §5.1) and both imbalances ($12.96 and $71.28) are paid from the sellers' collateral, which
+   holds each sale's default exposure at the reference price: the AssuranceVault covers nothing here (it only
+   pays a spot above the fill's reference price).
 3. † Desk, instrument `PTU.AZURE-OPENAI` (an instrument family label; the consent authority is a simulated demo
    key and the UI says so): five slices (20 PTU × 4 months, $24,000 face each) taken through the full path incl.
    consent + execution signatures and settled in the same index period, from five sellers (#17, #24–#27) to five
@@ -370,10 +483,17 @@ the history ends where the demo starts:
 4. History: 8 consecutive hourly periods of all four DGT keys. Each period: list one H series per key, 6–8
    primary trades per key spread over 5 buyers and 4 sellers (so points are SUFFICIENT) on gentle price paths
    around $4.80 (G1), $2.45 (G2), $1.15 (G3) and $0.62 (G4); period 3 deliberately thin for every key (2 trades
-   → CARRIED); period 5: G2 jumps 35% (→ OUTLIER_HOLD, then released by ops). Advance time; publish each period;
-   simulated 100% delivery reports; settle.
+   → CARRIED); period 5: G2 jumps 35% (→ OUTLIER_HOLD, then released by ops at the start of period 6, a later
+   block than its publication; the release moves G2's drift anchor, and period 6 at $2.48 is 25% from it, inside
+   both bands). Advance time; publish each period; simulated 100% delivery reports; settle.
 5. † Open market: H series for the next 3 hours and a D series for tomorrow for each key, resting primary asks
    from eligible providers, resting bids from buyers, a few fills (hourly lots), one resale ask.
+
+End state of the local seed (asserted by `contracts/test/e2e.lifecycle.test.ts`): 49 series (33 finalized, 16 not
+started) with 45 resting orders; every key, the slice key included, has published points and an official value,
+the history with one CARRIED period per key and G2's RELEASED jump; desk slices Printed 5 · Listed 1 · Consent
+requested 1 · Refused 1 · Intake 1; the AssuranceVault holds the LP's 50,000 plus levies and has covered 0. The
+live seed (steps 1, 3 and 5) ends with 16 series, 45 resting orders and the same nine slices.
 
 **After the seed: simulated market activity.** A seeded devnet runs about two days ahead of the wall clock, and
 a live seed cannot move the clock, so later index periods would publish NO_TRADES. The same demo accounts keep
@@ -386,11 +506,14 @@ In every index period and DGT key (engine: `contracts/scripts/lib/activity.ts`, 
 trades of the next listed hourly series from eligible demo sellers to demo buyers until the period is SUFFICIENT
 (n ≥ 5, pairs ≥ 3, no pair > 40%, no seller > 30%, no buyer > 20%, counting every print already in the period,
 anyone's; a period whose other prints are too large to dilute is left alone); prices on a seeded random walk per
-key, mean-reverting to the levels above, within ±25% of them and ≤ 20% from the previous official value (never
-an OUTLIER_HOLD), on the tick; the simulator also keeps resting asks and bids on the next hourly series and
-cancels the demo accounts' stale orders. Decided from the chain alone (the period's PrintRecorded logs and the
-resting orders), so restarts and parallel runs never trade twice for the same need. Demo accounts are topped up
-with tUSDC from the faucet, collateral and gas (from Ops) as they need them.
+key, mean-reverting to the levels above, within ±25% of them, ≤ 20% from the previous official value and, where
+those bounds allow it, ≤ 40% from the drift reference (never an OUTLIER_HOLD or a drift hold), never below the
+exchange's primary price floor (70% of its reference price), on the tick; a key without a reference price on
+the exchange is skipped with the reason. The simulator also keeps resting asks and bids on the next hourly
+series and cancels the demo accounts' stale orders. Decided from the chain alone (the period's PrintRecorded
+logs and the resting orders), so restarts and parallel runs never trade twice for the same need. Demo accounts
+are topped up with tUSDC from the faucet, gas (from Ops) and collateral as they need them; a seller's collateral
+top-up covers its new asks and the default exposure of the fills the pass plans for it (plus 20% headroom).
 
 ## 10. Definition of done (acceptance)
 - `pnpm install && pnpm build && pnpm test` green from a clean clone; `pnpm dev` brings up node + contracts +
