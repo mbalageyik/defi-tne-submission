@@ -36,6 +36,11 @@ export function valueUnitOf(kind: IndexKeyKind): string {
   return kind === 'slice' ? 'per $1 of face' : '$/M dTok';
 }
 
+/** The unit written right after a value that indexValueText formatted ("$2.460 /M dTok", "0.6500 per $1 of face"). */
+export function valueSuffixOf(kind: IndexKeyKind): string {
+  return kind === 'slice' ? 'per $1 of face' : '/M dTok';
+}
+
 /**
  * The key of a label: DGT labels and SLICE labels are computed (DGT.indexKey, DGT.sliceIndexKey of the
  * instrument name); anything else is undefined (look it up among the contract's labels instead).
@@ -185,6 +190,12 @@ export interface IndexKeysView {
 }
 
 const KIND_ORDER: Readonly<Record<IndexKeyKind, number>> = { dgt: 0, slice: 1, other: 2 };
+
+/** The key the feed snippet shows: the first with a feed and an official value, else the first with a feed. */
+export function snippetRow(rows: readonly IndexKeyRow[]): (IndexKeyRow & { readonly feed: Address }) | undefined {
+  const withFeed = rows.filter((r): r is IndexKeyRow & { readonly feed: Address } => r.feed !== undefined);
+  return withFeed.find((r) => r.latest !== null && r.latest.value > 0n) ?? withFeed[0];
+}
 
 const toStats = (period: bigint, s: readonly [number, number, bigint, bigint, number]): ProvisionalStats => ({
   period,

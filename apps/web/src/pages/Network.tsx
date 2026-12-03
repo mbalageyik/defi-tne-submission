@@ -75,7 +75,6 @@ function NetworkView() {
         </span>
       ),
     },
-    { key: 'role', header: 'Interface', hidePhone: true, render: (r) => <span className="mut">{r.role}</span> },
   ];
 
   return (
@@ -91,7 +90,7 @@ function NetworkView() {
           <ErrorState label={`Cannot reach ${protocol.network.name} (${chainId})`} error={live.error} onRetry={() => void live.refetch()} />
         ) : null}
         <div className="split">
-          <dl className="kv">
+          <dl className="kv kv--wrap">
             <dt>Network</dt>
             <dd>
               {protocol.network.name} · chain id <span className="num">{chainId}</span>
@@ -119,7 +118,7 @@ function NetworkView() {
               </>
             ) : null}
           </dl>
-          <dl className="kv">
+          <dl className="kv kv--wrap">
             <dt>Deployment</dt>
             <dd>{deployment ? MODE_TEXT[deployment.mode] : 'none in this build'}</dd>
             <dt>Deployed</dt>

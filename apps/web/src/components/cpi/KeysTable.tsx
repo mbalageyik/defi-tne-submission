@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { periodBounds } from '@tne/sdk';
 import { indexFlagChips } from '../../lib/chips.js';
 import { countText, provenanceText, timeCell, timeText } from '../../lib/format.js';
-import { indexValueText, indexVolumeText, valueUnitOf, type IndexKeyRow, type IndexKeysView } from '../../lib/indexData.js';
+import { indexValueText, indexVolumeText, valueSuffixOf, type IndexKeyRow, type IndexKeysView } from '../../lib/indexData.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
@@ -25,7 +25,7 @@ export function KeysTable({ protocol, view }: { readonly protocol: DeployedProto
       render: (r) =>
         r.latest && r.latest.value > 0n ? (
           <span className="num">
-            <span className="tone-transacted">{indexValueText(r.kind, r.latest.value)}</span> <span className="faint">{valueUnitOf(r.kind)}</span>
+            <span className="tone-transacted">{indexValueText(r.kind, r.latest.value)}</span> <span className="faint">{valueSuffixOf(r.kind)}</span>
           </span>
         ) : (
           <Missing why={r.latest ? 'published without an official value yet' : 'no published point yet'} />

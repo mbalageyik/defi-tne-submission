@@ -262,14 +262,11 @@ function SliceView({ sliceId }: { readonly sliceId: bigint }) {
             </h2>
             {mode.kind === 'simulated' ? <StatusChip tone="accent" variant="dashed" label="Simulated" title="a demo key on the local devnet stands in for the provider's consent desk" /> : null}
           </div>
-          <dl className="kv">
+          <dl className="kv kv--wrap">
             <dt>Authority</dt>
             <dd>
               {d.consentAuthority ? (
-                <>
-                  <Account address={d.consentAuthority} name={nameFor(d.consentAuthority)} />
-                  {mode.kind === 'simulated' ? <span className="faint"> · simulated on this devnet</span> : null}
-                </>
+                <Account address={d.consentAuthority} name={nameFor(d.consentAuthority)} />
               ) : (
                 <Missing why="no consent authority is set for this instrument" />
               )}
@@ -303,8 +300,10 @@ function SliceView({ sliceId }: { readonly sliceId: bigint }) {
             {s.state === SliceState.Printed ? 'settled and printed' : 'by role; each says why the connected account cannot take it'}
           </span>
         </div>
-        <SliceActions protocol={protocol} detail={d} symbol={symbol} account={address} />
-        <p className="caption">{provenanceText({ chainId: protocol.chainId, block: d.head.number, at: d.now, n: [d.transitions.length, 'transitions'] })}</p>
+        <div className="stack">
+          <SliceActions protocol={protocol} detail={d} symbol={symbol} account={address} />
+          <p className="caption">{provenanceText({ chainId: protocol.chainId, block: d.head.number, at: d.now, n: [d.transitions.length, 'transitions'] })}</p>
+        </div>
       </section>
     </>
   );

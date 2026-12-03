@@ -42,6 +42,7 @@ export function NodeSetup({ protocol, account, form, backend, onBackend, registe
     entity: form.entity,
     model: form.model,
     digest: form.digest,
+    hardware: form.hardware,
     gatewaySocket: nodeSocketUrl(base ?? DEFAULT_GATEWAY_URL),
     rpcUrl: rpcUrlOf(protocol.chainId) ?? 'http://127.0.0.1:8545',
     devAccount: demo?.index,

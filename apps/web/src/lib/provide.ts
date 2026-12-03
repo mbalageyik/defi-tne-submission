@@ -605,6 +605,8 @@ export interface NodeCommandInput {
   readonly entity: string;
   readonly model: string;
   readonly digest: string;
+  /** Hardware description for the metadata (optional). */
+  readonly hardware?: string;
   /** Gateway node socket, e.g. ws://127.0.0.1:8787/v1/nodes/connect. */
   readonly gatewaySocket: string;
   /** The chain RPC the node registers on. */
@@ -618,6 +620,7 @@ export interface NodeCommandInput {
 export interface CommandBlock {
   readonly title: string;
   readonly note: string;
+  /** Commands to run in order; a long one spans several lines joined by backslash continuations. */
   readonly lines: readonly string[];
 }
 
@@ -626,16 +629,29 @@ export function shellWord(word: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
+/** Commands longer than this many characters put each option on its own line. */
+export const COMMAND_WIDTH = 88;
+
+/**
+ * One shell command from its parts (the program and each option with its value): on one line when it
+ * fits COMMAND_WIDTH, else one part per line joined by " \" continuations, options indented.
+ */
+export function commandText(parts: readonly string[], width = COMMAND_WIDTH): string {
+  const line = parts.join(' ');
+  return line.length <= width ? line : parts.join(' \\\n  ');
+}
+
 const CLI = 'pnpm --filter @tne/node start';
 
 /** The tne-node commands for this provider and backend, in the order to run them. */
 export function nodeCommands(input: NodeCommandInput): CommandBlock[] {
   const globals = [
-    ...(input.rpcUrl !== 'http://127.0.0.1:8545' ? ['--rpc', shellWord(input.rpcUrl)] : []),
-    ...(input.devAccount !== undefined ? ['--dev-account', String(input.devAccount)] : []),
-  ].join(' ');
-  const cli = (command: string): string => [CLI, command, globals].filter(Boolean).join(' ');
+    ...(input.rpcUrl !== 'http://127.0.0.1:8545' ? [`--rpc ${shellWord(input.rpcUrl)}`] : []),
+    ...(input.devAccount !== undefined ? [`--dev-account ${input.devAccount}`] : []),
+  ];
+  const cli = (command: string, ...options: readonly string[]): string => commandText([`${CLI} ${command}`, ...globals, ...options]);
   const model = input.model.trim() || (input.backend === 'mock' ? 'mock-1' : 'llama3.1:8b');
+  const gateway = `--gateway ${shellWord(input.gatewaySocket)}`;
   const blocks: CommandBlock[] = [];
   if (input.devAccount === undefined) {
     blocks.push({
@@ -646,32 +662,38 @@ export function nodeCommands(input: NodeCommandInput): CommandBlock[] {
   }
   if (!input.registered) {
     const backendName = input.backend === 'llamacpp' ? 'llama.cpp' : input.backend;
-    const register = [
-      cli('register'),
-      `--kind ${input.kind === ProviderKind.DataCenter ? 'datacenter' : 'local'}`,
-      `--region ${regionCode(input.region)}`,
-      `--name ${shellWord(input.name.trim() || 'My node')}`,
-      `--model ${shellWord(model)}`,
-      ...(input.digest.trim() ? [`--digest ${shellWord(input.digest.trim())}`] : []),
-      ...(input.entity.trim() ? [`--entity ${shellWord(input.entity.trim())}`] : []),
-      `--backend ${shellWord(backendName)}`,
-    ];
-    blocks.push({ title: 'Register', note: 'Or use the form above: the same register() call, signed by the same key.', lines: [register.join(' ')] });
+    const hardware = input.hardware?.trim() ?? '';
+    blocks.push({
+      title: 'Register',
+      note: 'Or use the form above: the same register() call, signed by the same key.',
+      lines: [
+        cli(
+          'register',
+          `--kind ${input.kind === ProviderKind.DataCenter ? 'datacenter' : 'local'}`,
+          `--region ${regionCode(input.region)}`,
+          `--name ${shellWord(input.name.trim() || 'My node')}`,
+          `--model ${shellWord(model)}`,
+          ...(input.digest.trim() ? [`--digest ${shellWord(input.digest.trim())}`] : []),
+          ...(input.entity.trim() ? [`--entity ${shellWord(input.entity.trim())}`] : []),
+          ...(hardware ? [`--hardware ${shellWord(hardware)}`] : []),
+          `--backend ${shellWord(backendName)}`,
+        ),
+      ],
+    });
   }
-  const gateway = `--gateway ${shellWord(input.gatewaySocket)}`;
   switch (input.backend) {
     case 'ollama':
       blocks.push({
         title: 'Serve with Ollama',
         note: 'Ollama listens on 127.0.0.1:11434; the node reads the weights digest from /api/tags.',
-        lines: [`ollama pull ${shellWord(model)}`, 'ollama serve', `${cli('serve')} --backend ollama --model ${shellWord(model)} ${gateway}`],
+        lines: [`ollama pull ${shellWord(model)}`, 'ollama serve', cli('serve', '--backend ollama', `--model ${shellWord(model)}`, gateway)],
       });
       break;
     case 'vllm':
       blocks.push({
         title: 'Serve with vLLM',
         note: 'vLLM speaks the OpenAI API; the node uses its openai backend.',
-        lines: [`vllm serve ${shellWord(model)} --port 8000`, `${cli('serve')} --backend openai --url http://127.0.0.1:8000 --model ${shellWord(model)} ${gateway}`],
+        lines: [`vllm serve ${shellWord(model)} --port 8000`, cli('serve', '--backend openai', '--url http://127.0.0.1:8000', `--model ${shellWord(model)}`, gateway)],
       });
       break;
     case 'llamacpp':
@@ -680,7 +702,7 @@ export function nodeCommands(input: NodeCommandInput): CommandBlock[] {
         note: 'llama-server speaks the OpenAI API; pass the GGUF file and the model id you registered.',
         lines: [
           `llama-server -m ./model.gguf --alias ${shellWord(model)} --port 8080`,
-          `${cli('serve')} --backend openai --url http://127.0.0.1:8080 --model ${shellWord(model)} ${gateway}`,
+          cli('serve', '--backend openai', '--url http://127.0.0.1:8080', `--model ${shellWord(model)}`, gateway),
         ],
       });
       break;
@@ -688,7 +710,7 @@ export function nodeCommands(input: NodeCommandInput): CommandBlock[] {
       blocks.push({
         title: 'Serve the mock backend',
         note: 'Answers with deterministic text at 120 tokens per second (model mock-1).',
-        lines: [`${cli('serve')} --backend mock --tok-per-sec 120 ${gateway}`],
+        lines: [cli('serve', '--backend mock', '--tok-per-sec 120', gateway)],
       });
       break;
   }

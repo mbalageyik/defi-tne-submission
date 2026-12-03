@@ -17,7 +17,7 @@ import { Account, Missing } from '../components/Value.js';
 import { indexFlagChips } from '../lib/chips.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { countText, plural, provenanceText, timeCell, timeText } from '../lib/format.js';
-import { IndexKeyNotFoundError, indexValueText, indexVolumeText, valueUnitOf, type ExcludedPrint, type KeyDetail } from '../lib/indexData.js';
+import { IndexKeyNotFoundError, indexValueText, indexVolumeText, snippetRow, valueSuffixOf, valueUnitOf, type ExcludedPrint, type KeyDetail } from '../lib/indexData.js';
 import { nameOf, type IndexPointData } from '../lib/market.js';
 import { useIndexKeys, useKeyDetail } from '../lib/pageQueries.js';
 import { useNames } from '../lib/queries.js';
@@ -44,7 +44,7 @@ function IndexView() {
   if (query.isError) return <ErrorState label="Could not read the index" error={query.error} onRetry={() => void query.refetch()} />;
   const v = query.data;
   if (!v) return <p className="caption">Reading chain {protocol.chainId}…</p>;
-  const firstFeed = Object.entries(protocol.deployment.feeds).sort(([a], [b]) => a.localeCompare(b))[0];
+  const snippet = snippetRow(v.rows);
   return (
     <>
       <section className="section" aria-labelledby="keys-head">
@@ -85,7 +85,11 @@ function IndexView() {
           <span className="section__note">Chainlink AggregatorV3Interface adapters for contracts</span>
         </div>
         <FeedsTable protocol={protocol} />
-        {firstFeed ? <FeedSnippet feed={firstFeed[1]} label={firstFeed[0]} periodLength={v.periodLength} /> : null}
+        {snippet ? (
+          <div className="cpi-snippet">
+            <FeedSnippet feed={snippet.feed} label={snippet.label} periodLength={v.periodLength} />
+          </div>
+        ) : null}
       </section>
     </>
   );
@@ -156,6 +160,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
   const protocol = useDeployed();
   const latest = d.history[d.history.length - 1];
   const unit = valueUnitOf(d.kind);
+  const suffix = valueSuffixOf(d.kind);
   const fmt = (v: bigint) => indexValueText(d.kind, v);
   const withValue = d.history.filter((h) => h.value > 0n);
   const first = withValue[0];
@@ -202,7 +207,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
         <Stat
           label="Official value"
           value={d.officialValue > 0n ? fmt(d.officialValue) : null}
-          unit={unit}
+          unit={suffix}
           tone="transacted"
           at={latest?.publishedAt}
           n={latest ? [latest.n, 'prints'] : undefined}
@@ -212,7 +217,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
         <Stat
           label="This period so far"
           value={d.provisional.vwap > 0n ? fmt(d.provisional.vwap) : null}
-          unit={unit}
+          unit={suffix}
           tone="transacted"
           n={[d.provisional.n, 'prints']}
           missing="no print this period"
@@ -233,12 +238,13 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
               points={sparkPoints(d.history)}
               width={720}
               height={64}
-              summary={`${plural(withValue.length, 'published value')}${first && last ? `, from ${fmt(first.value)} to ${fmt(last.value)} ${unit}` : ''}`}
+              summary={`${plural(withValue.length, 'published value')}${first && last ? `, from ${fmt(first.value)} to ${fmt(last.value)} ${suffix}` : ''}`}
             />
           </div>
         ) : null}
         <DataTable
           label="Published points"
+          mobile="scroll"
           columns={historyColumns}
           rows={rows}
           rowKey={(p) => String(p.period)}
@@ -248,7 +254,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
             block: d.head.number,
             at: d.head.timestamp,
             n: [rows.length, `of ${countText(d.publishedCount)} points, newest first`],
-            extra: [unit],
+            extra: [`values ${unit}`],
           })}
         />
       </section>
@@ -262,7 +268,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
             period {String(d.provisional.period)}: {timeText(current.start)} to {timeText(current.end)}
           </span>
         </div>
-        <dl className="kv">
+        <dl className="kv kv--wrap">
           <dt>n · pairs</dt>
           <dd>
             {countText(d.provisional.n)} · {countText(d.provisional.pairs)}
@@ -270,7 +276,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           <dt>Volume</dt>
           <dd>{indexVolumeText(d.kind, d.provisional.volume)}</dd>
           <dt>VWAP so far</dt>
-          <dd>{d.provisional.vwap > 0n ? `${fmt(d.provisional.vwap)} ${unit}` : <Missing why="no arm's-length print this period" />}</dd>
+          <dd>{d.provisional.vwap > 0n ? `${fmt(d.provisional.vwap)} ${suffix}` : <Missing why="no arm's-length print this period" />}</dd>
           <dt>Flags if published now</dt>
           <dd>
             <ChipList chips={indexFlagChips(d.provisional.flags)} />
@@ -291,7 +297,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           rows={d.excluded}
           rowKey={(e) => `${e.transactionHash}-${e.price}-${e.buyer}`}
           empty={<Empty label="None excluded">Every print under this key so far was between unrelated entities.</Empty>}
-          caption={provenanceText({ chainId: protocol.chainId, block: d.head.number, n: [d.excluded.length, 'excluded prints'], extra: [unit] })}
+          caption={provenanceText({ chainId: protocol.chainId, block: d.head.number, n: [d.excluded.length, 'excluded prints'], extra: [`values ${unit}`] })}
         />
       </section>
 
@@ -304,7 +310,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
         </div>
         {d.feed ? (
           <div className="stack">
-            <dl className="kv">
+            <dl className="kv kv--wrap">
               <dt>Address</dt>
               <dd className="addr">{d.feed.address}</dd>
               <dt>description()</dt>
@@ -314,7 +320,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
               <dt>latestRoundData()</dt>
               <dd>
                 {d.feed.latest ? (
-                  <span className="num">
+                  <span className="mono">
                     round {String(d.feed.latest.roundId)} · answer <span className="tone-transacted">{fmt(d.feed.latest.answer)}</span> · updated{' '}
                     {timeText(d.feed.latest.updatedAt)}
                   </span>

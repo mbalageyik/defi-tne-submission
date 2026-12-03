@@ -38,6 +38,11 @@
   white-space: pre;
 }
 
+/* A field stretched by its grid row keeps its label on top. */
+.field {
+  align-content: start;
+}
+
 .connect-prompt__accounts {
   margin-top: var(--s3);
 }
@@ -484,6 +489,10 @@
   flex: none;
 }
 
+.cpi-snippet {
+  margin-top: var(--s5);
+}
+
 .cpi-spark {
   height: 64px;
   max-width: 720px;
@@ -494,4 +503,25 @@
 
 .net-address .addr {
   overflow-wrap: anywhere;
+}
+
+/* Key-value lists with long values (L1 facts, ICM, chain): the value wraps, the label keeps its width. */
+.kv--wrap {
+  grid-template-columns: minmax(8em, max-content) minmax(0, 1fr);
+}
+
+.kv--wrap dd {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 639px) {
+  /* A stacked table's empty, loading or error state reads left to right like the rest of the page. */
+  .table--stack .table-state td {
+    display: block;
+    text-align: left;
+  }
+
+  .table--stack .table-state td::before {
+    content: none;
+  }
 }

@@ -25,7 +25,7 @@ const VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900 },
   { name: 'phone', width: 390, height: 844 },
 ];
-const DEFAULT_ROUTES = ['/', '/markets', '/series/auto', '/provide', '/does-not-exist'];
+const DEFAULT_ROUTES = ['/', '/markets', '/series/auto', '/provide', '/use', '/desk', '/index', '/assurance', '/network', '/does-not-exist'];
 
 const routeName = (route) => (route === '/' ? 'overview' : route.replace(/^\//, '').replace(/[^a-z0-9]+/gi, '-'));
 

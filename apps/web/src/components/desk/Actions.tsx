@@ -230,7 +230,7 @@ function signerFor(chainId: number, mode: AuthorityMode, authority: `0x${string}
 }
 
 function SignButton({ mode, busy, onSign, disabledReason }: { readonly mode: AuthorityMode; readonly busy: boolean; readonly onSign: () => void; readonly disabledReason: string | undefined }) {
-  const label = mode.kind === 'simulated' ? `Sign as ${mode.name}` : 'Sign with your wallet';
+  const label = mode.kind === 'simulated' ? 'Sign as the authority (simulated)' : 'Sign with your wallet';
   return (
     <span className="row">
       <button type="button" className="btn" disabled={busy || disabledReason !== undefined} onClick={onSign}>

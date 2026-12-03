@@ -107,14 +107,14 @@ export function L1Panel({ chain }: { readonly chain: Chain }) {
   const f = L1_FACTS.feeConfig;
   const columns: Column<Precompile>[] = [
     { key: 'name', header: 'Precompile', primary: true, render: (p) => p.name },
-    { key: 'address', header: 'Address', mono: true, render: (p) => <span className="addr">{p.address}</span> },
+    { key: 'address', header: 'Address', mono: true, block: true, render: (p) => <span className="addr">{p.address}</span> },
     { key: 'what', header: 'Why it is on', block: true, render: (p) => <span className="mut">{p.what}</span> },
     { key: 'key', header: 'Genesis key', mono: true, hidePhone: true, render: (p) => p.configKey },
   ];
   return (
     <div className="stack">
       <div className="split">
-        <dl className="kv">
+        <dl className="kv kv--wrap">
           <dt>Chain id</dt>
           <dd className="num">{L1_FACTS.chainId}</dd>
           <dt>VM</dt>
@@ -128,7 +128,7 @@ export function L1Panel({ chain }: { readonly chain: Chain }) {
           <dt>RPC</dt>
           <dd className="addr">{chain.rpcUrls.default.http[0] ?? '—'}</dd>
         </dl>
-        <dl className="kv">
+        <dl className="kv kv--wrap">
           <dt>Block gas limit</dt>
           <dd className="num">{countText(f.gasLimit)}</dd>
           <dt>Target block rate</dt>
@@ -168,7 +168,7 @@ export function IcmPanel({ icm, mode }: { readonly icm: IcmView | null; readonly
   }
   return (
     <div className="stack">
-      <dl className="kv">
+      <dl className="kv kv--wrap">
         <dt>Messenger</dt>
         <dd className="addr">
           {icm.messenger} {icm.messengerHasCode ? null : <StatusChip tone="critical" label="No code" />}
@@ -266,7 +266,7 @@ export function DevnetPanel({ chainId }: { readonly chainId: number }) {
         <span className="caption">mines a block at the new time; the keeper then lists, publishes and settles what fell due</span>
       </div>
       <div className="split">
-        <dl className="kv">
+        <dl className="kv kv--wrap">
           <dt>Chain time</dt>
           <dd>{t ? timeText(t.now) : <Missing why="reading the keeper" />}</dd>
           <dt>Ahead of wall clock</dt>
@@ -274,9 +274,9 @@ export function DevnetPanel({ chainId }: { readonly chainId: number }) {
           <dt>Chains moved</dt>
           <dd>{t ? t.chains.map((c) => `${c.chainId} at ${timeText(c.timestamp)}`).join(' · ') : <Missing why="reading the keeper" />}</dd>
         </dl>
-        <dl className="kv">
+        <dl className="kv kv--wrap">
           <dt>Keeper</dt>
-          <dd>{s ? `${s.running ? 'running' : 'stopped'} · ${countText(s.ticks)} ticks` : <Missing why="reading the keeper" />}</dd>
+          <dd>{s ? `${countText(s.ticks)} ticks · ${s.running ? 'ticking now' : 'idle between ticks'}` : <Missing why="reading the keeper" />}</dd>
           <dt>Done so far</dt>
           <dd>
             {s

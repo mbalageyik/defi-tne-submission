@@ -47,7 +47,7 @@ export function HoldingsTable({ protocol, view, symbol }: { readonly protocol: D
     {
       key: 'action',
       header: 'Action',
-      nowrap: true,
+      block: true,
       render: (h) => {
         const a = holdingAction(h);
         return a.redeem ? <TxButton protocol={protocol} small label="Redeem" plan={planRedeem(protocol, h)} /> : <span className="reason">{a.text}</span>;
@@ -57,6 +57,7 @@ export function HoldingsTable({ protocol, view, symbol }: { readonly protocol: D
   return (
     <DataTable
       label="Holdings"
+      mobile="stack2"
       columns={columns}
       rows={view.holdings}
       rowKey={(h) => String(h.seriesId)}

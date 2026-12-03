@@ -26,6 +26,7 @@ import {
   planRegister,
   statusMeaning,
   type NodeBackend,
+  type RegistrationCheck,
   type RegistrationForm,
   type RegistryRecord,
   type RegistryEvent,
@@ -120,10 +121,12 @@ export interface RegisterFormProps {
 export function RegisterForm({ protocol, params, form, onChange, backend, onBackend }: RegisterFormProps) {
   const set = <K extends keyof RegistrationForm>(key: K, value: RegistrationForm[K]): void => onChange({ ...form, [key]: value });
   const check = checkRegistration(form);
-  const e = check.errors;
+  // Field errors show once something is typed; until then the button names the first missing field.
+  const touched = [form.name, form.entity, form.model, form.digest, form.hardware].some((v) => v !== '');
+  const e: RegistrationCheck['errors'] = touched ? check.errors : {};
   const entityId = form.entity.trim() ? providerEntityId(ZERO, form.entity) : null;
   const digest = form.model.trim() && !e.model && !e.digest ? modelDigest(form.model.trim(), form.digest.trim() || null) : null;
-  const firstError = Object.values(e)[0];
+  const firstError = Object.values(check.errors)[0];
   return (
     <div className="ticket provide-register" aria-label="Register as a provider">
       <fieldset className="provide-kinds">

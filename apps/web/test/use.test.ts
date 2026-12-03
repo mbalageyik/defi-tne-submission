@@ -1,0 +1,409 @@
+/**
+ * The Use page's rules and reads (src/lib/use.ts) and the gateway client (src/lib/gateway.ts): units
+ * held per series with their payout once finalized, the redeem plan, API keys signed by a local test
+ * account, checked and masked, the in-memory key store, the quickstart snippets, the validated
+ * /v1/providers, /v1/usage and /v1/models bodies, and a streamed chat completion over a fake fetch.
+ */
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { getAddress } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { DEFAULT_EXCHANGE_PARAMS, redeemPayout, seriesTicker, verifyApiKey } from '@tne/sdk';
+import {
+  fetchModels,
+  fetchProviders,
+  fetchUsage,
+  GatewayError,
+  measurementOf,
+  nodeSocketUrl,
+  parseModels,
+  parseProviders,
+  parseUsage,
+  streamChat,
+} from '../src/lib/gateway.js';
+import { resetLogCache } from '../src/lib/logs.js';
+import { checkApiKey, KEY_LIFETIMES, keyStore, loadHoldings, maskKey, planRedeem, quickstart, signApiKey } from '../src/lib/use.js';
+import { ADDR, CONTRACTS, END, HOUR, protocol, SERIES, START } from './fixtures.js';
+import { scriptedClient } from './scriptedChain.js';
+
+const P = protocol(31337);
+/** Hardhat account #0: a public test key. */
+const ACCOUNT = privateKeyToAccount('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80');
+const NOW = Number(START);
+
+describe('holdings', () => {
+  beforeEach(() => resetLogCache());
+
+  const book = (finalized: boolean) => ({ primaryLots: 10n, settledLots: 0n, redeemedLots: 0n, sellerCount: 2, settledSellers: finalized ? 2 : 0, escrow: 0n, buyerPool: finalized ? 14_000_000n : 0n, redeemedAmount: 0n, finalized });
+  const later = { ...SERIES, start: START + 24n * HOUR, end: START + 25n * HOUR };
+
+  it('lists the series the account holds units of, open series first, with the rate and the payout once finalized', async () => {
+    let batch: readonly unknown[] = [];
+    const { client, calls } = scriptedClient({
+      head: { number: 50n, timestamp: START + 2n * HOUR },
+      reads: {
+        CapacityToken: {
+          seriesCount: 3n,
+          balanceOfBatch: (args: readonly unknown[]) => {
+            batch = args;
+            return [2n, 0n, 5n];
+          },
+          getSeries: ([id]: readonly unknown[]) => (id === 1n ? SERIES : later),
+        },
+        CapacityExchange: { params: DEFAULT_EXCHANGE_PARAMS, seriesBook: ([id]: readonly unknown[]) => book(id === 1n) },
+      },
+    });
+    const v = await loadHoldings(client, P, ADDR.indie);
+    assert.deepEqual(batch, [[ADDR.indie, ADDR.indie, ADDR.indie], [1n, 2n, 3n]]);
+    assert.equal(v.seriesCount, 3);
+    assert.equal(v.now, START + 2n * HOUR);
+    assert.deepEqual(
+      v.holdings.map((h) => [h.seriesId, h.phase, h.units, h.ratePerMinute, h.payout]),
+      [
+        [3n, 'trading', 5n, 50_000n, null],
+        [1n, 'finalized', 2n, 20_000n, redeemPayout(14_000_000n, 2n, 10n)],
+      ],
+    );
+    assert.equal(v.holdings[0]?.ticker, seriesTicker(later));
+    // Series the account holds nothing of are not read.
+    assert.equal(calls.filter((c) => c === 'CapacityToken.getSeries').length, 2);
+  });
+
+  it('reads no balances when no series is listed', async () => {
+    const { client, calls } = scriptedClient({
+      head: { number: 5n, timestamp: END },
+      reads: { CapacityToken: { seriesCount: 0n }, CapacityExchange: { params: DEFAULT_EXCHANGE_PARAMS } },
+    });
+    const v = await loadHoldings(client, P, ADDR.indie, () => END + HOUR);
+    assert.deepEqual([v.seriesCount, v.holdings, v.now], [0, [], END + HOUR]);
+    assert.ok(!calls.includes('CapacityToken.balanceOfBatch'));
+  });
+
+  it('redeems every unit held', () => {
+    const plan = planRedeem(P, { seriesId: 4n, units: 3n });
+    assert.deepEqual(
+      plan.steps.map((s) => [s.label, s.request.address, s.request.functionName, s.request.args]),
+      [['Redeem 3 units of #4', CONTRACTS.CapacityExchange, 'redeem', [4n, 3n]]],
+    );
+    assert.equal(planRedeem(P, { seriesId: 4n, units: 1n }).steps[0]?.label, 'Redeem 1 unit of #4');
+  });
+});
+
+describe('API keys', () => {
+  afterEach(() => keyStore.set(null));
+
+  it('signs a key the gateway accepts, for the lifetime picked', async () => {
+    const days = KEY_LIFETIMES.find((l) => l.label === '7 days')?.days ?? 0;
+    const k = await signApiKey(ACCOUNT.address, ({ message }) => ACCOUNT.signMessage({ message }), days, NOW);
+    assert.equal(k.payload.buyer, ACCOUNT.address);
+    assert.equal(k.payload.exp, NOW + 7 * 86_400);
+    assert.match(k.key, /^tne_/);
+    const verified = await verifyApiKey(k.key, { now: NOW + 60 });
+    assert.ok(verified.ok);
+    assert.equal(verified.buyer, ACCOUNT.address);
+  });
+
+  it('checks a key against the connected wallet and the clock', async () => {
+    const { key } = await signApiKey(ACCOUNT.address, ({ message }) => ACCOUNT.signMessage({ message }), 1, NOW);
+    assert.deepEqual(checkApiKey(` ${key} `, ACCOUNT.address.toLowerCase() as `0x${string}`, NOW), { ok: true, buyer: ACCOUNT.address, exp: NOW + 86_400 });
+    assert.deepEqual(checkApiKey(key, undefined, NOW), { ok: true, buyer: ACCOUNT.address, exp: NOW + 86_400 });
+    assert.deepEqual(checkApiKey(key, undefined, NOW + 86_400), { ok: false, reason: 'This key has expired; sign a new one', buyer: ACCOUNT.address });
+    const other = checkApiKey(key, ADDR.indie, NOW);
+    assert.equal(other.ok, false);
+    assert.match(other.ok ? '' : other.reason, new RegExp(`belongs to ${ACCOUNT.address}, not the connected wallet`));
+    const bad = checkApiKey('sk-not-ours', ACCOUNT.address, NOW);
+    assert.equal(bad.ok, false);
+    assert.match(bad.ok ? '' : bad.reason, /^Not a valid key: /);
+  });
+
+  it('hides the middle of a key', () => {
+    assert.equal(maskKey('tne_eyJ2IjoxLCJidXllciI6IjB4.abcdk3Qw'), 'tne_eyJ2Ijo…k3Qw');
+    assert.equal(maskKey('tne_short'), '…');
+  });
+
+  it('holds the key in memory, tells subscribers and hides it on request', () => {
+    let changes = 0;
+    const stop = keyStore.subscribe(() => changes++);
+    keyStore.hide();
+    assert.equal(changes, 0, 'hiding nothing changes nothing');
+    keyStore.set({ key: 'tne_x', buyer: ACCOUNT.address, exp: NOW, revealed: true });
+    assert.equal(keyStore.get()?.revealed, true);
+    keyStore.hide();
+    assert.deepEqual(keyStore.get(), { key: 'tne_x', buyer: ACCOUNT.address, exp: NOW, revealed: false });
+    assert.equal(changes, 2);
+    stop();
+    keyStore.set(null);
+    assert.equal(changes, 2);
+    assert.equal(keyStore.get(), null);
+  });
+});
+
+describe('quickstart', () => {
+  it('reads the key from the environment and pins the series only when asked', () => {
+    const q = quickstart('http://127.0.0.1:8787');
+    assert.equal(q.curl.split('\n')[0], 'curl -N http://127.0.0.1:8787/v1/chat/completions \\');
+    assert.match(q.curl, /-H "Authorization: Bearer \$TNE_API_KEY"/);
+    assert.ok(q.curl.split('\n').slice(0, -1).every((l) => l.endsWith(' \\')), 'every curl line but the last continues');
+    assert.match(q.javascript, /new OpenAI\(\{ baseURL: 'http:\/\/127\.0\.0\.1:8787\/v1', apiKey: process\.env\.TNE_API_KEY \}\)/);
+    assert.match(q.python, /OpenAI\(base_url="http:\/\/127\.0\.0\.1:8787\/v1", api_key=os\.environ\["TNE_API_KEY"\]\)/);
+    for (const s of [q.curl, q.javascript, q.python]) {
+      assert.doesNotMatch(s, /X-TNE-Series/);
+      assert.doesNotMatch(s, /tne_/);
+    }
+    const pinned = quickstart('https://gateway.example', 25n);
+    assert.match(pinned.curl, /-H "X-TNE-Series: 25" \\\n/);
+    assert.match(pinned.javascript, /\{ headers: \{ 'X-TNE-Series': '25' \} \}/);
+    assert.match(pinned.python, /extra_headers=\{"X-TNE-Series": "25"\}/);
+  });
+});
+
+// ── Gateway ───────────────────────────────────────────────────────────────────────────────
+
+const SELLER = ADDR.brightwater;
+
+/** GET /v1/providers as the gateway sends it (bigints as strings, probe records with extra fields). */
+const PROVIDERS = {
+  chainTime: '1796516515',
+  chainTimeIso: '2026-12-06T00:21:55Z',
+  probeIntervalSeconds: 10,
+  nodes: [
+    {
+      connectionId: 'node_177d45f5901aab08',
+      provider: SELLER.toLowerCase(),
+      backend: 'mock',
+      version: 'tne-node/0.1.0',
+      models: [{ id: 'mock-1', digest: `0x${'0e'.repeat(32)}` }],
+      connectedAt: '2026-12-03T13:28:27.855Z',
+      inflight: 0,
+      jobsCompleted: 58,
+      jobsFailed: 1,
+      tokPerSec: 120,
+    },
+    { connectionId: 'node_2', provider: ADDR.lisbon, backend: 'ollama', version: 'tne-node/0.1.0', models: [{ id: 'llama3.1:8b' }], connectedAt: '2026-12-03T13:28:27.898Z', inflight: 1, jobsCompleted: 0, jobsFailed: 0, tokPerSec: null },
+  ],
+  series: [
+    {
+      seriesId: '25',
+      ticker: 'DGT.G2.EUW.D2.D.2026-12-06',
+      start: '1796515200',
+      end: '1796601600',
+      sellers: [
+        {
+          seller: SELLER,
+          lots: '10',
+          connected: true,
+          probes: 58,
+          probesPassed: 57,
+          availabilityBps: 9_827,
+          lastProbe: { kind: 'probe', id: 'probe_1', at: '2026-12-03T13:42:52.202Z', chainTime: '1796516514', passed: true, completed: true, tokPerSec: 120, floorTokPerSec: 60, durationMs: 538, error: null },
+        },
+        { seller: ADDR.lisbon, lots: '5', connected: false, probes: 0, probesPassed: 0, availabilityBps: 0 },
+      ],
+    },
+    {
+      seriesId: '29',
+      ticker: 'DGT.G3.EUW.D1.D.2026-12-06',
+      start: '1796515200',
+      end: '1796601600',
+      sellers: [
+        {
+          seller: SELLER,
+          lots: '10',
+          connected: true,
+          probes: 58,
+          probesPassed: 0,
+          availabilityBps: 0,
+          lastProbe: { at: '2026-12-03T13:42:52.202Z', passed: false, tokPerSec: 120, floorTokPerSec: 150, error: 'below the 150 tok/s floor of the series grade' },
+        },
+      ],
+    },
+  ],
+};
+
+const USAGE = {
+  buyer: ADDR.indie.toLowerCase(),
+  keyExpiresAt: '2026-12-10T00:00:00.000Z',
+  chainTime: '1796516515',
+  entitlements: [{ seriesId: '25', ticker: 'DGT.G2.EUW.D2.D.2026-12-06', lots: '2', ratePerMinuteDTok: '20000', start: '1796515200', end: '1796601600' }],
+  buckets: [{ seriesId: '25', lots: '2', ratePerMinuteDTok: '20000', levelDTok: '19874.12345' }],
+  series: [{ seriesId: '25', requests: 3, failed: 1, dTok: '125.87655' }],
+  recent: [
+    { id: 'rcpt_1', at: '2026-12-03T13:40:00.000Z', seriesId: '25', seller: SELLER, model: 'mock-1', status: 'ok', dTok: '62.9', durationMs: 540, tokPerSec: 118.5, error: null },
+    { id: 'rcpt_2', at: '2026-12-03T13:41:00.000Z', seriesId: 25, seller: SELLER, model: 'mock-1', status: 'failed', dTok: '0', durationMs: 12, error: 'node disconnected' },
+  ],
+};
+
+const MODELS = {
+  object: 'list',
+  data: [{ id: 'mock-1', object: 'model', created: 1796304507, owned_by: 'tne-network', tne: { providers: [SELLER.toLowerCase(), ADDR.lisbon], digests: [], backends: ['mock'], series: ['25', 29] } }],
+};
+
+type Call = { url: string; init: RequestInit };
+
+/** A fetch that answers with `status` and `body` (strings are sent as is), recording each request. */
+function fakeFetch(status: number, body: unknown, headers: Record<string, string> = { 'content-type': 'application/json' }) {
+  const calls: Call[] = [];
+  const impl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(typeof body === 'string' || body instanceof ReadableStream ? body : JSON.stringify(body), { status, headers });
+  }) as unknown as typeof fetch;
+  return { impl, calls };
+}
+
+/** A text/event-stream body delivered in pieces of `size` characters, so events straddle reads. */
+function sse(events: readonly (object | string)[], size = 17): ReadableStream<Uint8Array> {
+  const text = events.map((e) => `data: ${typeof e === 'string' ? e : JSON.stringify(e)}\n\n`).join('');
+  const bytes = new TextEncoder().encode(text);
+  let at = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (at >= bytes.length) return controller.close();
+      controller.enqueue(bytes.slice(at, at + size));
+      at += size;
+    },
+  });
+}
+
+const chunk = (content: string | null, extra: Record<string, unknown> = {}, finish: string | null = null) => ({
+  id: 'chatcmpl-1',
+  object: 'chat.completion.chunk',
+  created: 1,
+  model: 'mock-1',
+  choices: [{ index: 0, delta: content === null ? {} : { content }, finish_reason: finish }],
+  ...extra,
+});
+
+describe('gateway: /v1/providers', () => {
+  it('validates the body, turning decimal strings into integers and checksumming addresses', () => {
+    const v = parseProviders(PROVIDERS);
+    assert.equal(v.chainTime, 1_796_516_515n);
+    assert.equal(v.probeIntervalSeconds, 10);
+    assert.equal(v.nodes[0]?.provider, getAddress(SELLER));
+    assert.deepEqual(v.nodes[0]?.models, [{ id: 'mock-1', digest: `0x${'0e'.repeat(32)}` }]);
+    assert.deepEqual(v.nodes[1]?.models, [{ id: 'llama3.1:8b', digest: null }]);
+    assert.equal(v.nodes[1]?.tokPerSec, null);
+    const s = v.series[0]!;
+    assert.deepEqual([s.seriesId, s.start, s.end], [25n, 1_796_515_200n, 1_796_601_600n]);
+    assert.deepEqual(s.sellers[0]?.lastProbe, { at: '2026-12-03T13:42:52.202Z', passed: true, tokPerSec: 120, floorTokPerSec: 60, error: null });
+    assert.deepEqual([s.sellers[0]?.lots, s.sellers[0]?.availabilityBps], [10n, 9_827]);
+    assert.equal(s.sellers[1]?.lastProbe, null);
+    assert.equal(s.sellers[1]?.connected, false);
+  });
+
+  it('rejects a malformed body, naming the field', () => {
+    const bad = (patch: (b: typeof PROVIDERS) => unknown, message: RegExp) => assert.throws(() => parseProviders(patch(structuredClone(PROVIDERS))), message);
+    bad(() => null, /providers is not an object/);
+    bad((b) => ({ ...b, nodes: {} }), /nodes is not an array/);
+    bad((b) => ({ ...b, chainTime: '1.5' }), /chainTime is not an integer/);
+    bad((b) => ({ ...b, nodes: [{ ...b.nodes[0], provider: '0x1234' }] }), /nodes\[0\]\.provider is not an address/);
+    bad((b) => ({ ...b, series: [{ ...b.series[0], sellers: [{ ...b.series[0]!.sellers[0], availabilityBps: 10_001 }] }] }), /availabilityBps is outside 0–10,000/);
+    bad((b) => ({ ...b, nodes: [{ ...b.nodes[0], tokPerSec: 'fast' }] }), /nodes\[0\]\.tokPerSec is not a number/);
+  });
+
+  it("picks out one provider's nodes and seats in series in delivery, in any letter case", () => {
+    const m = measurementOf(parseProviders(PROVIDERS), SELLER.toUpperCase().replace('0X', '0x'));
+    assert.deepEqual(
+      m.nodes.map((n) => n.connectionId),
+      ['node_177d45f5901aab08'],
+    );
+    assert.deepEqual(
+      m.seats.map((s) => [s.series.seriesId, s.seller.availabilityBps]),
+      [
+        [25n, 9_827],
+        [29n, 0],
+      ],
+    );
+    assert.deepEqual(measurementOf(parseProviders(PROVIDERS), ADDR.fjord), { nodes: [], seats: [] });
+  });
+
+  it('fetches GET /v1/providers and GET /v1/models', async () => {
+    const providers = fakeFetch(200, PROVIDERS);
+    assert.equal((await fetchProviders('http://gw', providers.impl)).nodes.length, 2);
+    assert.equal(providers.calls[0]?.url, 'http://gw/v1/providers');
+    const models = fakeFetch(200, MODELS);
+    assert.deepEqual(await fetchModels('http://gw', models.impl), [{ id: 'mock-1', providers: [getAddress(SELLER), ADDR.lisbon], backends: ['mock'], series: [25n, 29n] }]);
+    assert.equal(models.calls[0]?.url, 'http://gw/v1/models');
+    assert.throws(() => parseModels({ data: [{ id: 'x' }] }), /data\[0\]\.tne is not an object/);
+  });
+});
+
+describe('gateway: /v1/usage', () => {
+  it('keeps decimal amounts exact as strings and validates receipts', () => {
+    const u = parseUsage(USAGE);
+    assert.equal(u.buyer, ADDR.indie);
+    assert.deepEqual(u.entitlements[0], { seriesId: 25n, ticker: 'DGT.G2.EUW.D2.D.2026-12-06', lots: 2n, ratePerMinuteDTok: '20000', start: 1_796_515_200n, end: 1_796_601_600n });
+    assert.equal(u.buckets[0]?.levelDTok, '19874.12345');
+    assert.deepEqual(u.series[0], { seriesId: 25n, requests: 3, failed: 1, dTok: '125.87655' });
+    assert.deepEqual(
+      u.recent.map((r) => [r.id, r.status, r.seriesId, r.dTok, r.tokPerSec, r.error]),
+      [
+        ['rcpt_1', 'ok', 25n, '62.9', 118.5, null],
+        ['rcpt_2', 'failed', 25n, '0', null, 'node disconnected'],
+      ],
+    );
+    assert.throws(() => parseUsage({ ...USAGE, recent: [{ ...USAGE.recent[0], status: 'pending' }] }), /recent\[0\]\.status is pending/);
+    assert.throws(() => parseUsage({ ...USAGE, series: [{ ...USAGE.series[0], dTok: '-1' }] }), /series\[0\]\.dTok is not a decimal amount/);
+    assert.throws(() => parseUsage({ ...USAGE, buckets: [{ ...USAGE.buckets[0], levelDTok: '1e3' }] }), /levelDTok is not a decimal amount/);
+  });
+
+  it("sends the key as a bearer token and raises the gateway's own error", async () => {
+    const ok = fakeFetch(200, USAGE);
+    await fetchUsage('http://gw', 'tne_key', ok.impl);
+    assert.equal(ok.calls[0]?.url, 'http://gw/v1/usage');
+    assert.deepEqual(ok.calls[0]?.init.headers, { authorization: 'Bearer tne_key' });
+    const refused = fakeFetch(401, { error: { message: 'API key expired', code: 'expired' } });
+    await assert.rejects(fetchUsage('http://gw', 'tne_key', refused.impl), /API key expired/);
+  });
+});
+
+describe('gateway: streamed chat', () => {
+  const request = { model: 'auto', messages: [{ role: 'user', content: 'Hello' }] } as const;
+  const tne = { seriesId: '25', provider: SELLER.toLowerCase(), dTok: '62.9', receiptId: 'rcpt_1' };
+
+  it('posts the request and hands each piece of text over as it arrives', async () => {
+    const stream = sse([chunk(null, { choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] }), chunk('Hel'), chunk('lo, '), chunk('world'), chunk(null, { tne }, 'stop'), '[DONE]']);
+    const f = fakeFetch(200, stream, { 'content-type': 'text/event-stream', 'x-tne-series': '25' });
+    const pieces: string[] = [];
+    const result = await streamChat('http://gw', 'tne_key', { ...request, seriesId: 25n, maxTokens: 64 }, { fetchImpl: f.impl, onDelta: (t) => pieces.push(t) });
+    assert.deepEqual(pieces, ['Hel', 'lo, ', 'world']);
+    assert.deepEqual(result, { content: 'Hello, world', model: 'mock-1', finishReason: 'stop', tne: { seriesId: 25n, provider: getAddress(SELLER), dTok: '62.9', receiptId: 'rcpt_1' }, seriesId: 25n });
+    const call = f.calls[0]!;
+    assert.equal(call.url, 'http://gw/v1/chat/completions');
+    assert.equal(call.init.method, 'POST');
+    assert.deepEqual(call.init.headers, { authorization: 'Bearer tne_key', 'content-type': 'application/json', accept: 'text/event-stream', 'x-tne-series': '25' });
+    assert.deepEqual(JSON.parse(String(call.init.body)), { model: 'auto', messages: [{ role: 'user', content: 'Hello' }], stream: true, max_tokens: 64 });
+  });
+
+  it('takes the series from the metering block when the header is absent', async () => {
+    const f = fakeFetch(200, sse([chunk('Hi'), chunk(null, { tne: { ...tne, seriesId: '29' } }, 'length'), '[DONE]'], 5), { 'content-type': 'text/event-stream' });
+    const result = await streamChat('http://gw', 'k', request, { fetchImpl: f.impl });
+    assert.deepEqual([result.content, result.finishReason, result.seriesId], ['Hi', 'length', 29n]);
+    assert.equal((f.calls[0]?.init.headers as Record<string, string>)['x-tne-series'], undefined);
+    assert.equal(JSON.parse(String(f.calls[0]?.init.body)).max_tokens, undefined);
+  });
+
+  it('raises the refusal the gateway answers with, with its status and code', async () => {
+    const refused = fakeFetch(403, { error: { message: 'holds no units of series 25', code: 'no_units' } });
+    await assert.rejects(streamChat('http://gw', 'k', request, { fetchImpl: refused.impl }), (e: unknown) => {
+      assert.ok(e instanceof GatewayError);
+      assert.deepEqual([e.message, e.status, e.code], ['holds no units of series 25', 403, 'no_units']);
+      return true;
+    });
+    const down = fakeFetch(503, 'Service Unavailable');
+    await assert.rejects(streamChat('http://gw', 'k', request, { fetchImpl: down.impl }), /the gateway answered HTTP 503/);
+  });
+
+  it('fails on an error chunk, a chunk that is not JSON, or a stream cut before [DONE]', async () => {
+    const midway = fakeFetch(200, sse([chunk('Hel'), { error: { message: 'the node disconnected', code: 'node_failed' } }]));
+    await assert.rejects(streamChat('http://gw', 'k', request, { fetchImpl: midway.impl }), (e: unknown) => e instanceof GatewayError && e.status === 502 && e.code === 'node_failed');
+    const garbled = fakeFetch(200, sse(['{not json']));
+    await assert.rejects(streamChat('http://gw', 'k', request, { fetchImpl: garbled.impl }), /not JSON/);
+    const cut = fakeFetch(200, sse([chunk('Hel')]));
+    await assert.rejects(streamChat('http://gw', 'k', request, { fetchImpl: cut.impl }), /the stream ended before the gateway finished/);
+  });
+
+  it('derives the node socket from the gateway URL', () => {
+    assert.equal(nodeSocketUrl('http://127.0.0.1:8787'), 'ws://127.0.0.1:8787/v1/nodes/connect');
+    assert.equal(nodeSocketUrl('https://gateway.example/'), 'wss://gateway.example/v1/nodes/connect');
+  });
+});

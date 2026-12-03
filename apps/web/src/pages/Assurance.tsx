@@ -6,14 +6,14 @@
 import { Link } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { formatDecimal } from '@tne/sdk';
-import { CoverLog, LevyTable, sharesText, YourShare } from '../components/assurance/Fund.js';
+import { CoverLog, LevyTable, YourShare } from '../components/assurance/Fund.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { Stat } from '../components/Stat.js';
 import { ErrorState } from '../components/States.js';
 import { capText } from '../lib/assurance.js';
 import { useDeployed } from '../lib/deployedContext.js';
-import { bpsText, moneyText, provenanceText } from '../lib/format.js';
+import { bpsText, moneyText } from '../lib/format.js';
 import { useVault } from '../lib/pageQueries.js';
 import { useNames, useTokenSymbol } from '../lib/queries.js';
 
@@ -50,10 +50,15 @@ function AssuranceView() {
     <>
       <div className="stats section">
         <Stat label={`Fund assets · ${symbol}`} value={moneyText(v.totalAssets)} at={at} />
-        <Stat label="Shares" value={formatDecimal(v.totalSupply, { decimals: v.decimals, dp: 2 })} unit={v.symbol} at={at} />
-        <Stat label={`Share price · ${symbol}`} value={formatDecimal(v.sharePrice, { decimals: 6, dp: 4 })} note={`per ${v.symbol}`} at={at} />
+        <Stat
+          label="Shares"
+          value={formatDecimal(v.totalSupply, { decimals: v.decimals, dp: 2 })}
+          unit={v.symbol}
+          note={`1 ${v.symbol} = ${formatDecimal(v.sharePrice, { decimals: 6, dp: 6 })} ${symbol}`}
+          at={at}
+        />
         <Stat label={`Levies received · ${symbol}`} value={moneyText(v.totalLevies)} n={[v.levyCount, 'levies']} />
-        <Stat label={`Cover paid · ${symbol}`} value={moneyText(v.totalCovered)} n={[v.covers.length, 'claims']} tone={v.totalCovered > 0n ? 'critical' : 'neutral'} />
+        <Stat label={`Cover paid · ${symbol}`} value={moneyText(v.totalCovered)} n={[v.covers.length, 'claims']} />
         <Stat label={`Cap per claim · ${symbol}`} value={moneyText(v.coverCap)} note={`${bpsText(v.capBps)} of assets, at most ${moneyText(v.capAbsolute)}`} at={at} />
       </div>
 
@@ -62,7 +67,9 @@ function AssuranceView() {
           <h2 className="label" id="share-head">
             Your share
           </h2>
-          <span className="section__note">ERC-4626 shares of {v.name}</span>
+          <span className="section__note">
+            ERC-4626 shares of {v.name} · <span className="addr">{v.address}</span>
+          </span>
         </div>
         {address ? (
           <YourShare protocol={protocol} view={v} symbol={symbol} />
@@ -79,8 +86,8 @@ function AssuranceView() {
             </h2>
           </div>
           <div className="stack">
-            <p className="num">{capText(v)}</p>
-            <p className="caption">
+            <p className="mono">{capText(v)}</p>
+            <p className="mut">
               One claim is one seller in one series. When a seller delivers short, buyers get the undelivered notional back plus an
               imbalance payment: the seller's collateral pays first, then the fund pays the rest, at most the cap and never more than
               it holds idle. A claim is covered once. Any part neither covers is shown as uncovered in the series' settlement, on its
@@ -107,9 +114,6 @@ function AssuranceView() {
         </div>
         <CoverLog protocol={protocol} view={v} symbol={symbol} names={names} />
       </section>
-      <p className="caption">
-        {provenanceText({ chainId: protocol.chainId, block: v.head.number, at: v.head.timestamp, extra: [`fund ${v.address}`, `share ${sharesText(10n ** BigInt(v.decimals), v.decimals, v.symbol)} = ${formatDecimal(v.sharePrice, { decimals: 6, dp: 6 })} ${symbol}`] })}
-      </p>
     </>
   );
 }
