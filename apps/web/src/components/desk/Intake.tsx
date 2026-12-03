@@ -32,9 +32,9 @@ export function IntakePanel({ protocol }: { readonly protocol: DeployedProtocol 
         />
       </div>
       <div className="ticket__grid">
-        <TextField label="Units" value={form.units} onChange={(v) => set('units', v)} error={touched ? e.units : undefined} placeholder="50" />
+        <TextField label="Units" value={form.units} onChange={(v) => set('units', v)} error={touched ? e.units : undefined} placeholder="e.g. 50" />
         <TextField label="Unit" value={form.unit} onChange={(v) => set('unit', v)} error={touched ? e.unit : undefined} />
-        <TextField label="Months left" value={form.termMonths} onChange={(v) => set('termMonths', v)} error={touched ? e.termMonths : undefined} placeholder="4" />
+        <TextField label="Months left" value={form.termMonths} onChange={(v) => set('termMonths', v)} error={touched ? e.termMonths : undefined} placeholder="e.g. 4" />
       </div>
       <div className="radio-row">
         <label>

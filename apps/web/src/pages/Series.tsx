@@ -141,8 +141,22 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
           at={last?.timestamp}
           missing="no trade yet"
         />
-        <Stat label="Best bid" value={d.orders.bestBid ? priceText(d.orders.bestBid.price) : null} tone="posted" missing="no resting bid" note={d.orders.bestBid ? lotsText(d.orders.bidLots) : undefined} />
-        <Stat label="Best ask" value={d.orders.bestAsk ? priceText(d.orders.bestAsk.price) : null} tone="posted" missing="no resting ask" note={d.orders.bestAsk ? lotsText(d.orders.askLots) : undefined} />
+        <Stat
+          label="Best bid"
+          value={d.orders.bestBid ? priceText(d.orders.bestBid.price) : null}
+          unit={PRICE_UNIT}
+          tone="posted"
+          missing="no resting bid"
+          note={d.orders.bestBid ? `${lotsText(d.orders.bidLots)} bid` : undefined}
+        />
+        <Stat
+          label="Best ask"
+          value={d.orders.bestAsk ? priceText(d.orders.bestAsk.price) : null}
+          unit={PRICE_UNIT}
+          tone="posted"
+          missing="no resting ask"
+          note={d.orders.bestAsk ? `${lotsText(d.orders.askLots)} offered` : undefined}
+        />
         <Stat
           label="Volume"
           value={d.tradeCount > 0 ? countText(d.volumeLots) : null}

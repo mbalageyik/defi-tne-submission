@@ -140,6 +140,9 @@ export function provenanceText(p: ProvenanceInput): string {
   return parts.join(' · ');
 }
 
+/** The noun for a count: noun(1, 'claim') → "claim", noun(3, 'claim') → "claims". */
+export const noun = (n: IntLike, word: string, pluralWord = `${word}s`): string => (BigInt(n) === 1n ? word : pluralWord);
+
 /** Plural helper for captions: (1, 'trade') → "1 trade", (3, 'trade') → "3 trades". */
 export const plural = (n: IntLike, word: string, pluralWord = `${word}s`): string =>
   `${countText(n)} ${BigInt(n) === 1n ? word : pluralWord}`;

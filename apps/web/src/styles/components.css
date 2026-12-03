@@ -1457,3 +1457,43 @@
   color: var(--fg);
   white-space: nowrap;
 }
+
+/* ── Glossary under a page title ──────────────────────────────────────────────────────── */
+
+.glossary {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: var(--s2) var(--s5);
+  max-width: 1080px;
+  margin-top: var(--s4);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--mut);
+}
+
+.glossary__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  border-left: 1px solid var(--line);
+  padding-left: var(--s2);
+}
+
+.glossary dt {
+  font-family: var(--font-data);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg);
+}
+
+.glossary dd {
+  margin: 0;
+}
+
+@media (max-width: 639px) {
+  .glossary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

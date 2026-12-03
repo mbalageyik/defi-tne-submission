@@ -9,7 +9,7 @@ import { isLocalChain } from '@tne/sdk';
 import { rpcUrlOf } from '../../lib/chains.js';
 import { demoAccountOf } from '../../lib/demoAccounts.js';
 import { DEFAULT_GATEWAY_URL } from '../../lib/env.js';
-import { bpsText, countText, provenanceText, timeCell } from '../../lib/format.js';
+import { bpsText, countText, noun, provenanceText, timeCell } from '../../lib/format.js';
 import { measurementOf, nodeSocketUrl, type GatewayNode, type GatewaySeller, type GatewaySeries } from '../../lib/gateway.js';
 import { gatewayBase, useGatewayProviders } from '../../lib/pageQueries.js';
 import { useGatewayStatus } from '../../lib/services.js';
@@ -182,7 +182,7 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
             seconds.
           </Empty>
         }
-        caption={caption(m?.nodes.length ?? 0, 'nodes')}
+        caption={caption(m?.nodes.length ?? 0, noun(m?.nodes.length ?? 0, 'node'))}
       />
       <DataTable
         label="Your seats in delivery"
@@ -196,7 +196,7 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
             and probes it against the series' speed floor.
           </Empty>
         }
-        caption={caption(m?.seats.length ?? 0, 'seats')}
+        caption={caption(m?.seats.length ?? 0, noun(m?.seats.length ?? 0, 'seat'))}
       />
     </div>
   );

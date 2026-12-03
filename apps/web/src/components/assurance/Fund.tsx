@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { explorerUrl, formatDecimal } from '@tne/sdk';
 import { planVaultDeposit, planVaultRedeemAll, planVaultWithdraw, previewDepositShares, previewWithdrawShares, type CoverEntry, type LevySource, type VaultView } from '../../lib/assurance.js';
-import { allowanceText, countText, moneyText, provenanceText, timeCell } from '../../lib/format.js';
+import { allowanceText, countText, moneyText, noun, provenanceText, timeCell } from '../../lib/format.js';
 import { parseDecimalInput } from '../../lib/input.js';
 import { nameOf } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
@@ -106,7 +106,7 @@ export function LevyTable({ protocol, view, symbol }: { readonly protocol: Deplo
       rows={view.levies}
       rowKey={(l) => l.tag}
       empty={<Empty label="No levies yet">A share of every trade fee goes to the fund as a levy.</Empty>}
-      caption={provenanceText({ chainId: protocol.chainId, block: view.head.number, at: view.head.timestamp, n: [view.levyCount, 'levies'] })}
+      caption={provenanceText({ chainId: protocol.chainId, block: view.head.number, at: view.head.timestamp, n: [view.levyCount, noun(view.levyCount, 'levy', 'levies')] })}
     />
   );
 }
@@ -165,7 +165,7 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
       rows={view.covers}
       rowKey={(c) => `${c.transactionHash}-${c.claimId}`}
       empty={<Empty label="No cover paid yet">Cover is paid when a seller delivers short and its collateral does not cover the imbalance.</Empty>}
-      caption={provenanceText({ chainId: protocol.chainId, block: view.head.number, at: view.head.timestamp, n: [view.covers.length, 'claims covered'] })}
+      caption={provenanceText({ chainId: protocol.chainId, block: view.head.number, at: view.head.timestamp, n: [view.covers.length, `${noun(view.covers.length, 'claim')} covered`] })}
     />
   );
 }

@@ -9,6 +9,7 @@ import { FeedSnippet, FeedsTable, Methodology } from '../components/cpi/Methodol
 import { KeysTable, ProvisionalTable } from '../components/cpi/KeysTable.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
+import { Glossary } from '../components/Glossary.js';
 import { Sparkline } from '../components/Sparkline.js';
 import { Stat } from '../components/Stat.js';
 import { Empty, ErrorState } from '../components/States.js';
@@ -16,7 +17,7 @@ import { ChipList } from '../components/StatusChip.js';
 import { Account, Missing } from '../components/Value.js';
 import { indexFlagChips } from '../lib/chips.js';
 import { useDeployed } from '../lib/deployedContext.js';
-import { countText, plural, provenanceText, timeCell, timeText } from '../lib/format.js';
+import { countText, noun, plural, provenanceText, timeCell, timeText } from '../lib/format.js';
 import { historyRows, indexHeadline, periodRef, type HistoryRow } from '../lib/headline.js';
 import { IndexKeyNotFoundError, indexValueText, indexVolumeText, snippetRow, valueSuffixOf, valueUnitOf, type ExcludedPrint, type KeyDetail } from '../lib/indexData.js';
 import { nameOf, type IndexPointData } from '../lib/market.js';
@@ -33,6 +34,7 @@ export function IndexPage() {
       <div className="page-kicker">Index</div>
       <h1 className="page-title">Compute Price Index</h1>
       <p className="lede">{LEDE}</p>
+      <Glossary terms={['print', 'vwap', 'sample', 'carried']} />
       <ProtocolGate inline>
         <IndexView />
       </ProtocolGate>
@@ -318,7 +320,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           rows={d.excluded}
           rowKey={(e) => `${e.transactionHash}-${e.price}-${e.buyer}`}
           empty={<Empty label="None excluded">Every print under this key so far was between unrelated entities.</Empty>}
-          caption={provenanceText({ chainId: protocol.chainId, block: d.head.number, n: [d.excluded.length, 'excluded prints'], extra: [`values ${unit}`] })}
+          caption={provenanceText({ chainId: protocol.chainId, block: d.head.number, n: [d.excluded.length, noun(d.excluded.length, 'excluded print')], extra: [`values ${unit}`] })}
         />
       </section>
 

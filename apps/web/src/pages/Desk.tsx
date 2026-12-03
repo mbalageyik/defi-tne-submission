@@ -13,7 +13,9 @@ import { CorridorBar } from '../components/desk/Corridor.js';
 import { DeskParams, IntakePanel, KybPanel } from '../components/desk/Intake.js';
 import { askTone, isOpenSlice, SliceTable } from '../components/desk/SliceTable.js';
 import { SliceTimelineView } from '../components/desk/Timeline.js';
+import { ConnectPrompt } from '../components/ConnectPrompt.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
+import { Glossary } from '../components/Glossary.js';
 import { Stat } from '../components/Stat.js';
 import { Empty, ErrorState } from '../components/States.js';
 import { StatusChip } from '../components/StatusChip.js';
@@ -22,7 +24,7 @@ import { sliceStateChip } from '../lib/chips.js';
 import { authorityMode } from '../lib/consent.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { corridorView, sliceCash, sliceTimeline, SliceNotFoundError, termsSummary, type SliceDetail } from '../lib/desk.js';
-import { moneyText, provenanceText, regionText, sliceValueText, timeText } from '../lib/format.js';
+import { moneyText, noun, provenanceText, regionText, sliceValueText, timeText } from '../lib/format.js';
 import { nameOf } from '../lib/market.js';
 import { useDesk, useSliceDetail } from '../lib/pageQueries.js';
 import { useNames, useTokenSymbol } from '../lib/queries.js';
@@ -38,12 +40,16 @@ export function DeskPage() {
         attested, KYB-cleared and consent-checked before it lists; the buyer's cash sits in escrow until the instrument's consent
         authority approves and confirms the assignment. Fees are charged only on success.
       </p>
+      <Glossary terms={['slice', 'ptu', 'corridor', 'consent']} />
       <ProtocolGate inline>
         <DeskView />
       </ProtocolGate>
     </div>
   );
 }
+
+/** Seed accounts offered on the local devnet: the commitment holder, a buyer and the simulated consent authority. */
+export const DESK_DEMO_ACCOUNTS = [17, 15, 2] as const;
 
 function NoDesk({ chainId }: { readonly chainId: number }) {
   return (
@@ -73,6 +79,11 @@ function DeskView() {
             <span className="label">Paused</span>
             <span>Listing and matching are paused by governance; slices in flight can still be refunded and settled.</span>
           </div>
+        </div>
+      ) : null}
+      {!address ? (
+        <div className="section">
+          <ConnectPrompt chainId={protocol.chainId} purpose="open a slice, match one or sign in its consent flow" accounts={DESK_DEMO_ACCOUNTS} />
         </div>
       ) : null}
       <section className="section" aria-labelledby="slices-head">
@@ -301,8 +312,9 @@ function SliceView({ sliceId }: { readonly sliceId: bigint }) {
           </span>
         </div>
         <div className="stack">
+          {!address ? <ConnectPrompt chainId={protocol.chainId} purpose="take this slice's next step" accounts={DESK_DEMO_ACCOUNTS} /> : null}
           <SliceActions protocol={protocol} detail={d} symbol={symbol} account={address} />
-          <p className="caption">{provenanceText({ chainId: protocol.chainId, block: d.head.number, at: d.now, n: [d.transitions.length, 'transitions'] })}</p>
+          <p className="caption">{provenanceText({ chainId: protocol.chainId, block: d.head.number, at: d.now, n: [d.transitions.length, noun(d.transitions.length, 'transition')] })}</p>
         </div>
       </section>
     </>

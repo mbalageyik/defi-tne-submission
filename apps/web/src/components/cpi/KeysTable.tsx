@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom';
 import { periodBounds } from '@tne/sdk';
 import { indexFlagChips } from '../../lib/chips.js';
 import { keyHref } from '../../lib/routes.js';
-import { countText, provenanceText, timeCell, timeText } from '../../lib/format.js';
+import { countText, noun, provenanceText, timeCell, timeText } from '../../lib/format.js';
 import { indexHeadline, type IndexHeadline } from '../../lib/headline.js';
 import { indexValueText, indexVolumeText, valueSuffixOf, type IndexKeyRow, type IndexKeysView } from '../../lib/indexData.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
@@ -91,7 +91,7 @@ export function KeysTable({ protocol, view }: { readonly protocol: DeployedProto
         chainId: protocol.chainId,
         block: view.head.number,
         at: view.head.timestamp,
-        n: [view.rows.length, 'keys'],
+        n: [view.rows.length, noun(view.rows.length, 'key')],
         extra: ['official value: the last period that passed every sufficiency test, carried until the next one', `period ${countText(view.periodLength)} s`],
       })}
     />
@@ -133,7 +133,7 @@ export function ProvisionalTable({ protocol, view }: { readonly protocol: Deploy
         chainId: protocol.chainId,
         block: view.head.number,
         at: view.head.timestamp,
-        n: [view.rows.length, 'keys'],
+        n: [view.rows.length, noun(view.rows.length, 'key')],
         extra: [`period ${view.currentPeriod}: ${timeText(bounds.start)} to ${timeText(bounds.end)}`, 'provisional: not published'],
       })}
     />

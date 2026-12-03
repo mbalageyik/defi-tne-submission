@@ -237,7 +237,11 @@ describe('Desk pages with the chain read', () => {
     assert.ok(out.includes(dash('no consent yet')));
     assert.ok(out.includes(dash('set at consent')));
     assert.ok(out.includes(dash('not executed yet')));
-    assert.match(t, /Actions by role; each says why the connected account cannot take it Consent authority · simulated Sign consent decision/);
+    // No wallet: the seed accounts that take this flow's steps are offered first, then the role cards.
+    assert.match(
+      t,
+      /Actions by role; each says why the connected account cannot take it Connect a wallet Connect a wallet to take this slice's next step, or act as a seed account: Corporate holder of an unused commitment · commitment seller Fjord Health · buyer Provider consent desk \(simulated\) · consent authority Consent authority · simulated Sign consent decision/,
+    );
     assert.match(t, /Sign as the authority \(simulated\) Connect a wallet/);
     assert.match(t, /n = 7 transitions/);
   });
@@ -332,7 +336,7 @@ describe('Index pages with the chain read', () => {
     assert.ok(t.indexOf('Carried') > 0);
     assert.match(t, /Excluded prints related entities: same entity id on both sides/);
     assert.ok(t.includes(`${timeCell(START + 900n)} $2.100 ${demoAccountAt(11).name} ${demoAccountAt(5).name} RELATED`), t);
-    assert.match(t, /n = 1 excluded prints/);
+    assert.match(t, /n = 1 excluded print ·/);
     assert.ok(t.includes(`Address ${FEED} description() T&E Compute Price Index ${LABEL} decimals() 6 latestRoundData() round ${PERIOD - 1n} · answer $2.460 · updated ${timeText(START + 30n)}`), t);
     assert.ok(t.includes(`Solidity · ${LABEL}`));
   });
@@ -414,7 +418,7 @@ describe('Assurance page with the chain read', () => {
     assert.ok(t.includes(`Fund assets · ${SYM} $100,000.00 ${timeText(HEAD.timestamp)}`), t);
     assert.ok(t.includes(`Shares 100,000.00 tneDAF 1 tneDAF = 1.000000 ${SYM}`), t);
     assert.ok(t.includes(`Levies received · ${SYM} $12.00 n = 7 levies`), t);
-    assert.ok(t.includes(`Cover paid · ${SYM} $20.00 n = 1 claims`), t);
+    assert.ok(t.includes(`Cover paid · ${SYM} $20.00 n = 1 claim`), t);
     assert.ok(t.includes(`Cap per claim · ${SYM} $15,000.00 15.00% of assets, at most $250,000.00`), t);
     assert.ok(t.includes(`ERC-4626 shares of T&E Delivery Assurance Fund · ${A.vault}`));
     assert.ok(t.includes(`The cap ${capText(VAULT)} One claim is one seller in one series.`), t);

@@ -10,6 +10,7 @@ import { HoldingsTable } from '../components/use/Holdings.js';
 import { TryIt } from '../components/use/TryIt.js';
 import { Quickstart, UsagePanel } from '../components/use/Usage.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
+import { Glossary } from '../components/Glossary.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { ErrorState } from '../components/States.js';
 import { useDeployed } from '../lib/deployedContext.js';
@@ -27,6 +28,7 @@ export function UsePage() {
         the gateway's OpenAI-compatible endpoint; after settlement, redeem each unit for its share of the buyer pool. Buy units on{' '}
         <Link to="/markets">Markets</Link>.
       </p>
+      <Glossary terms={['unit', 'dtok', 'pool']} />
       <ProtocolGate inline>
         <UseView />
       </ProtocolGate>

@@ -6,6 +6,7 @@
 import { Link } from 'react-router-dom';
 import { IndexFlag, isLocalChain, parseKeyLabel, PRICE_UNIT, ProviderKind, ProviderStatus, REGION_INFO } from '@tne/sdk';
 import { ActivityNote } from '../components/ActivityNote.js';
+import { Glossary } from '../components/Glossary.js';
 import { ChipList } from '../components/StatusChip.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { ErrorState } from '../components/States.js';
@@ -27,6 +28,7 @@ import { useActAs } from '../lib/useActAs.js';
 export function OverviewPage() {
   const chainId = useSelectedChainId();
   const head = useHead(chainId);
+  const local = isLocalChain(chainId);
   return (
     <div className="wrap page">
       <div className="page-kicker">Overview</div>
@@ -36,6 +38,23 @@ export function OverviewPage() {
         the units are minted; delivery is measured, attested and settled on chain, and every print feeds a public compute price
         index.
       </p>
+      <div className="hero-actions">
+        <Link className="btn btn--primary" to="/markets">
+          Buy capacity
+        </Link>
+        <Link className="btn" to="/provide">
+          Sell capacity
+        </Link>
+        <Link className="btn" to="/index">
+          Read the index
+        </Link>
+        <span className="reason">
+          {local
+            ? 'Local devnet: no wallet needed, act as a demo account from the header or the table at the end of this page.'
+            : 'Test network: connect a browser wallet; every balance is a test token with no value.'}
+        </span>
+      </div>
+      <Glossary terms={['dgt', 'dtok', 'lot', 'imbalance']} />
       <div className="hero-meta caption">
         {head.data ? provenanceText({ chainId, block: head.data.number, at: head.data.now }) : `Reading chain ${chainId}…`}
       </div>
@@ -257,6 +276,9 @@ function HowItWorks() {
   );
 }
 
+/** A demo account's name for a button: "Lisbon Homelab", "Corporate holder" (no hardware note, no role tail). */
+export const shortDemoName = (name: string): string => name.replace(/ \(.*\)$/, '').replace(/ of an unused commitment$/, '');
+
 // ── Where to start ────────────────────────────────────────────────────────────────────────────
 
 interface RoleRow {
@@ -300,7 +322,7 @@ function WhereToStart() {
           <Missing why="no wallet needed to read" />
         ) : (
           <button type="button" className="btn btn--small" onClick={() => void actAs(r.demo!)}>
-            {demoAccountAt(r.demo).name.replace(/ \(.*\)$/, '')}
+            {shortDemoName(demoAccountAt(r.demo).name)}
           </button>
         ),
     });

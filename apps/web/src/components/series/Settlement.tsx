@@ -9,7 +9,7 @@ import { useChainNow } from '../../lib/clock.js';
 import { bpsText, clockText, countText, lotsText, moneyText, provenanceText, timeCell } from '../../lib/format.js';
 import { nameOf, type SellerRecord, type SeriesDetail } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
-import { useGatewayDelivery } from '../../lib/queries.js';
+import { useGatewayDelivery, useTokenSymbol } from '../../lib/queries.js';
 import { useGatewayStatus } from '../../lib/services.js';
 import { graceEndsAt, settleAvailability } from '../../lib/seriesState.js';
 import { DataTable, type Column } from '../DataTable.js';
@@ -38,6 +38,7 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
   const graceEnd = graceEndsAt(series.end, params.reportGrace);
   const measuring = isLocalChain(protocol.chainId) && now >= series.start && !book.finalized && book.sellerCount > 0;
   const gatewayStatus = useGatewayStatus(protocol.chainId);
+  const symbol = useTokenSymbol(protocol);
   const gateway = useGatewayDelivery(protocol, detail.id, measuring && gatewayStatus.state === 'up');
   const isYou = (a: string): boolean => account !== undefined && a.toLowerCase() === account.toLowerCase();
   const name = (a: string): string => nameOf(names, protocol.chainId, a) ?? `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -143,8 +144,8 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
       <div className="stats stats--compact">
         <Stat size="m" label="Primary lots" value={countText(book.primaryLots)} />
         <Stat size="m" label="Sellers settled" value={`${book.settledSellers} of ${book.sellerCount}`} />
-        <Stat size="m" label="Escrow" value={moneyText(book.escrow)} />
-        <Stat size="m" label="Buyer pool" value={moneyText(book.buyerPool)} note="refunds, slashed collateral and cover for holders" />
+        <Stat size="m" label={`Escrow · ${symbol}`} value={moneyText(book.escrow)} />
+        <Stat size="m" label={`Buyer pool · ${symbol}`} value={moneyText(book.buyerPool)} note="refunds, slashed collateral and cover for holders" />
         <Stat size="m" label="Redeemed" value={lotsText(book.redeemedLots)} note={book.redeemedLots > 0n ? moneyText(book.redeemedAmount) : undefined} />
       </div>
       <DataTable
@@ -165,7 +166,7 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
           block: detail.head.number,
           at: detail.now,
           n: [detail.sellers.length, detail.sellers.length === 1 ? 'seller' : 'sellers'],
-          extra: [`report grace ${countText(params.reportGrace / 60n)} min after the window ends`],
+          extra: [`amounts ${symbol}`, `report grace ${countText(params.reportGrace / 60n)} min after the window ends`],
         })}
       />
       {provisional.length > 0 ? (

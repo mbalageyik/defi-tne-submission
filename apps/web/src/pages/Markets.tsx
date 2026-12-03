@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { WINDOW_INFO, windowCode, keyLabel } from '@tne/sdk';
 import { ActivityNote } from '../components/ActivityNote.js';
 import { DataTable, type Column } from '../components/DataTable.js';
+import { Glossary } from '../components/Glossary.js';
 import { Empty, ErrorState } from '../components/States.js';
 import { StatusChip } from '../components/StatusChip.js';
 import { Missing, Price } from '../components/Value.js';
@@ -25,6 +26,7 @@ export function MarketsPage() {
       <p className="lede">
         One series per index key and delivery window. Primary trading closes when delivery starts; holders can resell until it ends.
       </p>
+      <Glossary terms={['dgt', 'lot', 'price', 'primary']} />
       <ProtocolGate inline>
         <SeriesTable />
       </ProtocolGate>
@@ -84,7 +86,8 @@ function SeriesTable() {
     { key: 'last', header: 'Last print', align: 'right', render: (r) => <Price value={r.lastPrint?.price} kind="transacted" why="no trade yet" /> },
     {
       key: 'volume',
-      header: 'Volume',
+      header: `Volume · lots, ${symbol}`,
+      label: 'Volume',
       align: 'right',
       nowrap: true,
       render: (r) =>

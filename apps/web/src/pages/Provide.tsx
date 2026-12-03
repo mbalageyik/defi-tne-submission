@@ -11,6 +11,7 @@ import { GatewayMeasurement, NodeSetup } from '../components/provide/NodeSetup.j
 import { AsksTable, PositionsTable } from '../components/provide/Positions.js';
 import { EMPTY_REGISTRATION, RegisterForm, RegistryRecordView } from '../components/provide/Registry.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
+import { Glossary } from '../components/Glossary.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { ErrorState } from '../components/States.js';
 import { useDeployed } from '../lib/deployedContext.js';
@@ -28,6 +29,7 @@ export function ProvidePage() {
         from the attested delivery report; a shortfall is paid from your collateral first, then the{' '}
         <Link to="/assurance">Delivery Assurance Fund</Link>.
       </p>
+      <Glossary terms={['grade', 'collateral', 'imbalance']} />
       <ProtocolGate inline>
         <ProvideView />
       </ProtocolGate>

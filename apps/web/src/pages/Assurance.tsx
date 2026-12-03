@@ -8,12 +8,13 @@ import { useAccount } from 'wagmi';
 import { formatDecimal } from '@tne/sdk';
 import { CoverLog, LevyTable, YourShare } from '../components/assurance/Fund.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
+import { Glossary } from '../components/Glossary.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { Stat } from '../components/Stat.js';
 import { ErrorState } from '../components/States.js';
 import { capText } from '../lib/assurance.js';
 import { useDeployed } from '../lib/deployedContext.js';
-import { bpsText, moneyText } from '../lib/format.js';
+import { bpsText, moneyText, noun } from '../lib/format.js';
 import { useVault } from '../lib/pageQueries.js';
 import { useNames, useTokenSymbol } from '../lib/queries.js';
 
@@ -26,6 +27,7 @@ export function AssurancePage() {
         When a seller delivers short and its collateral does not cover the imbalance, the fund pays the rest to the series' buyers,
         up to a cap per claim. It is filled by a levy on trade fees and by deposits, which carry the risk of those payments.
       </p>
+      <Glossary terms={['imbalance', 'levy', 'cover']} />
       <ProtocolGate inline>
         <AssuranceView />
       </ProtocolGate>
@@ -57,8 +59,8 @@ function AssuranceView() {
           note={`1 ${v.symbol} = ${formatDecimal(v.sharePrice, { decimals: 6, dp: 6 })} ${symbol}`}
           at={at}
         />
-        <Stat label={`Levies received · ${symbol}`} value={moneyText(v.totalLevies)} n={[v.levyCount, 'levies']} />
-        <Stat label={`Cover paid · ${symbol}`} value={moneyText(v.totalCovered)} n={[v.covers.length, 'claims']} />
+        <Stat label={`Levies received · ${symbol}`} value={moneyText(v.totalLevies)} n={[v.levyCount, noun(v.levyCount, 'levy', 'levies')]} />
+        <Stat label={`Cover paid · ${symbol}`} value={moneyText(v.totalCovered)} n={[v.covers.length, noun(v.covers.length, 'claim')]} />
         <Stat label={`Cap per claim · ${symbol}`} value={moneyText(v.coverCap)} note={`${bpsText(v.capBps)} of assets, at most ${moneyText(v.capAbsolute)}`} at={at} />
       </div>
 

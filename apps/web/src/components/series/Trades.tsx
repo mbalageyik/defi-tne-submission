@@ -65,6 +65,7 @@ export function Trades({ protocol, detail, names, account }: TradesProps) {
         extra: [
           ...(shown < detail.tradeCount ? [`latest ${shown} shown`] : []),
           'prices $/M dTok',
+          `notional ${protocol.network.tokenSymbol}`,
         ],
       })}
     />
