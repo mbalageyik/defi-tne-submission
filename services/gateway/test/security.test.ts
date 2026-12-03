@@ -33,7 +33,25 @@ import type { SpotInputs } from '../src/chain.js';
 import { FakeChain, T0, startHarness, type Harness } from './helpers.js';
 
 const SELLER = devAccount(4);
+const HONEST = devAccount(5);
 const ATTESTOR = devAccount(1);
+const BUYER = devAccount(11);
+const BUYER2 = devAccount(12);
+
+const keyOf = async (a: typeof BUYER): Promise<string> => (await createApiKey({ signer: a })).key;
+
+function post(h: Harness, key: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return fetch(`${h.url}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+async function errorCode(res: Response): Promise<string | null> {
+  const body = (await res.json()) as { error?: { code?: string | null } };
+  return body.error?.code ?? null;
+}
 
 const LOT = 600_000n; // dTok of one lot of an hourly series
 
@@ -73,24 +91,6 @@ describe('F1: a single print never sets the spot of a delivery report', () => {
   });
 });
 
-const BUYER = devAccount(11);
-const BUYER2 = devAccount(12);
-
-const keyOf = async (a: typeof BUYER): Promise<string> => (await createApiKey({ signer: a })).key;
-
-function post(h: Harness, key: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
-  return fetch(`${h.url}/v1/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${key}`, ...headers },
-    body: typeof body === 'string' ? body : JSON.stringify(body),
-  });
-}
-
-async function errorCode(res: Response): Promise<string | null> {
-  const body = (await res.json()) as { error?: { code?: string | null } };
-  return body.error?.code ?? null;
-}
-
 describe('F4: a transferred unit stops entitling its previous holder at once', () => {
   test('with the production holdings cache, the previous holder is refused right after the unit moves', async () => {
     const chain = new FakeChain();
@@ -123,8 +123,6 @@ describe('F4: a transferred unit stops entitling its previous holder at once', (
 });
 
 // ── helpers for the node-side findings ───────────────────────────────────────────────────────
-
-const HONEST = devAccount(5);
 
 /** A vLLM-like server with a `context`-token window: prompt + max_tokens beyond it is refused with HTTP 400, as vLLM does. */
 async function contextLimitedServer(context: number): Promise<{ readonly url: string; close(): Promise<void> }> {
