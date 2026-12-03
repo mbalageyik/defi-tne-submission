@@ -198,6 +198,7 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
             names={names}
             account={address}
             takeable={trading && !d.paused}
+            primaryOpen={d.phase === 'trading'}
             selectedId={selectedId}
             onTake={take}
           />

@@ -1164,6 +1164,11 @@
   margin-top: var(--s4);
 }
 
+.back-link a {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+
 .back-link {
   display: inline-block;
   margin-bottom: var(--s3);

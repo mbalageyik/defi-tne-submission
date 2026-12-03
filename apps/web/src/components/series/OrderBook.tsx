@@ -3,7 +3,7 @@
  * Asks above the spread line (best, i.e. lowest, nearest it), bids below (best first). Posted prices in
  * the accent colour. Own orders carry YOURS and a Cancel action.
  */
-import { capacityExchangeAbi, Side } from '@tne/sdk';
+import { capacityExchangeAbi, Side, Source } from '@tne/sdk';
 import type { Address } from 'viem';
 import { asksForDisplay, type Book, type BookOrder } from '../../lib/book.js';
 import { sourceChip, YOURS_CHIP } from '../../lib/chips.js';
@@ -22,11 +22,20 @@ export interface OrderBookProps {
   readonly account: Address | undefined;
   /** Orders can still be taken (the series trades). */
   readonly takeable: boolean;
+  /** Primary asks can still be bought (before delivery starts); resale asks trade until the window ends. Default true. */
+  readonly primaryOpen?: boolean;
   readonly selectedId: bigint | undefined;
   readonly onTake: (order: BookOrder) => void;
 }
 
-export function OrderBook({ protocol, book, names, account, takeable, selectedId, onTake }: OrderBookProps) {
+/** Why an order cannot be taken now, or undefined when it can. */
+export function takeBlocker(o: Pick<BookOrder, 'side' | 'source'>, takeable: boolean, primaryOpen: boolean): string | undefined {
+  if (!takeable) return 'This series no longer trades';
+  if (o.side === Side.Ask && o.source === Source.Primary && !primaryOpen) return 'Primary trading closed at delivery start; resale asks stay open';
+  return undefined;
+}
+
+export function OrderBook({ protocol, book, names, account, takeable, primaryOpen = true, selectedId, onTake }: OrderBookProps) {
   const mine = (o: BookOrder): boolean => account !== undefined && o.maker.toLowerCase() === account.toLowerCase();
   const columns = (side: number): Column<BookOrder>[] => [
     {
@@ -84,8 +93,8 @@ export function OrderBook({ protocol, book, names, account, takeable, selectedId
           <button
             type="button"
             className="btn btn--small"
-            disabled={!takeable}
-            title={takeable ? undefined : 'This series no longer trades'}
+            disabled={takeBlocker(o, takeable, primaryOpen) !== undefined}
+            title={takeBlocker(o, takeable, primaryOpen)}
             aria-pressed={selectedId === o.id}
             aria-label={`${side === Side.Ask ? 'Buy' : 'Sell'} into ${side === Side.Ask ? 'ask' : 'bid'} #${o.id} at ${priceText(o.price)}`}
             onClick={() => onTake(o)}

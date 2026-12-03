@@ -259,7 +259,7 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
             name="ask-source"
             value={askSource}
             onChange={setAskSource}
-            primaryNote="new capacity, collateralised"
+            primaryNote="new capacity, collateralized"
             resaleNote="units you hold, escrowed"
           />
         ) : null}

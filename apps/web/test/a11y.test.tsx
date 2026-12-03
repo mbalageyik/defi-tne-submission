@@ -109,3 +109,14 @@ describe('keyboard scrolling', () => {
     assert.equal(fits.attrs.has('tabindex'), false);
   });
 });
+
+describe('order book takes', () => {
+  it('stops primary asks at delivery start and keeps resale asks and bids takeable until the window ends', async () => {
+    const { takeBlocker } = await import('../src/components/series/OrderBook.js');
+    assert.equal(takeBlocker({ side: Side.Ask, source: Source.Primary }, true, true), undefined);
+    assert.equal(takeBlocker({ side: Side.Ask, source: Source.Primary }, true, false), 'Primary trading closed at delivery start; resale asks stay open');
+    assert.equal(takeBlocker({ side: Side.Ask, source: Source.Resale }, true, false), undefined);
+    assert.equal(takeBlocker({ side: Side.Bid, source: Source.Primary }, true, false), undefined);
+    assert.equal(takeBlocker({ side: Side.Bid, source: Source.Primary }, false, true), 'This series no longer trades');
+  });
+});
