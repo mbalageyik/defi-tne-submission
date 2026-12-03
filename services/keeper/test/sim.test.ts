@@ -120,7 +120,7 @@ const pass = (period: bigint, over: Partial<ActivityPass> = {}): ActivityPass =>
   ...over,
 });
 
-/** A scripted engine: chain time is set by the test, each pass returns the next scripted result. */
+/** A scripted engine: chain time is set by the test, each pass gives the next scripted result. */
 function engine(results: ActivityPass[]): SimEngine & { time: bigint; passes: number } {
   const e = {
     time: 36_000n,
