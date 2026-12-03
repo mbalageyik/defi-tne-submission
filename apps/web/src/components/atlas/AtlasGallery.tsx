@@ -4,12 +4,12 @@
  * names, extreme numbers), on the day page and in night panels, for screenshots at 1440, 1024 and 390.
  * Every figure here is demo data written into this file.
  */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { parsePlace } from '../../lib/geo.js';
 import { Stat } from '../Stat.js';
 import { DepthBar, SidePrice } from './BookParts.js';
 import { CandleChart, type Candle } from './CandleChart.js';
-import { cx, INSET, NIGHT_PANEL, PANEL } from './classes.js';
+import { buttonClass, cx, FIELD_LABEL, FIELD_NUMBER, INSET, NIGHT_PANEL, PANEL, SEGMENT, SEGMENT_ITEM, TAB_ITEM, TAB_LIST } from './classes.js';
 import { Delta } from './Delta.js';
 import { DepthChart } from './DepthChart.js';
 import { DotMap } from './DotMap.js';
@@ -202,6 +202,66 @@ function Specimen({ title, children, night = false, className }: { title: string
     <div className={cx('min-w-0', night ? cx(NIGHT_PANEL, 'p-5') : cx(PANEL, 'p-5'), className)}>
       <p className="type-label mb-4 text-fg-3">{title}</p>
       {children}
+    </div>
+  );
+}
+
+/** The control recipes on one ground: buttons, a labelled field, a toggle group, a tablist, underlined tabs. */
+function Controls() {
+  const [win, setWin] = useState('H');
+  const [tab, setTab] = useState('Buy');
+  const [lang, setLang] = useState('curl');
+  const fieldId = useId();
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={buttonClass('primary')}>
+          Buy
+        </button>
+        <button type="button" className={buttonClass('ink')}>
+          Sell
+        </button>
+        <button type="button" className={buttonClass('secondary')}>
+          Place ask
+        </button>
+        <button type="button" className={buttonClass('danger', 'sm')}>
+          Cancel
+        </button>
+        <button type="button" className={buttonClass('primary')} disabled>
+          Approve and buy
+        </button>
+      </div>
+      <div className="max-w-xs">
+        <label htmlFor={fieldId} className={FIELD_LABEL}>
+          Price
+        </label>
+        <input id={fieldId} className={FIELD_NUMBER} defaultValue="4.805" inputMode="decimal" />
+      </div>
+      <div>
+        <div role="group" aria-label="Window" className={SEGMENT}>
+          {['All', 'H', 'D', 'W', 'M', 'Q'].map((w) => (
+            <button key={w} type="button" aria-pressed={win === w} className={SEGMENT_ITEM} onClick={() => setWin(w)}>
+              {w}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="max-w-md">
+        <div role="tablist" aria-label="Ticket" className={cx(SEGMENT, 'w-full')}>
+          {['Buy', 'Sell', 'Place ask', 'Place bid'].map((t) => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} className={cx(SEGMENT_ITEM, 'flex-1')} onClick={() => setTab(t)}>
+              {t}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div role="tablist" aria-label="Language" className={TAB_LIST}>
+        {['curl', 'OpenAI SDK · JS', 'OpenAI SDK · Python'].map((l) => (
+          <button key={l} type="button" role="tab" aria-selected={lang === l} tabIndex={lang === l ? 0 : -1} className={TAB_ITEM} onClick={() => setLang(l)}>
+            {l}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -531,6 +591,16 @@ export function AtlasGallery() {
           <IndexBoard variant="wide" rows={BOARD_ROWS} caption="Official values with their period, sample and volume" now="10:04 UTC" />
           <div className={cx(INSET, 'p-5 text-caption text-fg-2')}>
             <Provenance>chain 31337 · block 969 · 5 Dec 2026 10:04 UTC · demo data in this gallery</Provenance>
+          </div>
+        </Section>
+
+        <Section n={10} label="Controls" title="Buttons, fields, segmented controls and tabs" dek="The class recipes of components/atlas/classes.ts; the selected look follows the ARIA state.">
+          <div className="grid gap-8 md:grid-cols-2">
+            {[false, true].map((night) => (
+              <Specimen key={String(night)} title={night ? 'Night panel' : 'Day page'} night={night}>
+                <Controls />
+              </Specimen>
+            ))}
           </div>
         </Section>
         </div>

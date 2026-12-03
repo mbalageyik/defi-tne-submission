@@ -102,8 +102,8 @@ describe('atlas.css and tokens.ts agree', () => {
   });
 });
 
-/** Pairs a ground's roles must meet: [foreground roles, background roles, minimum ratio]. */
-function promises(ground: 'day' | 'night'): [RoleName[], RoleName[], number][] {
+/** Pairs the roles of either ground must meet: [foreground roles, background roles, minimum ratio]. */
+function promises(): [RoleName[], RoleName[], number][] {
   const grounds: RoleName[] = ['ground', 'surface', 'inset'];
   const washes: RoleName[] = ['live-wash', 'up-wash', 'down-wash', 'caution-wash'];
   return [
@@ -133,7 +133,7 @@ describe('contrast', () => {
   ] as const) {
     it(`meets every promised ratio on the ${name} side`, () => {
       const misses: string[] = [];
-      for (const [fgs, bgs, min] of promises(name)) {
+      for (const [fgs, bgs, min] of promises()) {
         for (const f of fgs) {
           for (const b of bgs) {
             const ratio = contrastRatio(roles[f], roles[b]);
