@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 /**
  * TNE_DEPLOYMENTS_FILE: comma-separated deployment documents (SPEC §5) that replace the ones bundled in
@@ -49,12 +50,39 @@ export function deploymentsOverride(setting: string | undefined): Plugin | undef
   };
 }
 
+/** The Atlas faces' latin cuts (docs/DESIGN.md §2.3): every first screen sets text in all three. */
+export const PRELOADED_FONTS = /^assets\/(?:funnel-sans|funnel-display|spline-sans-mono)-latin-wght-normal-[\w-]+\.woff2$/;
+
+/** Preload links for the emitted files among `fileNames` that match `pattern`, relative to the page (base './'). */
+export function fontPreloadTags(fileNames: readonly string[], pattern: RegExp = PRELOADED_FONTS) {
+  return fileNames
+    .filter((f) => pattern.test(f))
+    .sort()
+    .map((f) => ({ tag: 'link', attrs: { rel: 'preload', href: `./${f}`, as: 'font', type: 'font/woff2', crossorigin: true }, injectTo: 'head' as const }));
+}
+
+/**
+ * Build only: preloads the three faces, so headlines and figures do not reflow when they arrive. Their
+ * file names carry a content hash, so the links are written into index.html once the bundle is known.
+ */
+export function preloadFonts(): Plugin {
+  return {
+    name: 'tne-preload-fonts',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler: (_html, ctx) => fontPreloadTags(Object.keys(ctx.bundle ?? {})),
+    },
+  };
+}
+
 // Static build for GitHub Pages: a relative base, so the app works from any sub-path, and a HashRouter in
 // the app, so deep links need no server rewrites. @tne/sdk is a workspace package consumed as TypeScript
-// source (no build step); `dedupe` keeps one copy of the libraries it shares with the app.
+// source (no build step); `dedupe` keeps one copy of the libraries it shares with the app. Styles:
+// Tailwind CSS v4 over src/styles/atlas.css (docs/DESIGN.md §10).
 export default defineConfig({
   base: './',
-  plugins: [deploymentsOverride(process.env['TNE_DEPLOYMENTS_FILE']), react()],
+  plugins: [deploymentsOverride(process.env['TNE_DEPLOYMENTS_FILE']), react(), tailwindcss(), preloadFonts()],
   resolve: {
     dedupe: ['react', 'react-dom', 'viem', 'wagmi', '@tanstack/react-query'],
   },

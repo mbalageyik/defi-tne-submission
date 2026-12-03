@@ -1,0 +1,508 @@
+/**
+ * The hero of the Overview (docs/DESIGN.md §4.1): the North Atlantic as a dot map, every provider at
+ * the city of its metadata, and the prints of its trades flowing into the Compute Price Index board.
+ * Desktop: the map full-bleed behind the headline column (passed as children; the land under it is not
+ * drawn), the board floating in the Atlantic on a meridian, flows ending at the board's rows. Tablet:
+ * the headline first, the map under it with the flows ending at its bottom edge, the board below.
+ * Phone: the hub map with numbered markers, the numbered list, then the board. Labels sit on plates and
+ * never touch anything (lib/geo.ts placeLabels); a label without room moves into the numbered list.
+ * Motion carries data and stops under reduced motion; the still map says the same.
+ */
+import { cloneElement, Fragment, isValidElement, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { placeText, type Rect } from '../../lib/geo.js';
+import { cx } from './classes.js';
+import { DotLayer, Graticule, type Glow } from './DotMap.js';
+import { BOARD_HERO, boardRowCentre, type BoardPort } from './IndexBoard.js';
+import { hardwareShort, heroLayout, mapName, phoneMarkers, PLATE_LINES, REGION_STYLE, subLine, type HeroLayout, type MapProvider } from './heroLayout.js';
+import { Symbol } from './icons.js';
+import { DotLayer as PhoneDots } from './DotMap.js';
+import { StatusDot } from './StatusDot.js';
+import { textWidth } from './text.js';
+import { useElementWidth, useFontsReady, useIsoLayoutEffect } from './useMeasure.js';
+import { useReducedMotion } from './useReducedMotion.js';
+
+export type { MapProvider } from './heroLayout.js';
+
+export interface HeroMapProps {
+  readonly providers: readonly MapProvider[];
+  /** The index board (an IndexBoard, `hero` variant on desktop): HeroMap gives it its ports. */
+  readonly board: ReactNode;
+  /** Key labels of the board's rows, in board order. */
+  readonly boardRows: readonly string[];
+  /** Provenance in corner brackets: chain, block, chain time, how positions are found, "Mercator". */
+  readonly caption: ReactNode;
+  readonly variant?: 'auto' | 'desktop' | 'tablet' | 'phone' | undefined;
+  /** The headline column (kicker, headline, lede, buttons, note), set on the map's north-west. */
+  readonly children?: ReactNode | undefined;
+  /** A note in the legend (no gateway in this build: no delivering marks). */
+  readonly legendNote?: ReactNode | undefined;
+  readonly className?: string | undefined;
+}
+
+/** Desktop needs about 1280 px for headline, board and both hubs side by side. */
+export const HERO_DESKTOP_MIN = 1280;
+
+const hubCounts = (providers: readonly MapProvider[]): string => {
+  const n = { USE: 0, EUW: 0, TRC: 0 };
+  for (const p of providers) if (p.place.hub) n[p.place.hub] += 1;
+  const parts = [n.USE ? `${n.USE} in US East` : '', n.EUW ? `${n.EUW} in EU West` : '', n.TRC ? `${n.TRC} in T\u00fcrkiye` : ''].filter(Boolean);
+  return parts.length ? parts.join(', ') : 'none yet';
+};
+
+/** The map's summary sentence. */
+export function heroSummary(providers: readonly MapProvider[], flows: number): string {
+  return `Map of the providers: ${hubCounts(providers)}${flows > 0 ? '; their prints flow into the Compute Price Index' : ''}.`;
+}
+
+/** Boxes of the direct children of `el`, relative to `base`. */
+function childRects(el: HTMLElement | null, base: HTMLElement | null): Rect[] {
+  if (!el || !base) return [];
+  const b = base.getBoundingClientRect();
+  return Array.from(el.children).flatMap((c) => {
+    const r = c.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? [{ x: r.left - b.left, y: r.top - b.top, w: r.width, h: r.height }] : [];
+  });
+}
+
+const sameRects = (a: readonly Rect[], b: readonly Rect[]): boolean =>
+  a.length === b.length && a.every((r, i) => Math.abs(r.x - b[i]!.x) < 1 && Math.abs(r.y - b[i]!.y) < 1 && Math.abs(r.w - b[i]!.w) < 1 && Math.abs(r.h - b[i]!.h) < 1);
+
+type LegendBox = { readonly x: number; readonly w: number; readonly h: number };
+
+/**
+ * The headline column and the legend are always rendered, in the same places, whatever the layout:
+ * so their boxes can be measured first and the layout chosen from them (no flip-flopping between a
+ * desktop that does not fit and a tablet that would).
+ */
+export function HeroMap({ providers, board, boardRows, caption, variant = 'auto', children, legendNote, className }: HeroMapProps) {
+  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const heroRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLDivElement | null>(null);
+  const legendRef = useRef<HTMLDivElement | null>(null);
+  const [boxes, setBoxes] = useState<{ text: Rect[]; legend: LegendBox | null }>({ text: [], legend: null });
+  const fonts = useFontsReady();
+  useIsoLayoutEffect(() => {
+    const read = (): void => {
+      const text = childRects(textRef.current, heroRef.current);
+      const base = heroRef.current?.getBoundingClientRect();
+      const lr = legendRef.current?.getBoundingClientRect();
+      const legend = base && lr && lr.width > 0 ? { x: lr.left - base.left, w: lr.width, h: lr.height } : null;
+      setBoxes((prev) => {
+        const sameLegend = prev.legend === legend || (prev.legend !== null && legend !== null && Math.abs(prev.legend.x - legend.x) < 1 && Math.abs(prev.legend.w - legend.w) < 1 && Math.abs(prev.legend.h - legend.h) < 1);
+        return sameRects(prev.text, text) && sameLegend ? prev : { text, legend };
+      });
+    };
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    if (heroRef.current) ro.observe(heroRef.current);
+    if (textRef.current) ro.observe(textRef.current);
+    if (legendRef.current) ro.observe(legendRef.current);
+    return () => ro.disconnect();
+  }, []);
+
+  const wantDesktop = variant === 'desktop' || (variant === 'auto' && width >= HERO_DESKTOP_MIN);
+  const desktop = useMemo(() => {
+    if (!wantDesktop || width === 0 || boxes.text.length === 0) return null;
+    const minHeight = Math.round(Math.min(780, Math.max(700, width * 0.52)));
+    return heroLayout({ width, height: minHeight, maxHeight: minHeight + 160, providers, boardRows, text: boxes.text, legend: boxes.legend ?? undefined, legendBottom: 20, measure: textWidth }, 'desktop');
+  }, [wantDesktop, width, boxes, providers, boardRows, fonts]);
+  const mode = desktop ? 'desktop' : width === 0 ? 'pending' : variant === 'phone' || (variant === 'auto' && width < 768) ? 'phone' : 'tablet';
+  const listed = desktop?.listed ?? [];
+  const legend = (
+    <div ref={legendRef} className="w-fit max-w-full">
+      <Legend
+        caption={caption}
+        note={legendNote}
+        flows={mode !== 'phone' && boardRows.length > 0 && providers.some((p) => p.key && boardRows.includes(p.key))}
+        approximate={providers.some((p) => p.place.approximate)}
+      />
+      {mode === 'desktop' ? <ProviderList providers={providers} listed={listed} visible /> : null}
+    </div>
+  );
+  const column = (inner: ReactNode, extra?: string) => (
+    <div className={cx('px-5 md:px-8 lg:px-10 2xl:px-16', extra)}>
+      <div className="mx-auto max-w-page">{inner}</div>
+    </div>
+  );
+  return (
+    <div ref={ref} className={cx('relative w-full min-w-0', className)}>
+      <div ref={heroRef} className={cx('relative', mode === 'desktop' && 'overflow-hidden')} style={desktop ? { height: desktop.height } : undefined}>
+        {desktop ? <DesktopLayer width={width} layout={desktop} providers={providers} /> : null}
+        {column(
+          <div ref={textRef} className={cx('pointer-events-auto relative flex flex-col items-start', mode === 'phone' ? 'pt-8' : mode === 'desktop' ? 'pt-14' : 'pt-10')}>
+            {children}
+          </div>,
+          'pointer-events-none relative',
+        )}
+        {desktop?.board ? (
+          <div className="absolute z-10" style={{ left: desktop.board.x, top: desktop.board.y, width: desktop.board.w }}>
+            {withPorts(board, desktop.ports)}
+          </div>
+        ) : null}
+        {mode === 'desktop' ? column(legend, 'absolute right-0 bottom-0 left-0 pb-5') : null}
+      </div>
+      {mode === 'tablet' ? <TabletLayer width={width} providers={providers} boardRows={boardRows} board={board} legend={legend} column={column} /> : null}
+      {mode === 'phone' ? <PhoneLayer width={width} providers={providers} board={board} legend={legend} /> : null}
+      {mode === 'pending' ? column(<div className="mt-8">{legend}</div>) : null}
+      <ProviderList providers={providers} listed={listed} visible={false} />
+    </div>
+  );
+}
+
+// ── Parts drawn on every layout ───────────────────────────────────────────────────────────────────
+
+function Legend({ caption, note, flows, approximate }: { caption: ReactNode; note?: ReactNode; flows: boolean; approximate: boolean }) {
+  return (
+    <div className="flex flex-wrap items-end gap-x-10 gap-y-3">
+      <div className="relative max-w-full px-3 py-2 font-mono text-label text-fg-3">
+        <span aria-hidden="true" className="absolute top-0 left-0 size-2 border-t border-l border-fg-3" />
+        <span aria-hidden="true" className="absolute top-0 right-0 size-2 border-t border-r border-fg-3" />
+        <span aria-hidden="true" className="absolute bottom-0 left-0 size-2 border-b border-l border-fg-3" />
+        <span aria-hidden="true" className="absolute right-0 bottom-0 size-2 border-r border-b border-fg-3" />
+        <div className="break-code">{caption}</div>
+      </div>
+      <ul className="flex flex-wrap items-center gap-x-5 gap-y-1 pb-2 text-caption text-fg-2">
+        <li className="flex items-center gap-1.5">
+          <Symbol kind="dc" className="text-fg" /> Data center
+        </li>
+        <li className="flex items-center gap-1.5">
+          <Symbol kind="local" className="text-fg" /> GPU or Mac at home
+        </li>
+        {approximate ? (
+          <li className="flex items-center gap-1.5">
+            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+              <circle cx="9" cy="9" r="6" fill="none" stroke="var(--a-fg-3)" strokeWidth="1.25" strokeDasharray="2 2" />
+            </svg>
+            Approximate: only the hub is known
+          </li>
+        ) : null}
+        {flows ? (
+          <li className="flex items-center gap-2">
+            <svg width="26" height="6" aria-hidden="true" className="shrink-0">
+              <path d="M1 3H25" stroke="var(--color-magenta-bright)" strokeWidth="1.4" strokeDasharray="1 5" strokeLinecap="round" />
+            </svg>
+            Prints flowing into the index
+          </li>
+        ) : null}
+        {note ? <li className="text-fg-3">{note}</li> : null}
+      </ul>
+    </div>
+  );
+}
+
+function ProviderMark({ p, x, y, reduced }: { p: MapProvider; x: number; y: number; reduced: boolean }) {
+  return (
+    <g>
+      {p.delivering ? (
+        <>
+          <circle cx={x} cy={y} r={7.5} fill="none" stroke="var(--color-magenta-bright)" strokeWidth={1.25} />
+          {!reduced ? (
+            <circle cx={x} cy={y} r={7.5} fill="none" stroke="var(--color-magenta-bright)" strokeWidth={1.25} className="motion-safe:animate-ping" style={{ transformBox: 'fill-box', transformOrigin: 'center', animationDelay: `${-((x * 7) % 24) / 10}s` }} />
+          ) : null}
+        </>
+      ) : null}
+      {p.status === 'at-risk' ? <circle cx={x} cy={y} r={9} fill="none" stroke="var(--color-ochre-mark)" strokeWidth={1.5} /> : null}
+      {p.place.approximate ? <circle cx={x} cy={y} r={9.5} fill="none" stroke="var(--color-ink-3)" strokeWidth={1.25} strokeDasharray="2 2" /> : null}
+      {p.kind === 'dc' ? (
+        <rect x={x - 4.75} y={y - 4.75} width={9.5} height={9.5} fill="var(--color-ink)" stroke="var(--color-paper)" strokeWidth={2} paintOrder="stroke" />
+      ) : (
+        <circle cx={x} cy={y} r={4.75} fill="var(--color-paper)" stroke="var(--color-ink)" strokeWidth={1.9} />
+      )}
+    </g>
+  );
+}
+
+/** Paper discs under every symbol, drawn before the flows: symbols and their rings sit on paper, never on the land dots. */
+function Knockouts({ layout }: { layout: HeroLayout }) {
+  return (
+    <g aria-hidden="true" fill="var(--color-paper)">
+      {layout.symbols.map((s) => (
+        <circle key={s.id} cx={s.x} cy={s.y} r={11.5} />
+      ))}
+    </g>
+  );
+}
+
+function Flows({ layout, reduced }: { layout: HeroLayout; reduced: boolean }) {
+  return (
+    <g fill="none" strokeLinecap="round" aria-hidden="true">
+      {layout.flows.map((f) => (
+        <g key={f.id}>
+          {/* a paper casing under the flow knocks the land dots out, so the flow reads on paper */}
+          <path d={f.d} stroke="var(--color-paper)" strokeWidth={4} />
+          <path d={f.d} stroke="var(--color-magenta-bright)" strokeWidth={1.35} strokeDasharray="1 5" className="motion-safe:animate-flow" />
+          {!reduced
+            ? [0, 0.5].map((off) => (
+                <circle key={off} r={2.4} fill="var(--color-magenta-bright)">
+                  <animateMotion dur="3.6s" repeatCount="indefinite" path={f.d} begin={`${-off * 3.6}s`} />
+                </circle>
+              ))
+            : null}
+        </g>
+      ))}
+      {layout.trunks.map((t) => (
+        <g key={`${t.row}${t.side}`}>
+          <path d={t.d} stroke="var(--color-paper)" strokeWidth={5.5} />
+          <path d={t.d} stroke="var(--color-magenta-bright)" strokeWidth={2.25} />
+        </g>
+      ))}
+    </g>
+  );
+}
+
+function Labels({ layout, providers }: { layout: HeroLayout; providers: readonly MapProvider[] }) {
+  const byId = new Map(providers.map((p) => [p.id, p]));
+  const sym = new Map(layout.symbols.map((s) => [s.id, s]));
+  return (
+    <g aria-hidden="true">
+      {layout.labels.map((l) => {
+        const p = byId.get(l.id);
+        if (!p || !l.box) return null;
+        return (
+          <g key={l.id}>
+            {l.leader ? <line x1={l.leader[0][0]} y1={l.leader[0][1]} x2={l.leader[1][0]} y2={l.leader[1][1]} stroke="var(--color-ink-3)" strokeWidth={1} /> : null}
+            <rect x={l.box.x} y={l.box.y} width={l.box.w} height={l.box.h} rx={2} fill="var(--color-paper)" />
+            <text x={l.box.x + 4} y={l.box.y + (l.mode === 'full' ? PLATE_LINES.name : PLATE_LINES.nameOnly)} className="font-sans" fontSize={13} fontWeight={600} fill="var(--color-ink)">
+              {mapName(p.name, p.hardware)}
+            </text>
+            {l.mode === 'full' ? (
+              <text x={l.box.x + 4} y={l.box.y + PLATE_LINES.sub} className="font-mono" fontSize={11} fill="var(--color-ink-3)">
+                {subLine(p)}
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
+      {layout.listed.map((id, i) => {
+        const s = sym.get(id);
+        if (!s) return null;
+        return <NumberPlate key={id} x={s.x + 10} y={s.y - 10} n={i + 1} />;
+      })}
+    </g>
+  );
+}
+
+function NumberPlate({ x, y, n }: { x: number; y: number; n: number }) {
+  const w = n >= 10 ? 20 : 15;
+  return (
+    <g>
+      <rect x={x - w / 2} y={y - 8} width={w} height={16} rx={2} fill="var(--color-ink)" />
+      <text x={x} y={y + 4} textAnchor="middle" className="font-mono" fontSize={11} fontWeight={600} fill="var(--color-paper)">
+        {n}
+      </text>
+    </g>
+  );
+}
+
+function Regions({ layout }: { layout: HeroLayout }) {
+  return (
+    <g aria-hidden="true">
+      {layout.regions.map((r) => (
+        <g key={r.code}>
+          <rect x={r.box.x} y={r.box.y} width={r.box.w} height={r.box.h} rx={2} fill="var(--color-paper)" />
+          <text x={r.box.x + 4} y={r.box.y + 13} className="font-sans" fontSize={11} fontWeight={600} letterSpacing="0.32em" fill="var(--color-ink-2)">
+            {r.text.toUpperCase()}
+          </text>
+        </g>
+      ))}
+    </g>
+  );
+}
+
+function ScaleBar({ x, y, length }: { x: number; y: number; length: number }) {
+  return (
+    <g aria-hidden="true" className="font-mono" fontSize={11}>
+      <rect x={x - 6} y={y - 20} width={length + 12} height={30} rx={2} fill="var(--color-paper)" />
+      <rect x={x} y={y} width={length / 2} height={4} fill="var(--color-ink)" />
+      <rect x={x + length / 2} y={y + 0.5} width={length / 2} height={3} fill="var(--color-paper)" stroke="var(--color-ink)" strokeWidth={1} />
+      <text x={x} y={y - 6} fill="var(--color-ink-3)">
+        0
+      </text>
+      <text x={x + length} y={y - 6} textAnchor="end" fill="var(--color-ink-3)">
+        {'1,000 km at 50° N'}
+      </text>
+    </g>
+  );
+}
+
+/** A provider list for screen readers (desktop and tablet), and visible where labels did not fit. */
+function ProviderList({ providers, listed, visible }: { providers: readonly MapProvider[]; listed: readonly string[]; visible: boolean }) {
+  const shown = visible ? providers.filter((p) => listed.includes(p.id)) : providers;
+  if (shown.length === 0) return null;
+  return (
+    <ol className={visible ? 'mt-3 flex flex-wrap gap-x-6 gap-y-1 text-caption text-fg-2' : 'sr-only'} aria-label={visible ? 'Providers without a label on the map' : 'Providers on the map'}>
+      {shown.map((p) => {
+        const n = listed.indexOf(p.id) + 1;
+        return (
+          <li key={p.id} className="flex items-center gap-1.5">
+            {visible ? <span className="rounded-xs bg-fg px-1 font-mono text-label text-ground">{n}</span> : null}
+            <span className="font-semibold text-fg">{mapName(p.name, p.hardware)}</span>
+            <span>
+              {[hardwareShort(p.hardware), `G${p.grade}`, placeText(p.place)].filter(Boolean).join(' · ')}
+              {p.delivering ? ' · delivering now' : ''}
+              {p.status === 'at-risk' ? ' · at risk' : ''}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function withPorts(board: ReactNode, ports: readonly BoardPort[]): ReactNode {
+  if (isValidElement(board) && typeof board.type !== 'string') return cloneElement(board as ReactElement<{ ports?: readonly BoardPort[] }>, { ports });
+  return board;
+}
+
+// ── Desktop: the map behind the headline column ───────────────────────────────────────────────────
+
+function DesktopLayer({ width, layout, providers }: { width: number; layout: HeroLayout; providers: readonly MapProvider[] }) {
+  const reduced = useReducedMotion();
+  const glows: Glow[] = useMemo(() => layout.symbols.map((s) => ({ x: s.x, y: s.y, r: 24 })), [layout]);
+  return (
+    <svg width={width} height={layout.height} role="img" aria-label={heroSummary(providers, layout.flows.length)} className="absolute inset-0 block">
+      <Graticule view={layout.view} avoid={layout.masks} labels={false} />
+      <DotLayer view={layout.view} pitch={8} glows={glows} masks={layout.masks} />
+      <Graticule view={layout.view} avoid={layout.masks} lines={false} />
+      <Regions layout={layout} />
+      <Knockouts layout={layout} />
+      <Flows layout={layout} reduced={reduced} />
+      {layout.symbols.map((s, i) => (
+        <ProviderMark key={s.id} p={providers[i]!} x={s.x} y={s.y} reduced={reduced} />
+      ))}
+      <Labels layout={layout} providers={providers} />
+      <ScaleBar x={layout.scale.x} y={layout.scale.y} length={layout.scale.length} />
+    </svg>
+  );
+}
+
+// ── Tablet: the map under the headline, the board under the map ───────────────────────────────────
+
+function TabletLayer({
+  width,
+  providers,
+  boardRows,
+  board,
+  legend,
+  column,
+}: {
+  width: number;
+  providers: readonly MapProvider[];
+  boardRows: readonly string[];
+  board: ReactNode;
+  legend: ReactNode;
+  column: (inner: ReactNode, extra?: string) => ReactNode;
+}) {
+  const height = width >= 1024 ? 480 : 440;
+  const reduced = useReducedMotion();
+  const fonts = useFontsReady();
+  const layout = useMemo(
+    () => heroLayout({ width, height, providers, boardRows, text: [], legend: { x: 0, w: width, h: 10 }, legendBottom: 0, measure: textWidth }, 'tablet'),
+    [width, height, providers, boardRows, fonts],
+  );
+  const glows: Glow[] = useMemo(() => (layout ? layout.symbols.map((s) => ({ x: s.x, y: s.y, r: 18 })) : []), [layout]);
+  return (
+    <div>
+      <div className="relative mt-8" style={{ height }}>
+        {layout ? (
+          <svg width={width} height={height} role="img" aria-label={heroSummary(providers, layout.flows.length)} className="block">
+            <Graticule view={layout.view} labels={false} />
+            <DotLayer view={layout.view} pitch={7} glows={glows} masks={[]} />
+            <Regions layout={layout} />
+            <Knockouts layout={layout} />
+            <Flows layout={layout} reduced={reduced} />
+            {layout.symbols.map((s, i) => (
+              <ProviderMark key={s.id} p={providers[i]!} x={s.x} y={s.y} reduced={reduced} />
+            ))}
+            <Labels layout={layout} providers={providers} />
+          </svg>
+        ) : null}
+      </div>
+      {column(
+        <>
+          {board}
+          <div className="mt-4">
+            {legend}
+            <ProviderList providers={providers} listed={layout?.listed ?? []} visible />
+          </div>
+        </>,
+      )}
+    </div>
+  );
+}
+
+// ── Phone: the hub map with numbered markers, the list, then the board ────────────────────────────
+
+function PhoneLayer({ width, providers, board, legend }: { width: number; providers: readonly MapProvider[]; board: ReactNode; legend: ReactNode }) {
+  const mapW = Math.max(280, Math.min(350, width - 40));
+  const mapH = 240;
+  const { view, markers } = useMemo(() => phoneMarkers(providers, mapW, mapH), [providers, mapW]);
+  return (
+    <div className="px-5">
+      <figure className="mt-8">
+        <svg width={mapW} height={mapH} role="img" aria-label={`${heroSummary(providers, 0)} The numbers match the list below.`} className="block">
+          <PhoneDots view={view} pitch={5} />
+          {markers.map((m, i) => {
+            const p = providers[i]!;
+            const moved = Math.hypot(m.x - m.at[0], m.y - m.at[1]) > 4;
+            return (
+              <g key={m.id}>
+                {moved ? (
+                  <>
+                    <line x1={m.at[0]} y1={m.at[1]} x2={m.x} y2={m.y} stroke="var(--color-ink-3)" strokeWidth={1} />
+                    <circle cx={m.at[0]} cy={m.at[1]} r={2} fill="var(--color-ink)" />
+                  </>
+                ) : null}
+                {p.delivering ? <circle cx={m.x} cy={m.y} r={11} fill="none" stroke="var(--color-magenta-bright)" strokeWidth={1.25} /> : null}
+                {p.place.approximate ? <circle cx={m.x} cy={m.y} r={11} fill="none" stroke="var(--color-ink-3)" strokeWidth={1.25} strokeDasharray="2 2" /> : null}
+                {p.kind === 'dc' ? (
+                  <rect x={m.x - 8} y={m.y - 8} width={16} height={16} rx={2} fill="var(--color-ink)" />
+                ) : (
+                  <circle cx={m.x} cy={m.y} r={8} fill="var(--color-paper)" stroke="var(--color-ink)" strokeWidth={1.5} />
+                )}
+                <text x={m.x} y={m.y + 4} textAnchor="middle" className="font-mono" fontSize={11} fontWeight={600} fill={p.kind === 'dc' ? 'var(--color-paper)' : 'var(--color-ink)'}>
+                  {m.n}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+        <figcaption className="mt-3">
+          <ol aria-label="Providers on the map" className="divide-y divide-rule border-y border-rule">
+            {providers.map((p, i) => (
+              <li key={p.id} className="flex min-h-11 items-center gap-3 py-2">
+                <span className={cx('grid size-6 shrink-0 place-items-center rounded-xs font-mono text-label font-semibold', p.kind === 'dc' ? 'bg-fg text-ground' : 'border border-fg text-fg')}>{i + 1}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-ui font-semibold text-fg">{mapName(p.name, p.hardware)}</span>
+                  <span className="block text-caption text-pretty text-fg-3">
+                    {[`G${p.grade}`, p.kind === 'dc' ? 'Data center' : 'At home', placeText(p.place)].map((part, k) => (
+                      <Fragment key={k}>
+                        <span className="whitespace-nowrap">
+                          {part}
+                          {k < 2 ? '\u00a0\u00b7' : ''}
+                        </span>{' '}
+                      </Fragment>
+                    ))}
+                  </span>
+                </span>
+                {p.status === 'at-risk' ? (
+                  <StatusDot tone="caution" label="at risk" />
+                ) : p.delivering ? (
+                  <StatusDot tone="live" label="delivering now" />
+                ) : (
+                  <StatusDot tone="muted" hollow label="idle" />
+                )}
+              </li>
+            ))}
+          </ol>
+          {providers.length === 0 ? <p className="py-3 text-caption text-fg-3">No providers registered yet.</p> : null}
+          <div className="mt-4">{legend}</div>
+        </figcaption>
+      </figure>
+      <div className="mt-8">{board}</div>
+    </div>
+  );
+}
+
+export { BOARD_HERO, boardRowCentre, REGION_STYLE };

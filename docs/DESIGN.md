@@ -1,409 +1,1215 @@
-# Exchange of AI — web design system (apps/web)
+# Exchange of AI — Atlas, the design system of the web app (apps/web)
 
-Normative for every screen of the dApp. It applies `previous/TnE/BUILD.md` (brand) and SPEC §6 to an
-on-chain market: a benchmark administrator's document that happens to take orders. When this file and a
-component disagree, fix the component.
+Normative for every screen of the app. Atlas is the direction the founder picked: a light "day" page with
+ink type, one signal colour (chart magenta) for the primary action and for live/now, dark "night"
+instrument panels for dense data, and a cartographic language (sheets with ink rules, a map of the North
+Atlantic, route lines, dimension lines, legends, provenance set like a map's edition line).
 
-**The one-line brief:** look older and more established than you are. Dense tables, rules not cards, one
-accent colour for structure, amber only where a transaction happened, every figure with its unit, its
-timestamp and its sample count.
+The mockup is a picture, not the product. Where the mockup and the product's real behaviour disagree, the
+product wins. Where this file and a component disagree, fix the component; where this file is silent, take
+the closest rule here and say so in your report.
+
+- Tokens in code: `apps/web/src/styles/atlas.css` (CSS and the Tailwind v4 theme) and
+  `apps/web/src/components/atlas/tokens.ts` (charts, tests). `test/atlasTokens.test.ts` keeps them equal,
+  checks every contrast ratio in §2.1 and rejects utilities the theme does not generate (§10.2).
+- Class recipes (buttons, fields, labels, segmented controls, tabs, panels): `apps/web/src/components/atlas/classes.ts`.
+- Who owns which file: §10.1. What to build first and what to fall back to: §10.5.
+- This is revision 2: the spec review's blockers and majors are applied; §11 logs every review item, what
+  changed and what was rejected, and why.
 
 ---
 
-## 1 · Tokens (`apps/web/src/styles/tokens.css`)
+## 1 · Principles
 
-Colour comes only from these tokens. No hex literal outside `tokens.css`. No sixth hue.
+**The brief, in the founder's words.** "Devlet sistemi gibi durmadan sempatik, sexy ve yine de profesyonel ve
+kullanışlı": it must not look like a government system; likable, attractive, and still professional and
+usable. An earlier round was rejected as AI slop. On Atlas: "atlas iyi. onu kullan. yazı bug'ları var footer
+kısmında vs onları düzelt" — use Atlas, and fix its text bugs, in the footer and everywhere else.
 
-| Token | Light | Dark | Used for — and only for |
+1. **Real data, or a label that says it is not.** Every figure is a read of the chain (or of the gateway or
+   the keeper) and carries its provenance. Anything else is marked *demo* or *simulated* next to it.
+   tUSDC is a test token with no value; the activity on our networks comes from fictional demo accounts.
+2. **One signal.** Magenta means the primary action of the view and live/now. Nothing else (§2.2).
+3. **A map, not a dashboard.** Sections are sheets laid on paper and opened by an ink rule. Dense data sits in
+   night instrument panels. There is no grid of equal white cards, anywhere.
+4. **Density where it earns it.** The trading screens are as dense as a terminal (the Buy button above the
+   fold at 1440 × 900); the explanation sheets breathe.
+5. **Motion carries data.** Flows are prints travelling into the index, a ping is a provider delivering now,
+   a rolling digit is a value that changed on a new block. Nothing moves for decoration, and reduced motion
+   stops all of it (§2.8).
+6. **Text is never broken.** No clipped descender, no overlap, no orphan arrow, no truncation without a way
+   to the full value (§6). The founder found these in the mockup; none may ship.
+7. **Say it plainly** (§8): what the section shows, in numbers, with units.
+
+### 1.1 What we removed, and why
+
+| Removed | Why |
+|---|---|
+| The mirrored giant footer wordmark and its reflection | The most template-like element of the mockup; its clipping cut the g of "exchangeof.ai" |
+| World clocks in the footer | They showed the browser's time (19:39 UTC) on a page frozen at 00:30 UTC; all time is chain time (§6.2) |
+| The kit's "MID 4.798" tag on the depth chart, the "132" hover tag and dotted line | Default 21st.dev chart chrome; the mid price sits in the axis band as a labelled tick |
+| "+" marks on grid lines, the cursor block after a headline | Fashionable grid tropes with no information |
+| The navbar that shrinks to a floating pill | A kit fingerprint (resizable navbar); the header stays put and gains a hairline when scrolled |
+| Five equal stat cells | Reads as a template; a StatStrip has one lead figure and compact neighbours |
+| Three-up trust rows ("Escrow, not a promise" …), every "X, not Y" | A pattern of machine-written copy; we show the mechanism with real numbers instead |
+| Three-word headlines ("Backed. Metered. Settled.") | Same; headlines say what the sheet shows |
+| A gallery of white cards each holding a different chart type; radial rings | A chart-kit showcase; rings make the outer series look longer. Two or three charts that answer real questions, each with a caption |
+| Magenta on shortfalls (Kestrel 82 %, Lisbon 40 %) | Magenta is the Buy colour; a shortfall is caution (ochre) |
+| Counting up from zero on load | It shows wrong numbers for half a second; values roll only when they change |
+| Pill-shaped status chips | Status is a dot and a word (StatusDot) |
+| "How it works" as equal step cards | The real timeline of one series, stations at their real times (TimeRail) |
+| The old government look: uppercase mono everywhere, 2 px boxes, amber prices | Mono is for keys, codes and small labels only; prices are ink; form labels are sentence case |
+| Glows, gradients behind text, glass blur on content, emoji, stock 3D, icon tiles | AI-slop markers; Atlas uses hairlines, ink and one colour |
+| The index board floating over the hero with a drop shadow ("headline, two buttons, floating card") | The board is a map inset: a neatline and corner ticks on the graticule, no shadow (§2.7) |
+| 10 px and 16 px rounded white cards | The generic SaaS dashboard the critique named; panels have 4 px corners, controls 6 px (§2.5) |
+| The mockup's magenta `#C8106F` | It sat close to Uniswap's pink (ΔE00 11.9) and to our down red for deuteranopes; the signal is now a violet magenta `#B3168F` (§2.1) |
+| The landing skeleton: hero, market figures, proof, five-station "how it works", six roles | It made four options read as one template; below the hero the Overview follows one real series from listing to settlement (§4.1) |
+| "One lot, from listing to settlement." and every headline shared with the other options | A template headline; a sheet title states the real numbers of what it shows |
+| Magenta flows for every provider, always moving | Magenta means live: only flows of providers that printed in the current period or are delivering now move (§2.2.1) |
+
+---
+
+## 2 · Tokens
+
+### 2.1 Colour
+
+Use **role** classes in components (`text-fg-3`, `bg-surface`, `border-edge`, `stroke-live-mark`): a role reads
+the right value on the day page and inside a night panel (§2.2.6). Use **palette** names only for things that
+never change ground (the map dots, a night panel's own background). Never write a hex literal in a
+component: take it from `tokens.ts` (`PALETTE`, `DAY`, `NIGHT`, `roleVar`).
+
+**Day page (palette)** — contrast measured against paper `#F3F5F5` / paper-2 `#EAEEEE` / card `#FFFFFF`
+
+| Tailwind | Hex | Role | Contrast (paper / paper-2 / card) |
 |---|---|---|---|
-| `--bg` | `#fdfdfc` | `#0f1519` | page ground |
-| `--panel` | `#f6f6f4` | `#151d23` | raised regions: trade ticket, open menus, row hover |
-| `--sunk` | `#f0f0ed` | `#121a1f` | inputs, code, the address strip |
-| `--fg` | `#16202a` | `#e8edf1` | text, non-price quantities (counts, balances, lots) |
-| `--mut` | `#5a6874` | `#8fa0ad` | secondary text, section labels, table headers |
-| `--faint` | `#626f7b` | `#7a8a97` | provenance captions (timestamp · n · block); ≥ 4.5:1 on `--bg`, `--panel` and `--sunk` in both themes |
-| `--line` | `#e2e6ea` | `#232e36` | structural rules: header, section, table head |
-| `--hair` | `#eceff2` | `#1b242b` | row separators |
-| `--accent` | `#1B4D6B` | `#6FB3D6` | structure: links, active nav, primary buttons, focus ring, **posted** prices (resting bids and asks) |
-| `--signal` | `#8A5A00` | `#E3A93C` | **transacted** prices only: trade prices, last print, index values built from prints |
-| `--critical` | `#9E1B2A` | `#E8737F` | errors, under-delivery, imbalance, slashing, suspension, failed transactions |
-| `--ok` | `#1F5F44` | `#6BC49B` | settled, delivered in full, qualified, confirmed |
-| `--ghost` | `#c3cbd2` | `#39454e` | empty, unfilled, not yet measured (the honest em dash) |
+| `paper` | `#F3F5F5` | the page ground | — |
+| `paper-2` | `#EAEEEE` | insets: segmented controls, code, quiet notes | — |
+| `card` | `#FFFFFF` | panels: the ticket, forms, menus | — |
+| `ink` | `#0B1519` | text, figures, data-center symbols, ink rules | 16.90 / 15.82 / 18.49 |
+| `ink-2` | `#3F5058` | secondary text, ledes | 7.68 / 7.19 / 8.40 |
+| `ink-3` | `#5A6A71` | labels, captions, axis text (AA at 11 px) | 5.14 / 4.81 / 5.62 |
+| `line` | `#DDE3E5` | hairlines between rows and cells (decorative) | 1.19 / 1.11 / 1.30 |
+| `line-2` | `#C7D0D3` | dividers, the fill of light ribbons (always with an `edge` outline), disabled edges (decorative) | 1.43 / 1.34 / 1.57 |
+| `line-3` | `#74858C` | control edges: inputs, secondary buttons, checkboxes (3:1) | 3.50 / 3.28 / 3.83 |
+| `magenta` | `#B3168F` | the signal: primary button fill, live text | 5.60 / 5.24 / 6.13; white on it 6.13 |
+| `magenta-deep` | `#9A1279` | primary button hover and pressed | white on it 7.67 |
+| `magenta-bright` | `#C42AA0` | live marks on paper: flows, now lines, pings (marks only, not text) | 4.58 / 4.29 / 5.02; 3.26 on the land dots |
+| `magenta-wash` | `#F8E6F3` | behind the hour in progress, a live row | ink 15.50, ink-3 4.71, magenta 5.14; magenta-bright on it 4.21 |
+| `green` | `#0B7A4B` | up, bids | 4.92 / 4.61 / 5.39 |
+| `red` | `#C2352B` | down, asks, failure, destructive | 5.00 / 4.68 / 5.47 |
+| `green-wash` / `red-wash` | `#E3F2EA` / `#FBE9E7` | behind up and down cells, depth areas | green on its wash 4.66, red 4.67 |
+| `ochre` | `#6B4500` | caution text: shortfall, at risk, waiting (1.55:1 darker than `red`: told apart in grayscale) | 7.75 / 7.25 / 8.48 |
+| `ochre-mark` | `#B7791F` | caution marks: shortfall bars, hatches, the caution diamond | 3.33 / 3.11 / 3.64 |
+| `ochre-wash` | `#FBF1DE` | behind caution notes | ochre on it 7.57, ink-3 5.02 |
+| `dot`, `dot-hub`, `dot-halo` | `#C9D2D5`, `#93A5AB`, `#6A7F87` | the map's land, hub density, the halo around providers (texture: never behind text or a mark; marks are knocked out onto paper, §3.3) | 1.40, 2.34, 3.84 on paper |
 
-Theme: light is the base. The system preference applies dark unless the user stamped `data-theme="light"`;
-an explicit choice stamps `data-theme` on `<html>` (switch in the footer: SYSTEM · LIGHT · DARK). Every
-colour is defined for both themes.
+**Night instrument panels (palette)** — measured against night `#0A1316` / night-2 `#111D21` / night-3 `#18262B`
 
-Non-colour tokens:
+| Tailwind | Hex | Role | Contrast (night / night-2 / night-3) |
+|---|---|---|---|
+| `night` | `#0A1316` | night bands (How it works, the footer) | — |
+| `night-2` | `#111D21` | night panels (index board, chart, book, console) | — |
+| `night-3` | `#18262B` | raised parts inside a panel: hover rows, inputs | — |
+| `night-line` | `#213037` | hairlines (decorative) | 1.38 / 1.26 / 1.14 |
+| `night-line-2` | `#2E4149` | gridlines (decorative; the future route uses `edge`, dashed) | 1.76 / 1.61 / 1.46 |
+| `night-line-3` | `#5F737B` | control edges and volume bars (3:1) | 3.78 / 3.46 / 3.13 |
+| `night-ink` | `#EEF3F4` | text, figures | 16.79 / 15.36 / 13.89 |
+| `night-ink-2` | `#A7B6BB` | secondary text | 8.99 / 8.23 / 7.44 |
+| `night-ink-3` | `#7F9096` | labels, axis text | 5.67 / 5.18 / 4.69 |
+| `magenta-night` | `#F06AD6` | live text and marks on night | 6.92 / 6.33 / 5.73 |
+| `magenta-night-wash` | `#28182A` | behind live rows on night | night-ink-3 5.05, magenta-night 6.17 |
+| (primary on night) | `#C42AA0` (`magenta-bright`) | primary button fill on night; white on it 5.02 | 3.75 / 3.43 / 3.10 |
+| `green-night` | `#4CD39A` | up, bids, hollow up candles | 9.92 / 9.08 / 8.21 |
+| `red-night` | `#FF7468` | down, asks, filled down candles | 7.11 / 6.51 / 5.88 |
+| `ochre-night` | `#F2B84B` | caution on night | 10.50 / 9.61 / 8.69 |
+| `green-night-wash`, `red-night-wash`, `ochre-night-wash` | `#122A24`, `#3A1C1C`, `#2A2416` | depth bars and up, down, caution cells on night | night-ink-3 4.58, 4.65, 4.65 |
 
-| Token | Value | Rule |
-|---|---|---|
-| `--radius` | `2px` | everywhere; no pills, no circles except the sparkline end dot |
-| shadows, blur, gradients | none | not one, including focus and menus (menus get a 1px `--line` border on `--panel`) |
-| `--s1 … --s8` | 4 · 8 · 12 · 16 · 24 · 32 · 48 · 64 px | spacing scale; nothing in between |
-| `--content` | `1320px` | max content width |
-| `--gutter` | 32 / 24 / 16 px | page padding ≥1024 / 640–1023 / <640 px |
-| motion | none | hover and focus only. No transitions on numbers, no spinners, no skeleton shimmer |
+**Ground-aware roles** (Tailwind colours; CSS variables `--a-<role>`; `tokens.ts` `DAY`, `NIGHT`)
 
-## 2 · Type
+| Role | Day | Night | Use |
+|---|---|---|---|
+| `ground` | paper | night | the ground a subtree sits on |
+| `surface` | card | night-2 | panels on that ground |
+| `inset` | paper-2 | night-3 | wells: segmented controls, code, inputs on night |
+| `fg`, `fg-2`, `fg-3` | ink, ink-2, ink-3 | night-ink, -2, -3 | text: primary, secondary, labels and captions |
+| `rule`, `rule-2` | line, line-2 | night-line, night-line-2 | hairlines and dividers (decorative: never the only boundary of a mark) |
+| `edge` | line-3 | night-line-3 | the boundary of any control, a selected segment, the outline of a light mark, the future part of a route (dashed); at least 3:1 |
+| `focus` | ink | night-ink | the focus ring |
+| `primary`, `primary-hover`, `on-primary` | magenta, magenta-deep, white | magenta-bright, magenta, white | the primary button only |
+| `live`, `live-mark`, `live-wash` | magenta, magenta-bright, magenta-wash | magenta-night (both), magenta-night-wash | live/now: text, marks, background |
+| `up`, `down` (+ `-wash`) | green, red | green-night, red-night | changes with a triangle; bids and asks; candles |
+| `caution`, `caution-mark`, `caution-wash` | ochre, ochre-mark, ochre-wash | ochre-night | shortfall, at risk, waiting on someone |
+| `grade-1` … `grade-4` | `#0B1519` `#344952` `#55707A` `#738A92` | night-ink, -2, -3, night-line-3 | charts split by grade (G1 darkest by day); all ≥ 3:1 on ground and surface |
 
-Three faces, self-hosted (`public/fonts`, latin subsets, `font-display: swap`, the two body cuts preloaded).
+Promised ratios (tested in `test/atlasTokens.test.ts`): every text role at least 4.5:1 on ground, surface
+and inset of its side; every mark and edge at least 3:1 on them; white on the primary fill at least 4.5:1 at
+rest and on hover, on both sides; `fg`, `fg-2` and `fg-3` at least 4.5:1 on every wash, day and night (so a
+DepthBar row can carry fg-3 text); `live-mark` at least 3:1 on `live-wash`; caution text a luminance step of
+at least 1.5 from `down`.
 
-| Role | Face | Token |
-|---|---|---|
-| Display | Martian Mono 800, width 80 (`martian-display.woff2`) | `--font-display` |
-| Body / UI | IBM Plex Sans 400/500 | `--font-body` |
-| Data | IBM Plex Mono 400/500 — every figure, ticker, address, label, nav, form value | `--font-data` |
+**Colour vision.** Magenta, red, green and ochre have nearly the same luminance, so hue alone would carry
+them. Three rules keep them apart without hue:
+- The signal is a violet magenta: against `red` it is ΔE00 39.6 for deuteranopes and 11.3 for tritanopes
+  (the mockup's `#C8106F`: 18.6 and 3.6), and ΔE00 19.0 from Uniswap's `#FF007A` (11.9 before).
+- Caution text is a clear step darker than red (1.55:1), and caution has its own shape: the StatusDot is a
+  diamond, a shortfall bar is hatched, and the word is always there.
+- Up and down carry triangles and signs, bids and asks their words and their place around the spread line.
+- The four grade greys are only 1.4 to 1.6:1 apart: where two grades share a chart, label them directly.
 
-Scale (px / line height / face). Nothing in between.
+### 2.2 Fixed semantics
 
-| Name | Size | Use |
-|---|---|---|
-| display-l | 34 / 1.1 / display | Overview headline (one per app) |
-| display-m | 22 / 1.15 / display | page title |
-| display-s | 17 / 1.25 / display | series ticker on the series page |
-| figure-l | 28 / 1.1 / data 500 | stat values |
-| figure-m | 20 / 1.15 / data 500 | index tile values, ticket totals |
-| body | 14 / 1.5 / body | running text, ≤ 68 characters per line |
-| body-s | 13 / 1.45 / body | table text cells, helper text |
-| data | 13 / 1.35 / data | numeric cells, form values |
-| label | 12 / 1.3 / data 500, UPPERCASE, `letter-spacing: .13em`, `--mut` | section labels, nav |
-| caption | 11 / 1.4 / data, `--faint` | provenance lines, table heads (UPPERCASE, `.08em`) |
+These meanings never change between pages. A reviewer rejects any use outside them.
 
-`font-variant-numeric: tabular-nums` is global. Section headings are **labels, not headings**: a 1px
-`--line` rule, 12px below it the uppercase mono label. Only page titles use the display face.
-Glyphs the subsets carry beyond ASCII: `· — – … × → ↗ ≥ ≤ ≈ °`. Use no others (no ✓, ▲, ↓, −).
+1. **Magenta = the primary action and live/now.** One primary (magenta) button per view: Buy in the ticket,
+   "Buy compute" on the Overview, Register on Provide, Sign an API key on Use, Deposit on Assurance.
+   Live/now: the live dot of the network status, the "now" marker on a TimeRail, the hour in progress, prints
+   flowing into the index, a provider delivering right now. **Never** magenta: shortfalls, errors, selected
+   rows, the current nav item, links, headings, ordinary chart series, focus rings, decoration.
+   **Live is a data state.** A map flow is magenta and moves only when its provider printed in the current
+   (provisional) index period or is delivering now; every other flow is `fg-3`, dashed and still.
+   *Delivering now* means a seller of a series whose delivery window contains the current chain time, with
+   its node connected at the gateway (`useGatewayProviders`); without a gateway nothing is delivering and the
+   legend says so. On the Demo snapshot, or while the head is stale, nothing is live: no animation, marks in
+   ink, and the legend and NetworkStatus say "at the recorded time".
+2. **Caution (ochre) = shortfall, at risk, waiting.** Delivered below 100%, collateral below what is
+   required, a maker who can fill less than it offers, an exit window about to close, a report grace
+   running, an outlier or drift hold. Always with words ("82.00% delivered · 18% short"), and drawn as a
+   diamond (StatusDot) or a hatch (bars, ribbons), never as a plain coloured fill alone.
+3. **Green and red = up and down, bids and asks.** Every change carries a triangle (▲ up, ▼ down, drawn as
+   SVG by `Delta`) and a sign; colour is never the only carrier. Bids are green and asks red, always with the
+   words Bid and Ask and their place above or below the spread line. Red also marks a failure and a
+   destructive action (Cancel, Revoke), with the word.
+4. **Buy and Sell are never confusable.** Buy is the magenta primary button. Sell is ink. Place ask and Place
+   bid are secondary. The take buttons inside the order book are secondary outline buttons whose text is the
+   verb ("Buy", "Sell"). Magenta and red never sit next to each other as the only difference.
+5. **Selected and current are ink.** The current nav item (2 px ink underline), the selected segment or tab
+   (the surface fill with a 1 px `edge` border and weight 600, `SEGMENT_ITEM`; or a 2 px `fg` underline,
+   `TAB_ITEM`: an indicator of at least 3:1, since a fill alone is 1.17:1 on the inset), the order picked in
+   the book (ink left rule). Never magenta.
+6. **Day page versus night panels.** The page is day. A night panel (`night` class, `NIGHT_PANEL` recipe)
+   holds dense instruments: the index board, price and depth charts, the order book on the series page, code
+   and the Try it console, the How it works band and the footer. Everything inside a night panel uses roles,
+   so the same component draws correctly on both grounds. There is no dark theme for the whole page.
+7. **Ink figures.** Prices and money are ink (fg). The old split of posted prices in blue and transacted
+   prices in amber is gone: in Atlas a price says what it is in its label ("Best ask", "Last print").
+8. **A dot says its word.** A status is a dot and a word (StatusDot). Only two dense places may use dots
+   without words, and only with a legend in the same panel that names every dot: the IndexBoard rows
+   (filled = official, hollow = carried) and the map's rings.
 
-## 3 · Grid
+### 2.3 Type
 
-- 12 columns, 24px gap (16px below 1024px), max width 1320px, centred.
-- Breakpoints: `<640` phone (390 is the reference), `640–1023` tablet, `≥1024` desktop (1440 reference).
-- Vertical rhythm: sections are 48px apart (32px on phones), each opened by its rule + label.
-- Wide content (tables, code, addresses) scrolls inside its own container; the page body never scrolls
-  sideways. Tables marked `stack` turn into labelled row blocks below 640px instead.
-- Header 56px: lockup (open mark, the only mark on any page) · nav · network · faucet · fast-forward ·
-  account. Below 760px the nav collapses into a MENU disclosure; the account control stays visible.
+Three self-hosted variable faces (`@fontsource-variable`, latin and latin-ext cuts, `font-display: swap`; the
+build preloads the three latin cuts, about 72 KB):
 
-## 4 · Numbers (the part that matters)
+| Face | Tailwind | Use | Never |
+|---|---|---|---|
+| Funnel Display (300–800) | `font-display`, `type-display`, `type-figure` | headings, big figures, the lockup | body text, labels |
+| Funnel Sans (300–800) | `font-sans` (default) | UI, body, tables, numbers in tables | — |
+| Spline Sans Mono (300–700) | `font-mono`, `type-label`, `type-key` | keys and tickers (also as the h1 of the series and key pages: the ticker is the page's name), addresses, hashes, code, 11 px caps labels for figures, columns and sheets, chart ticks | other headlines, running text, form labels, prices in figures |
 
-Every figure carries **unit + timestamp + n** wherever they apply. `Stat` and the table caption enforce
-it; never print a bare number.
+Funnel's digits are tabular by default (all 0.575 em in Display, 0.55 em in Sans); `body` also sets
+`font-variant-numeric: tabular-nums`. Never switch figures to proportional (`pnum`).
 
-| Quantity | Format | Colour |
-|---|---|---|
-| DGT price | `$2.450` + unit `/M dTok`, 3 dp in every column | transacted `--signal` · posted `--accent` |
-| Slice index value | `0.6244` + unit `per $1 face`, 4 dp | `--signal` |
-| Money | `$1,296.00` + token symbol (`tUSDC` / `USDC` / `USDC.e`) in the label or header, 2 dp | `--fg` |
-| Lots | `12 lots`; throughput in captions as `120,000 dTPM`; dTok compact only in captions (`14.4M dTok`) | `--fg` |
-| Delivered | `82.00%` from bps, 2 dp | `--ok` at 100%, `--critical` below |
-| Time | `4 Dec 2026 10:00 UTC`; table cells `4 Dec 10:00` with `UTC` in the header | `--fg` / `--faint` |
-| Relative time | `in 42 min`, `3 h ago` — only as a secondary caption beside an absolute time | `--faint` |
-| Sample count | `n = 7` after every index value and every aggregate | `--faint` |
-| Missing | `—` with a `title` saying why ("no published point yet") | `--ghost` |
+**Scale** (Tailwind `text-*` sets size, line height, tracking and weight together; set the face with
+`font-display` or `type-display`):
 
-Decimal places are constant within a column. Nothing rounds to flatter. Nothing counts up. A value with
-no observations behind it renders the em dash, never `0`.
+| Token | Size, 390 → 1440 | Line height | Tracking | Weight | Face | Use |
+|---|---|---|---|---|---|---|
+| `text-hero` | 44 → 92 px | 1.02 | −0.04 em | 600 | Display | the Overview headline, once |
+| `text-h1` | 34 → 56 px | 1.04 | −0.035 em | 600 | Display | page titles (one h1 per page) |
+| `text-h2` | 28 → 44 px | 1.06 | −0.03 em | 600 | Display | sheet titles |
+| `text-h3` | 22 px | 1.15 | −0.02 em | 600 | Display | panel titles, station names |
+| `text-fig-xl` | 40 → 56 px | 1.04 | −0.03 em | 600 | Display | the lead figure of a page |
+| `text-fig-l` | 32 px | 1.08 | −0.025 em | 600 | Display | settlement totals, the ticket total |
+| `text-fig-m` | 24 px | 1.12 | −0.02 em | 600 | Display | stat cells, index board values |
+| `text-fig-s` | 18 px | 1.2 | −0.01 em | 600 | Display | figures inside tables and rows |
+| `text-lede` | 17 → 19 px | 1.55 | 0 | 400 | Sans | the paragraph under a title, ≤ 62 ch |
+| `text-body` | 15 px | 1.55 | 0 | 400 | Sans | running text (the default) |
+| `text-ui` | 14 px | 1.4 | 0 | 400–600 | Sans | controls, table cells, menus |
+| `text-caption` | 13 px | 1.45 | 0 | 400 | Sans | notes, provenance, helper text |
+| `text-label` + `type-label` | 11 px | 16 px | 0.08 em, caps | 500 | Mono | labels above figures, column heads, sheet labels |
+| `text-key` | 14 px | 1.4 | −0.005 em | 400–500 | Mono | keys and tickers inline |
+| `text-key-md` | 22 → 28 px | 1.2 | −0.02 em | 500 | Mono | an index key as a title (KeyDecoder `md`, the key page) |
+| `text-key-xl` | 26 → 44 px | 1.15 | −0.03 em | 500 | Mono | the ticker title of a series (KeyDecoder `xl`) |
+| `text-code` | 13 px | 1.6 | 0 | 400 | Mono | code blocks |
+| `type-region` | 11 px | 16 px | 0.32 em, caps | 600 | Sans | region names on the map (US EAST) |
 
-Provenance caption (under every table and stat group): `chain 31337 · block 1,204 · 4 Dec 2026 10:02 UTC
-· n = 42 series`. Chain time is the chain's clock (time travel on the local devnet moves it), not the
-browser's.
+Minimums: labels 11 px, captions 13 px, body 15 px (never below 14 px on a phone), code 13 px, SVG text 11 px
+at its rendered size. Weights: 400 and 500 for text, 600 for headings, figures and buttons; 300 never; 700
+only inside the lockup. Uppercase only through `type-label` and `type-region` (the DOM text stays in sentence
+case). Sentence case everywhere else, buttons and **form labels** included: a field's label is Funnel Sans
+500 at 14 px in `fg-2` (`FIELD_LABEL`), never the mono caps label, so the form-heavy pages (Provide, Use,
+Desk, Assurance) do not turn back into the old uppercase-mono look. `type-label` stays for the labels of
+figures, columns, sheets and charts.
 
-## 5 · Components (`apps/web/src/components`)
+**Glyphs.** The three faces carry ASCII, Latin-1 letters and `· — – … × ° − § « » • ± ‘ ’ “ ”`, but **not**
+`→ ↗ ← ↑ ↓ ≥ ≤ ≈ ≠ ▲ ▼ ■ □ ● ○ ✓`. Arrows, external-link marks, triangles and legend symbols are inline SVG
+(`Arrow`, `LinkArrow`, `ExternalMark`, `Tri`, `Symbol` in `components/atlas/icons.tsx`); write "at least",
+"at most", "about" instead of ≥ ≤ ≈.
 
-| Component | Contract |
+**Characters in source files.** `test/copy.test.ts` keeps UI source to ASCII plus `· — – … × °` (and, until
+the shell's final step, → ↗ ≥ ≤ ≈, §10.4). Everything else is written so a reviewer can see it:
+- U+2212 minus: `MINUS` from `tokens.ts` (formatters such as `deltaParts` already use it), or `'\u2212'`.
+- U+00A0 no-break space (§6.5): `NBSP` from `tokens.ts`, or `'\u00a0'`. Never pasted: it is invisible.
+- Accented names: from the SDK where they live there (`REGION_INFO` gives "Türkiye"), else escaped
+  (`'T\u00fcrkiye'`). The rendered page may of course show them; only the source stays ASCII-safe.
+
+**Metrics.** Funnel: ascent 1.00 em, descent 0.25 em (content box 1.25 em); glyphs reach 0.94 em above the
+baseline (Å) and 0.21 em below (g). Spline Sans Mono: content box 1.20 em; glyphs 0.96 em above, 0.23 em
+below. These numbers drive the clipping rules of §6.1.
+
+### 2.4 Space, grid and breakpoints
+
+- **Spacing**: multiples of 4 px (Tailwind's default scale: `p-1` = 4 px … `p-24` = 96 px). Inside
+  components 4, 8, 12, 16, 24; between blocks 24, 32, 48; between sheets 96 (desktop), 72 (tablet), 56
+  (phone).
+- **Page column**: `max-w-page` = 1312 px, centred. Gutters: 20 px below 768, 32 px from 768, 40 px from
+  1024, 64 px from 1440. Wide content (maps, night bands) may run full-bleed; text never does.
+- **Grid**: 12 columns, gap 24 px (16 px below 1024). From 1024 a sheet header puts its label in columns 1–3,
+  the title and dek in 4–9 (4–12 without an aside) and the aside in 10–12; below 1024 the three stack (label,
+  title, dek, aside). This is the one SheetHeader layout (§3.3). Content below spans 1–12.
+- **Breakpoints** (min-width): `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1440 (`BREAKPOINTS` in
+  `tokens.ts`). Design and check every page at the **reference widths 390, 768, 1024 and 1440**:
+
+| Width | What changes |
 |---|---|
-| `AppShell` | header (lockup, nav, `NetworkSelector`, `FaucetButton`, `FastForward`, `AccountControl`), main, footer (chain, block, theme switch, test-token notice) |
-| `DataTable` | `columns` (`header`, `align`, `render`, `width`), `rows`, `rowKey`; `loading` / `error` / `empty` slots; `caption` (provenance); `mobile="stack" \| "scroll"` |
-| `Stat` | `label`, `value \| null`, `unit`, `at`, `n`, `tone` (`transacted` · `posted` · `neutral` · `ok` · `critical`), `note`. Renders label / value+unit / caption |
-| `StatusChip` | `tone` × `variant` (`outline` · `solid` · `dashed`); helpers map every enum below to a chip |
-| `Sparkline` | inline SVG polyline of published values; `null` = gap; carried points dashed; end dot; `role="img"` with a text summary |
-| `Empty` / `ErrorState` / `Loading` / `Notice` | the states in §7 |
-| `TxButton` | runs a `useTx` plan; shows `Confirm in wallet…` → `Pending…`; disabled with a visible reason |
-| `AmountInput` | decimal or integer text input with unit suffix, `inputMode`, exact parsing (`parseDecimal`), inline error, optional MAX |
-| `Toast` | live region, bottom right (full width on phones); pending · confirmed · failed · info; explorer link; a failed transaction is an alert (announced at once) |
-| `Missing` | the honest em dash; screen readers hear its reason (visually hidden) instead of "dash" |
-| `ActivityNote` | one small line, `DEMO ACTIVITY` label in a dashed box, where trades and makers appear (Markets, a series page, the Overview market figures) and in the footer: on this build's networks the activity is the team's fictional demo accounts (seed script and simulator) |
-| `Glossary` | the terms a page uses (DGT, dTok, lot, imbalance, grade, collateral, print, VWAP, slice, corridor, levy, cover…), one line each, under the page title; definitions in `lib/glossary.ts` |
-| `ServiceNotice` | a part that needs the gateway or the keeper's dev server: "Runs with the local stack" when the build has none for the network (the static site on Fuji), "Gateway not running" with `Check again` when it does not answer; always the command (`pnpm dev`), never red |
-| Wallet (`Wallet.tsx`) | public networks: connect buttons for the wallets the browser announces (Core, MetaMask), `Add Avalanche Fuji to wallet`, where test funds come from (Fuji AVAX faucet, the tUSDC Faucet), and `Switch to Fuji` in the header while the wallet is on another chain |
+| 390 (phone) | one column; header 56 px: the lockup (the mark alone below 360 px), the account button (at most 120 px, the name with an ellipsis and its title) and an icon-only Menu button (44 × 44); the chain strip moves into the menu; tables stack or scroll inside their box; the map becomes two hub insets with numbered markers (§4.1); every control 44 px tall |
+| 768 (tablet) | header 64 px with Menu; the chain strip visible, NetworkStatus in its short form, wrapping to a second row rather than overflowing; two columns where a page has a form beside its explanation; the map above the index board |
+| 1024 (laptop) | the main nav in the header (Overview reached by the lockup); the series ticket column beside the page from the top (7 / 5); the hero still stacked: headline, map, board |
+| 1280 | the hero composition with the board on the map (it needs about 1,280 px, §4.1); the series page 8 / 4; NetworkStatus in its full form |
+| 1440 (desktop) | the full composition; all nav items (Overview too); 64 px gutters |
 
-Every page is its own chunk, loaded on first visit behind the shell (`Loading the page…`); the shell
-reads the head, liveness and settlement token from small modules, so the contract ABIs load with the
-pages. Health checks of the gateway and the keeper run once and then on request: a closed port costs one
-console line, and nothing local is asked while the local chain is down.
+- **Header**: 64 px (56 px below 768), sticky; the chain strip, 36 px, from 768 (§3.2).
+- **Sticky stack**: only the header sticks (`sticky top-0`); the chain strip and the SnapshotBanner scroll
+  away with the page. `--a-header` (atlas.css) holds the header's height, 64 or 56 px. Sticky parts sit
+  under it: the Markets filter bar at `top-(--a-header)`, the series ticket at
+  `top-[calc(var(--a-header)+16px)]`. `html` has `scroll-padding-top` of the header plus 12 px, so focus and
+  anchors never land under the header (WCAG 2.4.11).
 
-Buttons: 32px tall (40px on coarse pointers). Primary = `--accent` ground, `--bg` text. Secondary = 1px
-`--line` border, `--fg` text, border turns `--accent` on hover. Destructive (cancel an order) = `--critical`
-text. Disabled = `--ghost` text and a reason next to it, never a silent grey button. Focus ring: 2px
-`--accent` outline, 2px offset.
+### 2.5 Radii
 
-Inputs: 32px, `--sunk` ground, 1px `--line` border, mono 13px, numbers right-aligned, unit inside on the
-right in `--faint`. Focus: `--accent` border. Error: `--critical` border and one line below saying what to
-change ("Price must be a multiple of $0.005").
+Square-ish, like a drawing. The theme has no larger radius: `rounded-lg` and up generate nothing, and the
+token test rejects them (§10.2).
 
-Tables: head 32px, caption-style labels, 1px `--line` under the head; rows 36px (dense 32px), 1px
-`--hair` between rows; numbers right-aligned in mono; text left in sans; first column flush with the
-section rule. Hover = `--panel`. A clickable row also has a real link in its first cell. Colour lands on the
-semantic cell only, never on a whole row. Order books list individual orders (each is takeable by id),
-asks ascending, bids descending, best price nearest the spread line.
-
-## 6 · Status chips
-
-Chip = 20px, mono 11px uppercase `.06em`, 1px border, 2px radius, transparent ground (solid variant:
-tone ground, `--bg` text). Dashed border = provisional or waiting on someone.
-
-**Series state** (derived from chain time, the book and oracle reports — `lib/seriesState.ts`)
-
-| State | When | Chip |
+| Token | Value | Use |
 |---|---|---|
-| Trading | now < start (primary orders; resale too) | accent outline |
-| Delivering | start ≤ now < end (resale orders still open) | accent solid |
-| Awaiting reports | now ≥ end, some unsettled seller has no report and the grace period runs | neutral dashed |
-| Settling | now ≥ end, every unsettled seller can be settled (report in, or grace over) | accent dashed |
-| Finalized | every seller settled; holders redeem | ok solid |
-| Closed | ended without a primary trade; nothing to deliver or settle | ghost outline |
+| `rounded-xs` | 2 px | bars, heat cells, label plates, candle bodies, depth bars |
+| `rounded-sm` | 4 px | panels (day and night: `PANEL`, `NIGHT_PANEL`), insets, code blocks, segmented items, the index board |
+| `rounded-md` | 6 px | controls: buttons, inputs, selects, the segmented well, menus, toasts |
+| `rounded-full` | — | only status dots and map symbols |
 
-**ProviderStatus**: None `Not registered` ghost · Provisional neutral dashed · Qualified ok outline ·
-Deranked critical outline · Suspended critical solid.
+Figure frames and the hero board are square-cornered in spirit: their edition line sits in corner brackets
+(`Provenance`), the board on the map gets a neatline. No pills: a word in a rounded box is not how Atlas
+shows status.
 
-**SliceState**: Intake · Attested · KYB cleared · Consent precheck neutral outline · Listed accent outline ·
-Matched · Consent requested · Consented · Executed accent dashed · Settled ok outline · Printed ok solid ·
-Rejected · Refused · Failed execution critical outline · Withdrawn · Expired ghost outline · Refunded
-neutral solid.
+### 2.6 Borders and rules
 
-**IndexFlags**: Sufficient ok outline · Released accent outline · Outlier hold critical outline · Carried
-neutral outline · No trades ghost outline · Low n · Few pairs · Pair / Contributor / Buyer concentration
-neutral dashed. Flags render in bit order; the description is the chip's `title`.
+- **Sheet rule**: 1 px ink (`border-fg`) across the content column at the top of every sheet.
+- **Hairlines**: 1 px `rule` between rows, around day panels and between stat cells.
+- **Control edges**: 1 px `edge` (3:1) on inputs and secondary buttons; `down` when invalid.
+- **Night panels**: 1 px `night-line` around, `rule` inside.
+- **Focus**: 2 px `focus` outline, 2 px offset, on every focusable element (atlas.css sets it globally); inside
+  a segmented control the ring sits inset (`outline-offset: -2px`).
+- **Dashed**: only for "provisional" (a carried index value, an approximate map position, the hour in
+  progress outline). Never decorative.
 
-**Transactions**: Pending accent dashed · Confirmed ok outline · Failed critical outline. **Orders**:
-Primary / Resale neutral outline; own orders add `YOURS` accent outline.
+### 2.7 Elevation
 
-## 7 · States
+Flat. One shadow exists: `shadow-pop`, for things that pop over the page (menus, popovers, toasts).
+Nothing on the page floats. The index board on the hero map is drawn as a **map inset**: its night panel
+plus a 1 px ink neatline 4 px outside it (`outline outline-1 outline-offset-[3px] outline-ink`), corner
+ticks, and its edges on the graticule; no drop shadow.
 
-| State | Treatment |
+The sticky header gains `bg-paper/90 backdrop-blur-sm` and a bottom hairline once the page has scrolled; that
+is the only blur in the app.
+
+### 2.8 Motion
+
+| Token | Duration | Easing | Use |
+|---|---|---|---|
+| micro | 120 ms | `ease-atlas` | hover and pressed colours |
+| ui | 200 ms | `ease-atlas` | menus, tabs, disclosure panels |
+| panel | 320 ms | `ease-atlas` | a figure that changed rolls its digits (`animate-tick`) |
+| reveal | 600 ms | `ease-atlas` | the Overview headline, once per load, word by word (`animate-rise`, 60 ms stagger) |
+| flow | 1.5 s loop | linear | dashes travelling along a flow (`animate-flow`: dash `1 5`, offset −30) |
+| ping | 2.4 s loop | `ease-atlas` | a provider delivering now (`animate-ping`) |
+| live | 2 s loop | ease-in-out | the live dot (`animate-live`) |
+
+`ease-atlas` = `cubic-bezier(0.22, 1, 0.36, 1)`; `ease-move` = `cubic-bezier(0.65, 0, 0.35, 1)` for things
+that travel. Only `transform`, `opacity` and `stroke-dashoffset` animate.
+
+What moves and why: flows of live providers only (prints of the current period, or delivering now:
+§2.2.1), pings (delivering now), the live dot (fresh chain data), a rolling figure (a value changed on a new
+block; never on first render), the TimeRail's now marker (it advances with chain time, without animation),
+the headline reveal (once). Nothing else: no parallax, no hover lifts, no shimmer, no spinners, no number
+counting up from zero. On the Demo snapshot nothing loops: the recording is still.
+
+**Reduced motion** (`prefers-reduced-motion: reduce`): atlas.css stops every CSS animation and transition
+globally; components use `motion-safe:` for loops; SMIL particles (`<animateMotion>`) and any JS-driven motion
+check `prefersReducedMotion()` from `tokens.ts` and are not rendered. The still state must carry the same
+information (the flows are still drawn, the delivering providers keep a static ring).
+
+---
+
+## 3 · Components
+
+All shared components keep their current exports and props, so pages keep compiling while they migrate; a
+prop may be added, never removed or renamed. "Atlas look" says what changes. Shared tests that assert
+behaviour stay green; tests that assert old classes or copy are updated by the owner (§10.1).
+
+### 3.1 Recipes (`components/atlas/classes.ts`)
+
+- `cx(...parts)` — join class names (no merging: put a `className` prop last).
+- `buttonClass(variant, size, block)` — `primary` (magenta, one per view), `ink` (strong second action: Sell,
+  Connect wallet), `secondary` (outline: Place ask, Copy, Retry, take buttons), `ghost` (menu items, quiet row
+  actions), `danger` (outline red text: Cancel, Revoke). Sizes `sm` 32 px, `md` 40 px, `lg` 52 px; every size
+  is 44 px below 768 px and on coarse pointers. Disabled buttons are `inset` with `fg-3` text **and** a visible
+  reason next to them (TxButton does this).
+- `FIELD`, `FIELD_NUMBER` — inputs and selects (40 px; 44 on phones and on touch screens, `pointer-coarse`;
+  `edge` border, red when `aria-invalid`, numbers right-aligned, 6 px corners).
+- `FIELD_LABEL` — a form field's label: sentence case, Funnel Sans 500, 14 px, `fg-2`, 6 px above the field.
+  Every `<label>` of every form uses it (AmountInput, TextField, SelectField, LotStepper, the register form).
+- `LABEL` — `type-label text-fg-3`: the label of a figure, a column, a chart or a sheet; never of a field.
+- `SEGMENT` + `SEGMENT_ITEM` — every segmented control (Window, Which series, Key lifetime, Backend, Which
+  slices, chart ranges, the ticket's tabs): an inset well of items, 36 px (44 on phones and touch). The
+  selected look comes from the ARIA state, so it cannot drift from what a screen reader hears: use
+  `aria-pressed` in a toggle group (`role="group"` with a name), `role="tab"` with `aria-selected` in a
+  `role="tablist"`, `role="radio"` with `aria-checked`, or a native radio inside the label (`has-checked`).
+  Selected: surface fill, 1 px `edge` border (3.28:1 on the inset by day, 3.13 at night), weight 600, `fg`;
+  the others `fg-2`. The focus ring sits inside the item. Arrow keys move between tabs in a tablist.
+- `TAB_LIST` + `TAB_ITEM` — underlined tabs that switch a whole panel (Quickstart's "Language"): the selected
+  tab has a 2 px `fg` underline and weight 600. Never magenta.
+- `PANEL` — day panel (4 px corners, hairline). `NIGHT_PANEL` — night panel (adds the `night` scope). `INSET`
+  — an inset well (4 px corners).
+
+### 3.2 The shell (shell team)
+
+**AppShell** (`AppShell.tsx`, export `AppShell`, `NAV`) — keep `NAV` (titles read it) and the landmarks: a
+`header`, one `nav` labelled "Main" visible at a time, `main#main` (tabIndex −1), the `footer`. The nav's link
+names are exactly the `NAV` labels (the demo-video director clicks them by exact name).
+
+- *Skip link*: "Skip to content", the first focusable element, visible on focus. The app runs under a
+  HashRouter, so `href="#main"` would navigate to a route called "main" (Not found): the link's `onClick`
+  calls `preventDefault()` and moves focus to `main#main`; it never sets the hash.
+- *Header* (sticky; 64 px, 56 px below 768; §2.4 sticky stack): lockup (link to `/`, label "Exchange of AI,
+  overview"); the main nav from 1024 px: Markets, Index, Provide, Use, Desk, Assurance, Network (Overview is
+  the lockup; from 1440 it also shows as the first item); then the account control (AccountControl, or
+  ViewAsControl on the Demo snapshot). Nav items: Funnel Sans 500 14 px `fg-2`; current: `fg` with a 2 px ink
+  underline 10 px below the text (`aria-current="page"` from NavLink). Below 1024: a Menu button opens a
+  sheet under the header with the nav (48 px rows, 17 px) and the chain-strip tools (NetworkStatus in its
+  full form, the selector, Faucet, Fast-forward).
+- *How the header fits* (measured with the real faces: at 390 the lockup, "Connect wallet" and a worded Menu
+  need 373 px of 350): below 768 the Menu button is icon-only (44 × 44, `aria-label="Menu"`, the three-bar
+  mark); the account button is at most 120 px wide, its name cut with an ellipsis and given in full as its
+  `title`; below 360 px the lockup drops to the mark (the link keeps its label). Nothing in the header wraps
+  or overflows at 320 px.
+- *Chain strip* (from 768; 36 px; a hairline under it): left, the **NetworkSelector** (compact select, the
+  label "Network") and **NetworkStatus**; right, SwitchNetworkButton, the Faucet and the **Fast-forward**
+  group (+1 h, +1 d). Its full line is about 1,000 px, so below 1280 NetworkStatus takes its short form
+  ("block 969 · 10:04 UTC", the full sentence as its `title` and in the menu), and the strip wraps to a second
+  row rather than overflow. The e2e journeys click the group named /Fast-forward/ at 1440: it is visible
+  there, never inside a menu.
+- *SnapshotBanner* under the strip (unchanged role `note`, label "Demo snapshot", sentence from
+  `snapshotBannerText`): an inset band with an ink dot, the label "Demo snapshot" (type-label) and the
+  sentence; the caption on a second line. It scrolls with the page.
+- *PageLoading* (App.tsx, while a route's chunk loads): keep the words "Loading the page…" and its
+  `aria-busy="true"` (the snapshot recorder waits for both to go); one caption line where the page will be,
+  no spinner.
+- Do: keep the header calm (no shadow, no pill). Don't: put magenta on the current nav item.
+
+**Footer** (`Footer.tsx`) — a night band, the last thing on every page:
+
+- the lockup (small) and one sentence: "Exchange of AI: a market for graded AI compute that we are building
+  on Avalanche."
+- the deployment line **quotes `MODE_TEXT[mode]`** (`lib/networkInfo.ts`) for the selected network's
+  deployment: "Single chain: every contract on this network, no ICM" / "T&E Compute L1 with C-Chain over ICM"
+  / "Two local chains standing in for C-Chain and the L1, linked by a mock ICM messenger". It writes no claim
+  of its own, so it can never claim an L1 on a single chain.
+- three link columns: Market (Markets, Index, Desk), Take part (Provide, Use, Assurance), Reference ("Index
+  and methodology" → `/index`, "Network and contracts" → `/network`). One link per route: RouteEffects
+  scrolls to the top on every navigation, so two links to `/index` would land in the same place. On phones
+  the columns stack and every link is a 44 px row.
+- the chain line through NetworkStatus (`footer` variant): "Reading chain {id}…" while the head is unknown
+  (keep these exact words: the snapshot recorder and the e2e helpers wait for them to disappear), then "chain
+  31337 · block 969 · chain time 5 Dec 2026 10:04 UTC", or "the RPC at … is not answering";
+- the disclosures, unchanged sentences: "{network} is a test network …; tUSDC and every balance here are test
+  tokens with no value." and the activity disclosure followed by "Demo account names are fictional."
+- **Removed**: the theme switch (Atlas has one light theme; `lib/theme.ts` and its test stay), world clocks,
+  the giant wordmark.
+
+**Logo** (`Logo({ title })`) — the open mark (bars 9 / 16 / 11) and the wordmark "exchangeof.ai" set live in
+Funnel Display 600 19 px (17 px on phones), ".ai" in `fg-3`; `role="img"` with `aria-label={title}`. No
+outlined SVG text (it cannot follow the fonts). A `markOnly` prop (added) draws the mark alone (below 360 px).
+
+**NetworkSelector**, **AccountControl**, **ViewAsControl / ViewAsPrompt**, **Wallet** (`WalletButtons`,
+`AddNetworkButton`, `TestFunds`, `SwitchNetworkButton`, `browserWallets`, `shortNetworkName`, `chainOf`),
+**FastForward**, **FaucetButton** — behaviour unchanged. Keep: `data-testid="account-menu"` on the account
+button; the menu roles (`menu`, `menuitem`, `menuitemradio` whose name starts with the account name), groups
+named after the role groups and "Browser wallet"; arrow keys, Home and End; "Act as…", "Connect wallet",
+"View as…", "Stop viewing as …"; the label "Network" on the selector. Atlas look: menus are `PANEL` +
+`shadow-pop`, 8 px padding, 40 px items (44 on phones) with the meta (`#13 · buyer`) in mono 11 px `fg-3`;
+the account button is `ink` when nothing is connected, `secondary` with a StatusDot when connected.
+**The account button's text** is two elements: a prefix in `type-label` ("Demo ·" when acting as a demo
+account, "View ·" when viewing as one on the snapshot; uppercase by CSS, so `innerText` reads "VIEW ·", which
+the snapshot recorder waits for) and the account name in its own element whose text is exactly the name
+(`getByTestId('account-menu').getByText(name, { exact: true })` must find it, visible, at 390 px too: an
+ellipsis and a `title` are allowed, `display: none` is not).
+
+**Page** and **PageHeader** (new, `components/Page.tsx`) — the frame of every page:
+
+```ts
+Page({ children, wide? }): the column (max-w-page, gutters, 40 px top padding, 96 px bottom)
+PageHeader({ kicker, title, lede?, glossary?: GlossaryKey[], aside?, crumbs?: { to, label }[] })
+```
+
+`kicker` or `crumbs` in type-label (crumbs keep `nav aria-label="Breadcrumb"`), the h1 in `text-h1`
+(balanced, at most 2 lines at 1440), the lede in `text-lede fg-2` (≤ 62 ch), the Glossary under it, and on
+the right (from 1024) `aside`: usually the page's provenance line.
+
+**Stat** (`Stat(props)`, `statCaption`) — label (type-label), value (`type-figure`, which never wraps and is
+never cut: no ellipsis inside a number, the cell grows or its unit moves under it; `size` `xl` → fig-xl,
+`l` → fig-l, `m` → fig-m; add `xl`), unit after the value in `text-ui fg-3`, note in caption `fg-2`,
+provenance caption in caption `fg-3`. No border of its own (StatStrip draws the rules). `tone`: `transacted`
+and `posted` now render ink (§2.2.7); `ok` → `fg`; `critical` → `down`; add `caution` and `live`.
+`value: null` keeps the Missing em dash with its reason; `Missing` uses `sr-only`, not the legacy
+`visually-hidden` class (Delta and IndexBoard render it).
+
+**StatusChip** (`StatusChip`, `ChipList`; chips from `lib/chips.ts`) — renders as a StatusDot (§3.3): the
+chip's tone maps to a dot (accent → ink filled, ok → ink filled, critical → `down`, neutral → `fg-3`, ghost →
+hollow `rule-2`), variant `dashed` → hollow dot (provisional), `solid` → filled; label in sentence case
+`text-ui`; the description stays the `title`. Shortfall-type flags (Low n, Few pairs, concentrations,
+Outlier and Drift hold) use `caution`. `lib/chips.ts` keeps its mappings; StatusChip owns the drawing.
+
+**DataTable** (`DataTable`, `Column`, `TableRow`, `syncScrollFocus`, `useFocusWhenScrolling`) — keep every
+prop, the `stack` / `stack2` / `scroll` phone layouts, `data-label`, the state rows ("Reading the chain…",
+error, empty) and `label` as the table's accessible name. Atlas look: head row in type-label `fg-3` with a 1 px
+`rule` under it; rows 40 px (`dense` 32 px) in `text-ui`, hairline `rule` between rows; numbers right-aligned
+in Funnel Sans tabular (not mono); keys, hashes and addresses mono; hover `inset`; the caption under the table
+in caption `fg-3`. A table inside a night panel takes the night roles automatically.
+
+**Sparkline** (`Sparkline`, `sparkSegments`) — 1.25 px `fg-3` stroke (`fg-2` on night), carried segments
+dashed, gaps open, the last point a 2.25 px dot in `live-mark` only when it is the current period (else
+`fg`). Keep `role="img"` and the summary.
+
+**TxButton** (`TxButton(props)`) — uses `buttonClass` (`primary` → primary, `secondary` → secondary,
+`danger` → danger; add `variant="ink"` for Sell); keeps "Confirm in wallet…", "Pending…", "Switch network in
+wallet…", the reason next to a disabled button (the snapshot's read-only sentence included), "Step 1 of 2 ·
+Approve tUSDC", `aria-busy` only while busy. The label stays exactly what the page passes ("Buy", "Approve and buy", …: the e2e journeys match
+them).
+
+**AmountInput**, **TextField**, **SelectField** — keep labels (`<label for>`), hints, errors
+(`aria-describedby`, `aria-invalid`), `inputMode`, the MAX button (rename its text to "Max"). `FIELD` /
+`FIELD_NUMBER` look; the unit inside the field on the right in `text-caption fg-3`; the error line in `down`
+with the word, the hint in `fg-3`.
+
+**Toast** (`ToastProvider`, `useToasts`, `ToastRegion`, `placeToast`, `autoDismisses`) — bottom right, 360 px,
+`PANEL` + `shadow-pop`; a StatusDot for the kind (pending: `live` pulsing; confirmed: `up`; failed: `down`;
+note: `fg-3`); full width above the bottom edge on phones. Keep the polite region and `role="alert"` for
+failures, the explorer link with ExternalMark.
+
+**States** (`Empty`, `ErrorState`, `Loading`, `Notice`) — §5. `Loading` keeps "Reading chain {id}…".
+
+**CodeBlock**, **CopyButton** (`copyText`, `copyLabel`) — code blocks are night insets (`night bg-night-3
+rounded-md`), `text-code`, horizontal scroll inside the block (`overflow-x-auto`, focusable while it
+overflows), the label in type-label and the Copy button (secondary sm) in the head row. Keep "Copied" and
+"Select and copy", and `aria-label="Copy {what}"`.
+
+**Glossary** (`Glossary({ terms })`) — a definition list labelled "Terms on this page": terms in type-label
+`fg`, meanings in caption `fg-2`, laid out in 2–4 columns with hairlines between; on phones a `<details>`
+"Terms on this page" (closed) whose content stays in the DOM.
+
+**ConnectPrompt**, **ServiceNotice** (`serviceNoticeLabel`), **ProtocolGate**, **ActivityNote**, **Value**
+(`Missing`, `Price`, `Account`) — behaviour and words unchanged; Atlas looks in §5. `ActivityNote`: a StatusDot
+(hollow, `fg-3`) + the label "Demo activity" (type-label) + the sentence in caption. `Price` renders ink
+`text-fig-s`/inherit (no posted/transacted colours).
+
+**NetworkStatus** (new, `components/NetworkStatus.tsx`, shell) — one line used by the chain strip, the phone
+menu and the footer:
+
+```ts
+NetworkStatus({ chainId, variant?: 'strip' | 'footer' | 'menu' })
+```
+
+reads `useHead`, `useProtocol`, `useGatewayStatus`, `useKeeperService`, `isSnapshotChain`. A StatusDot: live
+(magenta, `animate-live`) while blocks arrive; ink "recorded" on the snapshot (nothing pulses there); `down`
+"not answering" when the RPC fails; then the words. Chain time only (`useHead().data.now`), labelled "chain
+time". `strip` below 1280 shows the short form ("block 969 · 10:04 UTC") with the full sentence as its
+`title`; `menu` and `footer` always show the full sentence ("Local devnet · block 969 · 5 Dec 2026 10:04 UTC
+chain time · gateway up · keeper up"); on the snapshot the network name says Avalanche and the block is the
+recorded one.
+
+### 3.3 Atlas primitives (`components/atlas/`, visuals team)
+
+Presentational: props in, no chain reads. Each has `className?`, works on day and night grounds through
+roles, meets §6 and §7, and has a test of its geometry or its accessible text.
+
+**StatusDot** — `{ tone: 'live' | 'ink' | 'muted' | 'up' | 'down' | 'caution'; label: ReactNode; hollow?;
+pulse?; title?; size?: 'sm' | 'md' }`. A 6 px dot (8 px `md`) and the word, `gap-1.5`, `whitespace-nowrap`.
+Status is never a dot alone.
+
+**Delta** — `{ value: number | null; digits?: number; size?; className? }` (percent). Uses `deltaParts`: an
+SVG triangle (`Tri`, aria-hidden), the signed text, `text-up`/`text-down`/`text-fg-3`; screen readers hear
+`words` ("up 0.31%"). `null` → Missing ("no earlier value").
+
+**Icons** — `Arrow` (→ for links and CTAs), `ExternalMark` (↗), `Tri` (▲▼), `Mark` (the three bars),
+`Symbol` (`'dc' | 'local' | 'buyer' | 'desk' | 'lp' | 'feed'`, the map and role symbols): SVG,
+`currentColor`, 1 em, aria-hidden. A link that ends with an arrow wraps its last word and the arrow in one
+`whitespace-nowrap` span (`<LinkArrow>` helper) so the arrow never ends up alone on a line.
+
+**SheetHeader** — `{ sheet: number; label: string; title: ReactNode; id: string; dek?; aside?; level?: 2 | 3 }`.
+The 1 px ink rule, then "Sheet 2 · Market" (type-label `fg-3`), the title (`text-h2` display, `id` for the
+section's `aria-labelledby`), the dek (`text-lede fg-2`, ≤ 60 ch) and the aside (caption `fg-3`, right-aligned
+from 1024: provenance or a link). Every top-level section of every page opens with one; numbering restarts on
+each page.
+
+**StatStrip** — `{ children: Stat[]; lead?: boolean; label?: string }`. A row of cells between two hairlines,
+1 px rules between cells; with `lead`, the first cell spans two columns (pass `size="xl"` to it) and the rest
+share the remaining width. 1440: lead + up to 5; 1024: lead + 4 then wrap; phone: lead full width, then 2 per
+row. Never five equal cells.
+
+**IndexBoard** — the Compute Price Index as a night instrument:
+
+```ts
+IndexBoard({ rows: BoardRow[]; title?: string; caption: ReactNode; now?: string; footer?: ReactNode;
+  ports?: { row: number; side: 'l' | 'r' }[]; variant?: 'hero' | 'compact' | 'wide'; loading?: boolean })
+BoardRow = { label: string; name: string; href: string; value: string | null; unit: string; delta: number | null;
+  status: 'sufficient' | 'carried' | 'none'; note?: string; spark?: (number | null)[]; live?: boolean }
+```
+
+Header: "Compute Price Index" (type-label) + caption ("Official values · hourly"), a live dot and the chain
+time on the right. Rows 66 px (hero), 60 (compact), wide adds period, n, pairs and volume columns: status dot
+(filled = official value from a sufficient period, hollow = carried), key (mono 12) over name (caption
+`fg-3`), sparkline, value (`text-fig-m`) with Delta under it. Each row is a link to the key page; its name
+reads "DGT.G1.USE.D2, G1 Frontier US East D2 ZDR, $4.805 per M dTok, up 0.31%, sufficient". Footer: the dot
+legend and "Methodology" with Arrow. `ports` expose row centres for flows (hero). Missing values are em dashes
+with reasons, never `$0.000`.
+
+**DotMap**, **HeroMap**, **Locator** — the map (§4.1 has the layouts):
+
+```ts
+DotMap({ width, height, view: MapView; hubs?: Glow[]; glows?: Glow[]; masks?: Rect[]; children? })
+HeroMap({ providers: MapProvider[]; board: ReactNode; boardRows: string[] /* key labels, in board order */;
+  caption: ReactNode; variant?: 'auto' | 'desktop' | 'tablet' | 'phone' })
+MapProvider = { id: string; name: string; kind: 'dc' | 'local'; grade: number; key: string | null;
+  place: Place /* lib/geo.ts */; status: 'active' | 'at-risk' | 'idle'; delivering: boolean }
+Locator({ place: Place; label: string; sub?: string; width?: number })
+```
+
+- Land: precomputed dots (`assets/atlas/`, run-length encoded rows, ≤ 40 KB gzip for every map asset),
+  Mercator, the North Atlantic from 95° W to 35° E and 25° N to 66° N (US East, EU West and Türkiye). One SVG
+  `<path>` per dot tone, never one node per dot. Graticule every 10° as hairlines with degree labels on the
+  neatline (mono 11 `fg-3`); a scale bar ("1,000 km at 50° N"); "Mercator" in the caption.
+- Providers: square ink symbol for data centers, ink ring on paper for GPU or Mac at home; a magenta ping
+  ring when delivering now; a caution ring when at risk (deranked, suspended, under-collateralised); an
+  approximate position (hub centre) draws a dashed ring and its label ends with "approx.".
+- Labels: name (Funnel Sans 600 13) over a sub-line (mono 11 `fg-3`: "H100 · G2 · Frankfurt") on a **plate**
+  (paper fill, 4 × 2 px padding, `rounded-xs`, no transparency); placed by `placeLabels` (lib/geo.ts): no
+  label touches another label, a symbol, a flow, the board or the headline column; if no slot is free within
+  28 px, a leader line runs to a free slot; if none exists, the label drops its sub-line, then moves into the
+  numbered list (phone treatment).
+- Flows: one per provider whose key is on the board, a cubic curve from the symbol to the board port of that
+  key, 1.35 px `magenta-bright` dashed `1 5` over a 3.5 px halo at 18 %, `motion-safe:animate-flow`; two
+  particles per flow (SMIL) only when motion is allowed. Flows are routed around label plates (sample the path
+  as a polyline and test it against the plates; retry with the other control points).
+- Map text is never scaled: compute the projection for the rendered width (ResizeObserver) instead of
+  scaling a fixed viewBox, so 11 px stays 11 px.
+- Accessibility: the SVG is `role="img"` with a one-sentence summary ("Map of the providers: 5 in US East, 6
+  in EU West; their prints flow into the Compute Price Index"); the provider list is also a real list (§4.1).
+
+**CandleChart** — `{ candles: { t: number; o: number; h: number; l: number; c: number; v?: number }[];
+unit: string; reference?: { value: number; label: string }; ranges?: string[]; range?: string; onRange?;
+height?: number; now?: number; timeText: (t) => string; valueText: (v) => string; emptyText?: string }`. Drawn
+in a night panel. Up candles hollow (1.5 px `up` stroke), down candles filled `down` (both ≥ 6:1 on night-2);
+wick 1 px; body ≥ 1 px tall; width 60 % of the slot. Volume bars in the bottom 20 % in `night-line-3`. The
+reference (the key's official index value) is a dashed `fg-2` line with a plate at the right edge ("index
+$4.820"); the last price sits on a plate on the price axis. Default readout above the plot shows the latest
+candle; hover or arrow keys (the chart is focusable) move a crosshair and the readout shows that candle with
+its date ("4 Dec 08:00 UTC · O 4.780 H 4.790 L 4.780 C 4.780 · 17 lots"). Ticks: time every 6 or 24 h, at
+least 64 px apart; price 4–5 ticks on the right; a tick label under a plate is hidden. Empty: a centred plate
+"No prints in this range".
+
+**DepthChart** — `{ bids: { price: number; lots: number }[]; asks: …; unit: string; mid?: number | null;
+height?: number; priceText: (v) => string }`. Stepped cumulative areas: bids `up` stroke over `up-wash`, asks
+`down` over `down-wash`; the mid price is a dashed `fg-3` line labelled in the axis band ("mid $4.818"), and the
+spread is a dimension line between best bid and best ask ("spread $0.015"). No floating MID tag. One side empty:
+draw the other and say "No resting asks" in the empty half.
+
+**HourBars** — `{ bars: { t: number; value: number }[]; now: number; valueText; unit: string; height?: number }`.
+One bar per hour of chain time (`rounded-xs` top), `grade-2` fill; the hour in progress has a `live-mark`
+1.5 px outline over `live-wash`; the highest bar carries a value plate; x labels every 6 h (mono 11) with the
+day at midnight. Caption required (what one bar is).
+
+**StepLine** — `{ points: { t: number; value: number | null; carried?: boolean }[]; unit; valueText; timeText;
+height? }`: an index history as a step line (carried steps dashed, gaps open, the latest point marked), for
+the key page and the board's wide variant.
+
+**SettlementFlow** — the settlement of one finished series as a flow (desktop ≥ 1024) or as bars (below):
+
+```ts
+SettlementFlow({ title: string; buyers: { id: string; name: string; notional: number; lots: number }[];
+  sellers: { id: string; name: string; notional: number; deliveredBps: number; payout: number; sellerFee: number;
+    refund: number; imbalance: number; slashed: number; cover: number }[];
+  links: { buyer: string; seller: string; notional: number }[]; moneyText: (v: number) => string })
+```
+
+Columns "Paid into escrow" (buyers), "Delivered, as metered" (sellers), "Where the money went" (paid to
+sellers after the fee; back to buyers). Delivered ribbons `line-2`, the undelivered part a `caution-mark`
+hatch over `caution-wash`, the imbalance from collateral solid `caution-mark`, Assurance Fund cover dashed
+`caution`; seller labels say "82.00 % delivered · 18 % short" in `caution`. Totals in `text-fig-l` ink. No
+magenta. `role="img"` with the full sentence of the flow (who paid what, who delivered what, what went back).
+
+**KeyDecoder** — `{ ticker: string; as?: 'h1' | 'p' | 'span'; size?: 'xl' | 'md'; annotate?: boolean }`, and
+`KeyText({ text })` for keys inside tables and prose (wraps only at dots, no annotations). A
+series ticker or key (parsed with `parseTicker` / `parseKeyLabel` from the SDK) set in mono, each segment
+annotated like a dimension on a drawing: a bracket under it and its meaning ("Graded throughput", "G1
+Frontier", "US East hub", "Zero data retention", "One-hour window", "5 Dec, 11:00–12:00 UTC") on two
+alternating rows, measured so that no two meanings overlap (else they fall back to the list). The text of the
+element is the plain ticker (so an h1's name is the ticker); the annotations are aria-hidden and a visually
+hidden sentence gives the decoded terms. Wraps only at dots (§6.5). Below 640: no brackets; the ticker wraps
+at dots and a two-column list of segment → meaning follows.
+
+**TimeRail** — `{ stations: { key: string; label: string; at: number; until?: number; detail?: ReactNode }[];
+now: number; timeText: (t) => string; variant?: 'full' | 'compact' | 'vertical'; label: string }`. A route:
+4 px line, the past part `fg`, the future part `rule-2`; stations as 14 px rings (passed: filled ring); phase
+labels above (type-label), times below (mono 11); gaps longer than 6 h drawn as a break (two slanted ticks).
+"Now" is a 1.5 px `live-mark` line with a dot and a plate "Now · 10:04 UTC" in `live`; the plate flips side
+near the ends and drops below the line rather than touch a phase label. `compact` is one line (the series
+header); `vertical` is the phone layout (stations stacked, now as a row between them). Semantics: an ordered
+list labelled `label`, the current station `aria-current="step"`, the SVG aria-hidden. Time is chain time.
+
+**LotTicket** — the pieces of a lot-based ticket, composed by the trading team's `Ticket.tsx`:
+`LotStepper({ id, label = 'Lots', value, onChange, min, max?, error?, hint?, unitText })` — a text input with
+`inputMode="numeric"` and the exact label "Lots", a − and a + button ("One lot fewer", "One lot more", 44 px)
+and "Max"; `TicketSummary({ rows: { label, value, note?, strong? }[] })` — a definition list, figures
+right-aligned, the total row `text-fig-l` above a hairline; `TicketNote` — caption lines (balance after,
+allowance, collateral).
+
+**Book parts** — `DepthBar({ side: 'bid' | 'ask'; share: number })` (a bar behind a row, `up-wash` or
+`down-wash`, from the price side, width = share of the deepest level) and `SidePrice({ side; children })` (the
+price in `up` or `down` with a visually hidden "bid" or "ask"). The trading team builds the order book rows
+with them.
+
+**LabelPlate**, **Figure** — `LabelPlate` draws text on a solid backing inside SVG (measure with
+`getComputedTextLength`, pad 4 × 2, `rounded-xs`, paper or `surface` fill). `Figure({ label, title, caption,
+provenance, children })`: the frame of every chart — label (type-label), title (`text-h3`), the chart, a
+caption that says what the chart shows (required) and the provenance line.
+
+**RollingFigure** — `{ value: string; className? }`: renders the value; when it changes after mount, the
+changed characters roll in (`animate-tick`, 320 ms); nothing rolls on first render or under reduced motion.
+
+### 3.4 Patterns
+
+- **Sheet**: `<section aria-labelledby>` + SheetHeader + content. One per top-level section.
+- **Night panel**: `NIGHT_PANEL` with 20–24 px padding; its own header row (type-label + caption + optional
+  controls on the right); content uses roles.
+- **Provenance line**: `provenanceText(...)` from `lib/format.ts` in caption `fg-3`; on the Overview map and in
+  figure frames it sits in corner brackets (four 8 px L-shaped hairlines), like a map's edition line.
+- **Legend**: symbol + word, `text-caption fg-2`, inline under the thing it explains.
+- **Disclosure**: `<details>` with a `summary` in `text-ui fg` and a chevron (SVG); content `fg-2`.
+- **Forms**: a `PANEL` with 24 px padding, fields in a 2-column grid from 768, the primary action at the
+  bottom left, the reason or the step count next to it.
+
+### 3.5 Do and don't
+
+| Do | Don't |
 |---|---|
-| Loading | Layout renders at once; values show `—` in `--ghost`; caption `Reading chain 31337…`. No spinner, no shimmer |
-| Empty | 1px dashed `--line` box: uppercase label (`NO SERIES LISTED`) + one sentence on what fills it and who does it ("The keeper lists hourly series; ops can list more") |
-| Error | 2px `--critical` left rule: label (`COULD NOT READ THE ORDER BOOK`) + first line of the error + `Retry` |
-| Not deployed | full-width notice in place of the page: "Not deployed on Avalanche Fuji (43113)", what to run, buttons to switch to networks that have a deployment |
-| Service not here | a dashed box in place of the part (`ServiceNotice`): what the part does, that it runs with the local stack, `pnpm dev`; `Check again` when a configured service does not answer. Not an error: no red |
-| Stale deployment / RPC down | same notice: names the RPC URL, the missing code, and the fix (`pnpm dev`) |
-| Wallet | not connected → ticket shows `Connect a wallet` (or, on the local devnet, `Act as…` demo accounts); on Fuji the connect prompts offer the browser wallets, `Add Avalanche Fuji` and the faucets; wrong chain → `Switch to Fuji` in the header and the account menu (a transaction also asks the wallet to switch first) |
-| Pending transaction | button `Confirm in wallet…` then `Pending…`; toast with hash and explorer link; multi-step plans say `Step 1 of 2 · Approve tUSDC` |
-| Confirmed | toast `Confirmed in block 1,207`, data refetches from the new block |
-| Failed | toast in `--critical` with the decoded reason in plain words ("Trading in this series has closed (TradingClosed)") and the raw first line under `Details` |
+| Use roles (`text-fg-2`, `border-edge`) so a part works on day and night | Hard-code `#5A6A71` or `text-ink-3` inside something that can sit in a night panel |
+| One magenta button per view, the main action | Magenta for links, tabs, the selected row, a shortfall or a heading |
+| A StatusDot with a word for every status | A coloured pill, or a dot with no word |
+| A Delta (triangle + sign + words) for every change | Green or red text alone |
+| Caution for shortfall and at risk | Red for a shortfall (red is down and failure) |
+| SheetHeader for each top-level section, Figure with a caption for each chart | A row of equal white cards with a chart in each |
+| Em dash with a reason for a missing value | `$0.000`, `NaN`, an empty cell |
+| Plates under every label on the map and on charts | Text straight on dots, lines or flows |
+| Keep labels, button words and table names of §4.11 | Rename "Lots", "Buy", "Trade ticket" or the Fast-forward group |
+| Chain time from `lib/clock.ts` | `new Date()` for anything shown |
+
+---
+
+## 4 · Pages
+
+Every page: `Page` + `PageHeader` (h1, one per page) + sheets. Data comes from the hooks named below; no page
+fetches on its own. Every page keeps every form, transaction, table, disclosure and hint it has today; the
+lists of names to keep are in §4.11.
+
+### 4.1 Overview `/` (overview group)
+
+*Hero (no sheet label).* Data: `useProviders` (with `hardware` from the metadata, §10.1), `useIndexTiles`,
+`useHead`, `useGatewayProviders` (which nodes are connected: the pings).
+
+- Desktop (≥ 1024): the map full-bleed behind the first screen (about 760 px tall at 1440). The text column
+  over its north-west part, where the land dots are masked away: kicker (type-label "Exchange of AI · a market
+  for AI compute on Avalanche"), the headline in `text-hero` (two lines at 1440: "Compute from anywhere.
+  Priced in one place."), the lede (three lines), the CTAs — "Buy compute" (primary, `/markets`), "Sell your
+  GPU's capacity" (secondary, `/provide`), "Read the index" (a link with Arrow, `/index`) — and the
+  network note (the current sentence: local devnet / Demo snapshot / test network). The IndexBoard (`hero`
+  variant, `shadow-instrument`) sits in the Atlantic at a graticule-aligned position; flows from providers end
+  at its ports (US East from the left, EU West and Türkiye from the right). Bottom left: the provenance in
+  corner brackets ("Chain 31337 · block 969 · 5 Dec 2026 10:04 UTC · providers at the cities in their
+  metadata; approx. where only the hub is known · Mercator"); bottom: legend (■ data center, ○ GPU or Mac at
+  home, dotted line: prints flowing into the index) and the scale bar.
+- Tablet (768–1023): headline block on paper first; the map below it, full width, 440 px tall, with labels
+  and flows ending at the bottom edge; the board below the map as a full-width night panel.
+- Phone (< 768): headline (44 px), lede, CTAs full width (52 px), the network note; then **the hub map**: a
+  350 × 240 crop with both hubs, providers as numbered markers (1…n, on plates), no name labels, no flows;
+  under it the numbered list (symbol, name, city, grade, StatusDot "delivering now" / "idle"); then the board
+  (`compact`).
+- States: loading — the map draws at once (static land), the provider layer and the board rows show em dashes
+  and "Reading chain {id}…"; error — ErrorState in the board's place; not deployed — ProtocolGate's notice in
+  place of the board and the providers (the land stays); snapshot — frozen chain time.
+
+*Sheet 1 · Market.* Data: `useMarket`, `useFund`, `useProviders`, `useTokenSymbol`, plus the overview loaders
+(`lib/overview.ts`): prints by hour and the busiest book.
+- StatStrip with a lead: Notional traded (lead, n trades), Open interest (lots, escrow), Series listed
+  (open), Providers (qualified of all; data center · local), Assurance Fund.
+- ActivityNote right under the strip (a test checks it comes after the fund figure).
+- Two figures side by side (stacked below 1024), each with a caption: **Prints by hour** (HourBars: notional
+  per hour of chain time over the last 24 h, the hour in progress outlined) and **Busiest book now**
+  (DepthChart of the open series with the most resting lots, a link "Open series #n" with Arrow).
+- Provenance line.
+
+*Sheet 2 · Delivery.* SettlementFlow of the latest finalized series with a shortfall (else the latest
+finalized series): `useMarket` to pick it, `useSeriesDetail` for its sellers and trades. The dek states the
+real numbers. No finalized series yet → Empty "Nothing has settled yet" with what fills it.
+
+*Sheet 3 · How it works* (night band). TimeRail (`full`; `vertical` on phones) of one real series — the
+soonest series in trading with a print — with the stations Register (its seller's `registeredAt`), Trade
+(until start), Deliver (start–end), Report (end + report grace), Settle; each with two lines of text (the
+current STEPS copy, tightened) and a mono detail line ("600,000 dTok per lot").
+
+*Sheet 4 · Start here.* The role table (DataTable "Where to start": role with its map Symbol, what you do,
+page link with Arrow, Act as / View as button on demo chains) beside a night code card "Call it like OpenAI"
+(`quickstart()` from `lib/use.ts` with the configured gateway; a placeholder `https://<your-gateway>/v1` where
+the build has none: never 127.0.0.1 off the local devnet).
+
+### 4.2 Markets `/markets` (trading group)
+
+PageHeader: kicker "Markets", h1 "Series", lede, Glossary (dgt, lot, price, primary). Data: `useMarket`,
+`useTokenSymbol`.
+
+- Filter bar (sticky under the header from 1024): Key (select labelled "Key"), Window (segmented "Window": All
+  H D W M Q), Which series (segmented: Open / All). `filterRows` semantics unchanged.
+- ActivityNote, then the series as a **timetable**: rows grouped by delivery start under group rows ("Delivering
+  now" with a live dot; "Starts 11:00 UTC · in 55 min"; "Settling"; "Finalized"); columns: ticker (mono link),
+  window, start, end, best bid (`up`), best ask (`down`), last print (ink, Delta against the previous print
+  when known), volume (lots · $), state (StatusDot). Dense: 40 px rows.
+- Phone: `stack2` blocks — ticker (wraps at dots) with its state dot, then start, bid, ask, last, volume in two
+  columns.
+- States: DataTable's reading row; ErrorState "Could not read the series" + Retry; Empty "No series listed"
+  (who lists them) or "No series match" with "show all N"; ProtocolGate.
+
+### 4.3 Series `/series/:id` (trading group)
+
+Data: `useSeriesDetail`, `useNames`, `useTokenSymbol`, `useChainNow`, `useGatewayDelivery` and
+`useGatewayStatus` (settlement), the key's prints for candles (`lib/candles.ts`, new).
+
+- *Header (compressed: the Buy button must be above the fold at 1440 × 900).* Breadcrumb "Markets / Series
+  #34"; KeyDecoder as the h1 (`xl`, annotated) with the phase StatusDot and the countdown ("primary closes in
+  55 min", chain time) on its right; TimeRail `compact`: Trading until start · Delivery start–end · Reports by
+  end + grace · Settlement, now marked. Terms in one caption line (lot = dTPM = dTok, tick, min order).
+- *StatStrip* (one line): Last print (lead, Delta), Best bid (`up`), Best ask (`down`), Spread, Volume, Open
+  interest.
+- *Body, ≥ 1280*: left 8 columns — the price chart (night panel, CandleChart of the key's prints, ranges 24H
+  / 3D / 1W, reference = official index value; caption) and below it the order book (night panel) beside the
+  DepthChart; right 4 columns — the **ticket** (`PANEL`, sticky under the header), region "Trade ticket".
+  1024–1279: the same with a 7 / 5 split. 768–1023: ticket first, full width, then book and depth side by
+  side, then the chart. Phone: ticket first (buying is the job), then book, depth, chart, trades, settlement.
+- *Ticket*: tabs Buy / Sell / Place ask / Place bid (`role="tab"` in a tablist "Ticket"); the order select
+  ("Ask" / "Bid"); Source radios (legend "Source"); Price (AmountInput "Price"); **LotStepper** "Lots" with
+  "of 6" and Max; the dTok equivalent ("= 600,000 dTok for 11:00–12:00 UTC"); TicketSummary: Notional, Fillable
+  now, Buyer fee 6.00 %, Total (max cost) — or Locked total / You receive / Seller fee at settlement /
+  exposure / collateral rows as today; the primary band caption ("Primary prices: at least $…"); TicketNote:
+  balance, balance after, allowance, units held; the TxButton (primary for Buy, ink for Sell, secondary for
+  Place ask / Place bid), labels exactly as today. Wallet states as today (connect, act as Indie developer or
+  Brightwater DC, View as on the snapshot, wallet on another chain).
+- *Order book*: asks above the spread line (best nearest), bids below; per row: side word in the first column
+  head ("Asks" / "Bids"), id, SidePrice, lots (with "2 of 6" when the maker's collateral covers less, in
+  caution), source word, maker (name, "you" mark), action (Buy / Sell secondary sm with the full aria-label,
+  or Cancel `danger` for own orders); DepthBar behind each row; the spread line ("spread $0.015 · 12 lots
+  offered · 4 lots bid · $/M dTok"). Tables keep the names "Asks" and "Bids" and the visually hidden "Action"
+  head. A sparse book stays compact: no tall empty panel.
+- *Recent trades* (DataTable "Recent trades"), *Settlement* (StatStrip of the book's settlement figures,
+  sellers table "Sellers" with Settle actions, the provisional gateway measurement, the holder line with
+  "Redeem N lots"), and **What settlement would pay** (new, `lib/scenarios.ts`): payout to sellers and back to
+  holders at 100 %, 80 % and 0 % delivery from the contract's imbalance rule, as split bars (ink delivered,
+  caution short) with the formula in a caption.
+- States: no such series (Empty), not found on this chain (Empty), error (ErrorState + Retry), loading (h1
+  "Series #34" + "Reading chain {id}…"), paused (banner, role status, "Paused"), snapshot (read-only reasons).
+
+### 4.4 Index `/index` and `/index/:label` (index-network group)
+
+Index — PageHeader "Compute Price Index" (lede = `LEDE`, glossary print, vwap, sample, carried). Data:
+`useIndexKeys`.
+- Sheet 1 · Keys: IndexBoard `wide` (or KeysTable restyled to it; keep the table name "Index keys"): official
+  value, its period and age, n, pairs, volume, the latest period's flags as StatusDots, StepLine sparkline; each
+  row links to its key page.
+- Sheet 2 · Current period: ProvisionalTable ("Current period, provisional").
+- Sheet 3 · Methodology: the thresholds as a ruled list with their numbers; the flag legend as StatusDots.
+- Sheet 4 · Feeds: FeedsTable ("Feeds") and the Solidity reader (CodeBlock).
+
+Key page — breadcrumb "Index / DGT.G2.EUW.D2"; h1 KeyDecoder of the key (`md`); StatStrip: Official value
+(lead), Latest period (with its flags), This period so far. Sheet History: StepLine (carried dashed, gaps open)
+and the "Published points" table (scroll on phones; runs of empty periods folded). Sheet Current period ·
+provisional (kv). Sheet Excluded prints ("Excluded prints"). Sheet Feed (address with CopyButton and explorer
+link, description, decimals, latestRoundData or "reverts NoData()", the reader). States as today (No such
+key, error, loading, no feed, no official value yet in words).
+
+### 4.5 Network `/network` (index-network group)
+
+PageHeader "Chain and contracts"; the lede follows the deployment mode (no L1 claim on a single chain). Data:
+`useProtocol`, `useNetworkLive`, `CHAINS`, `rpcUrlOf`, `MODE_TEXT`, `contractRows`, `feedRows`, `L1_FACTS`,
+`PRECOMPILES`, `useKeeperTime`, `useKeeperStatus`. Works without a market deployment.
+- Sheet 1 · Chain: two key-value columns (network, chain id, RPC, explorer, block, chain time; deployment mode,
+  deployed, deployer, index period, add to wallet) and a **deployment diagram** drawn from the record: one
+  chain box for `single`; L1 box and C-Chain box joined by an ICM line for `l1` (exchange, escrow and
+  settlement on the L1; USDC and the feeds on C-Chain, as SPEC states), two local chains for
+  `multichain-local`.
+- Sheet 2 · Contracts ("Contracts": name, role, address with copy and explorer, code StatusDot).
+- Sheet 3 · Index feeds ("Index feeds"). Sheet 4 · T&E Compute L1 (L1Panel: precompiles "Precompiles", add
+  network). Sheet 5 · ICM (IcmPanel; "Single chain: no ICM" stays). Sheet 6 · Local devnet (DevnetPanel with
+  the "Fast-forward chain time" group), local chains only.
+- Phone: key-value lists stack (label over value); addresses wrap anywhere, each with its copy button.
+
+### 4.6 Provide `/provide` (provide-use group)
+
+PageHeader "Sell graded throughput" (lede and glossary as today). Data: `useProviderConsole`,
+`useTokenSymbol`, the gateway hooks (`useGatewayProviders`, `measurementOf`).
+- Sheet 1 · Registry — left: the record (status StatusDot and what it means, grade, class, track, what it may
+  sell, history) or the RegisterForm (`PANEL`, region "Register as a provider"); right (from 1024): **your
+  node on the map**, a Locator of where the Hardware field (or the record's metadata) places the node, updated
+  as the form is filled in ("Lisbon · EU West hub", "approx." when only the hub is known).
+- Sheet 2 · Collateral (StatStrip: deposited, required, open notional, default exposure, free; the rule in a
+  caption; Deposit and Withdraw forms; the "to fill your asks" status line in caution when short).
+- Sheet 3 · Your asks ("Your asks"), Sheet 4 · Positions ("Your positions": outcome per series, delivered %
+  in caution when short, Settle).
+- Sheet 5 · Node (backend segmented "Backend", the three CodeBlocks), Sheet 6 · Gateway measurement ("Your
+  connected nodes", "Your seats in delivery") when an account is connected.
+- Phone: the locator moves under the record or form (full width, 200 px tall); forms one column with full-width
+  buttons; StatStrip lead (Free) then two per row; asks and positions as `stack2` blocks with their actions;
+  code blocks scroll inside their box.
+- States: not connected (ConnectPrompt: Lisbon Homelab, Brightwater DC), reading, error, not registered (form),
+  registered, snapshot (View as), wallet on another chain.
+
+### 4.7 Use `/use` (provide-use group)
+
+PageHeader "Your capacity". Data: `useHoldings`, `useNames`, `useTokenSymbol`, `useHeldKey`, `keyBinding`,
+`checkApiKey`, `useGatewayUsage`, `useGatewayModels`, `quickstart`.
+- Sheet 1 · Holdings ("Holdings" table in the order the holder needs it; the fold row with "Show them";
+  "Redeem" per row; "nothing to redeem").
+- Sheet 2 · API key (left, `PANEL`: lifetimes "Key lifetime", "Sign an API key", the key shown once as one text
+  node `tne_…`, "Copy key", "Revoke keys", "Or use a key you saved") beside Quickstart (right, night code card;
+  tabs "Language": curl, OpenAI SDK · JS, OpenAI SDK · Python).
+- Sheet 3 · Try it (night console: Model, Series, Prompt, Send; the streamed answer; "served by …", "metered
+  … dTok" line). Sheet 4 · Usage ("Entitlements", "Usage per series", "Recent requests").
+- Not connected: Holdings shows ConnectPrompt (Indie developer, Atlas Robotics) and Quickstart stays.
+  ServiceNotice wherever the gateway is not part of the build or not running.
+- Phone: holdings as blocks (ticker wrapping at dots, state dot, units, window, what the holder can do now, a
+  full-width Redeem); the API key panel before Quickstart; the key wraps anywhere (`break-code`) with Copy key
+  under it; the Try it console full width with the answer in a scrolling box; usage tables stack.
+
+### 4.8 Desk `/desk` and `/desk/:id` (desk-assurance group)
+
+Desk — PageHeader "Commitment slices" (glossary slice, ptu, corridor, consent). Data: `useDesk`, `useNames`,
+`useTokenSymbol`.
+- Paused banner; ConnectPrompt (Corporate holder, Fjord Health, the consent desk) when not connected.
+- Sheet 1 · Slices ("Slices"; segmented "Which slices": All / Open; "Show N older"; the hidden-intake note).
+- Held for you (when claimable): "Payments held for you" with Claim.
+- Sheet 2 · Open a slice (IntakePanel "Open a slice") beside Desk rules and KYB ("KYB").
+
+Phone: slices as blocks (instrument, state dot, face, ask, hub); intake and KYB forms one column under the
+list; the slice page puts Actions right after the StatStrip (what the account can do now comes first), then
+lifecycle (vertical), corridor, consent.
+
+Slice — breadcrumb "Desk / Slice #3"; h1 "Slice #3" with its state StatusDot; terms line; StatStrip: Face value,
+Ask, Escrow, Bond, Slice index. Sheet Lifecycle: the main path as a route line (states as stations, entry times
+and actors, exits below; "Lifecycle" and "Exits taken" lists); the authority-changed banner in caution; Sheet
+Price corridor (CorridorBar: floor to ceiling band, the ask marker, outside the corridor in caution) beside
+Consent (kv; "Simulated" StatusDot on the local devnet); Sheet Actions (SliceActions by role; every action
+keeps its label: "Sign as the authority (simulated)", "Relay consent", "Relay execution", "Settle and print",
+"Execution evidence (text)" …).
+
+### 4.9 Assurance `/assurance` (desk-assurance group)
+
+PageHeader "Delivery Assurance Fund" (glossary imbalance, levy, cover, exit). Data: `useVault`, `useNames`,
+`useTokenSymbol`, `capText`.
+- StatStrip: Fund assets (lead), Shares (share price note), Levies received, Cover paid, Cap per claim.
+- Sheet 1 · Your share: YourShare (Deposit form "Deposit · tUSDC"; the exit region "Exit and withdraw":
+  "Request an exit" / "Request a new exit", the exit lines "Exit requested: your window opens …", "Your exit
+  window opens …", "Your exit window is open until …", Withdraw form and button) with a TimeRail of the exit
+  (requested → window opens → window closes, now marked; caution while it is about to close).
+- Sheet 2 · The cap (capText in mono, the explanation) beside Levies by source ("Levies by source").
+- Sheet 3 · Cover log ("Cover log").
+- Phone: StatStrip lead (Fund assets) then two per row; Your share first after the strip, its forms one column,
+  the exit TimeRail vertical; levies and cover log stack.
+
+### 4.10 Not found `*` (desk-assurance group)
+
+PageHeader kicker "Off the map", h1 "No page at this address"; one sentence; links "Overview" and "Markets"
+with Arrows (LinkArrow); a small DotMap crop with no providers as the illustration. `titleFor` keeps "Not
+found · Exchange of AI".
+
+### 4.11 Names to keep (the e2e journeys and the unit tests select by them)
+
+| Selector | Name or label | Where |
+|---|---|---|
+| region | "Trade ticket" | Series ticket |
+| tab | "Buy", "Place ask" (with "Sell", "Place bid") | Series ticket |
+| button | "Redeem", /^Show them$/, /copied/i, /^(Approve and buy\|Buy)$/, /^(Approve and place ask\|Place ask)$/, /^Sign (an )?API key$/, /^Send$/, /Faucet/, /^Register$/, /^(Approve and deposit\|Deposit)$/, /^Request (a new )?exit$/, /^Withdraw$/, "Sign as the authority (simulated)", "Relay consent", "Relay execution", /^Settle and print$/ | Use, Series, header, Provide, Assurance, Slice |
+| group | /Fast-forward/ with a button /1 h/ | the chain strip at 1440 |
+| combobox | "Series" (exact) | Use, Try it |
+| menuitem / menuitemradio | /Browser wallet/; "^{account name}" | the account menu |
+| test id | `account-menu` | the account button (the only test id) |
+| heading | level 1, on every page | PageHeader |
+| row | a table row containing the series ticker | Use, Holdings |
+| label | "Lots", "Price", "Ask" (exact); /^Withdraw/, /^Deposit/, /^Entity/, /Execution evidence/, "Name buyers see", "Model id" | Ticket, Provide, Assurance, Slice |
+| text | /served by/, /nothing to redeem/, /metered/, /^tne_…/ (the key as one text node), /^Your exit window opens /, /^Your exit window is open until /, /^Primary prices: at least \$/, /^Exit requested: your window opens /, /Printed/ | Use, Ticket, Assurance, Slice |
+| caption | "Reading chain {id}…" | every loading state and the footer |
+
+Exports of page modules the tests import (keep them, with their behaviour): `OverviewPage`, `Tile`,
+`shortDemoName`; `MarketsPage`, `filterRows`; `SeriesPage`, `parseSeriesId`, `countdownText`; `ProvidePage`,
+`PROVIDE_DEMO_ACCOUNTS`, `nodeForm`; `UsePage`, `USE_DEMO_ACCOUNTS`; `DeskPage`, `SlicePage`, `sliceCorridor`,
+`DESK_DEMO_ACCOUNTS`; `IndexPage`, `IndexKeyPage`, `sparkPoints`, `safeDecode`; `AssurancePage`,
+`ASSURANCE_DEMO_ACCOUNTS`; `NetworkPage`, `paramsText`; `NotFoundPage`.
+
+---
+
+## 5 · States
+
+| State | Treatment | Words |
+|---|---|---|
+| Loading | The layout renders at once; figures show the em dash (Missing, reason "reading the chain"); charts draw their frame and axes; one caption per block | "Reading chain {id}…" (exactly; nothing else may contain "Reading chain"). No spinner, no shimmer, no `aria-busy` outside a running transaction |
+| Empty | An inset well (`INSET`, 20 px padding): label (type-label) + one sentence on what fills it and who does it | "No series listed. The keeper lists hourly series ahead of time on a running stack; …" |
+| Error | `role="alert"`; a 2 px `down` rule on the left, the label, the first line of the explained error (`explainError`), Retry (secondary sm) | "Could not read the order book" |
+| Not connected | ConnectPrompt in the panel that needs the wallet: one sentence, the browser wallets, on the local devnet the seed accounts that fit the page, on Fuji "Add Avalanche Fuji to wallet" and where test funds come from | "Connect a wallet to …" |
+| Wallet on another chain | SwitchNetworkButton in the chain strip (primary only while it blocks a send), the account menu line, the ticket line | "Switch to Fuji" |
+| Demo snapshot (read-only) | the SnapshotBanner on every page; TxButtons disabled with the read-only sentence; ViewAsPrompt instead of ConnectPrompt; the clock frozen at the recorded chain time | "Read-only recording" |
+| View as | The account button reads "View · {name}"; pages show that account's holdings and positions; nothing can be signed | "Stop viewing as {name}" |
+| Not deployed / RPC down / stale | ProtocolGate's Notice (full width in the page, or inline): kicker "Network", the title, what to run, the networks that have a deployment as buttons | "Not deployed on …", "Cannot reach …", "Contracts not found on …" |
+| Service not running | ServiceNotice (inset, no red): what the part does, that it runs with the local stack, `pnpm dev`, Check again | "Runs with the local stack", "Gateway not running" |
+| Paused | A caution banner (`caution-wash`, caution StatusDot), `role="status"` | "Paused" + what still works |
+| Pending transaction | The button reads "Confirm in wallet…" then "Pending…"; a pending toast (live dot) | "Step 1 of 2 · Approve tUSDC" |
+| Confirmed / failed | Confirmed toast (up dot, "Confirmed in block …", explorer link); failed toast `role="alert"` (down dot, decoded reason, Details) | — |
+
+---
+
+## 6 · Text rules (the founder's text-bug list, as rules)
+
+Every item is a review gate: a page that breaks one does not ship. Check at 390, 768, 1024 and 1440, at 200 %
+zoom, and with long real values (the longest ticker, an 11-provider map, a 42-character address).
+
+### 6.1 Clipped glyphs
+
+- Never clip text: no `overflow: hidden` / `clip`, `mask-image`, `clip-path` or `background-clip: text` on an
+  element whose own text has a line height below **1.2** (either face). Funnel's g
+  reaches 0.21 em below the baseline and Å 0.94 em above it; at line height 1.0 the line box ends 0.125 em
+  below the baseline, so a clipping box cuts the g (this is how "exchangeof.ai" lost its descender).
+- When an effect needs a clipping box (a reveal, a ticker roll), give the box `padding-block: 0.15em 0.25em`
+  and pull it back with the same negative margin, so the glyphs have room.
+- Display type stacked at line height 1.02–1.06 is fine without clipping; never below 1.0.
+- `truncate` (ellipsis) is allowed only where §6.6 allows it, and never on display type.
+- Check every heading and figure with "gjpqy" and with an accented capital ("Ångström").
+
+### 6.2 Clocks
+
+- Every "now", countdown, age and "local time" comes from the app's chain clock (`lib/clock.ts`:
+  `useChainNow`, `observeHead`), which is frozen on the Demo snapshot. `Date.now()` is for key lifetimes only,
+  never for display.
+- Times say UTC and, where it matters, "chain time". No world clocks. A local time on the map (if shown) is
+  derived from chain time and the hub's UTC offset and labelled so ("01:30 local · chain time").
+
+### 6.3 Overlap
+
+- Nothing overlaps: labels, axis ticks, value tags, tooltips, the TimeRail's now plate, map labels, flows.
+- Maps: `placeLabels` (lib/geo.ts) is the only way to place labels; flows avoid plates (§3.3).
+- Charts: tick labels at least 8 px apart (thin them); a value tag hides the axis label it covers; a tooltip
+  or readout never covers the point it describes (flip at the edges); the latest-value plate and the
+  reference plate stack, never overlap.
+- Absolutely positioned text inside a box that can shrink is forbidden; use grid or flex.
+
+### 6.4 Text over texture
+
+- No text on the dot pattern, on chart lines or on a flow without a solid backing: a label plate (paper or
+  surface fill, 4 × 2 px, `rounded-xs`) or a masked dot-free area (the hero text column masks the land).
+- A halo stroke (`paint-order: stroke`) alone is not a backing.
+
+### 6.5 Orphans and broken wraps
+
+- Headings `text-wrap: balance` (atlas.css sets it for h1–h3); paragraphs `text-wrap: pretty`.
+- An arrow, dash or single word never sits alone on a line: arrows are SVG inside a `whitespace-nowrap` span
+  with the last word (`LinkArrow`); " · " separators and dashes are glued to the word before them with a
+  no-break space when a line could end on them.
+- Keys and tickers wrap **only at their dots**: each segment in a `whitespace-nowrap` span, a `<wbr>` after
+  each dot (KeyDecoder and a `KeyText` helper for tables do this). Never at the hyphens of a date.
+- A figure never wraps (`type-figure` is `nowrap`); its unit may move to the next line as a whole.
+
+### 6.6 Truncation
+
+- No key, address, hash or name is truncated without a way to the full value: a `title` with the full value
+  **and** a CopyButton next to it (addresses), or a link to the page that shows it.
+- Prefer wrapping (`break-code` for addresses and hashes in prose and key-value lists) to truncating.
+- A middle ellipsis (`0x62ef…92f4`) is allowed in dense tables only, with the full value as `title` and the
+  copy button or explorer link in the same row.
+- Never an ellipsis inside a number.
+
+### 6.7 Code samples
+
+- The base URL is the configured gateway (`liveGatewayBase`, `appEnv.gatewayUrl`); off the local devnet,
+  where the build has none, a clear placeholder (`https://<your-gateway>/v1`). Never 127.0.0.1 or localhost on
+  Fuji or the Demo snapshot.
+- Code blocks scroll inside their box (`overflow-x-auto`, `max-w-full`, `min-w-0` on the grid or flex child
+  that holds them) and take keyboard focus while they overflow; the page never scrolls sideways.
+
+### 6.8 Words, placeholders and units
+
+- Never print `undefined`, `NaN`, `null`, `[object Object]`, `Infinity`, lorem or TODO: a missing value is the
+  em dash with its reason (Missing). Formatters reject non-finite numbers.
+- Units, one form each:
+
+| Quantity | Figure | Table head / label | Prose |
+|---|---|---|---|
+| DGT price | `$4.805` + unit `/M dTok` | "Price · $/M dTok" | "$4.805 /M dTok" (the glossary alone spells "per million dTok") |
+| Slice index | `0.6500` + `per $1 face` | "Value · per $1 face" | same |
+| Money | `$1,316.06` + the token as unit (`tUSDC`) | "Escrow · tUSDC", cells `$1,316.06` | "$1,316.06 in tUSDC"; never "1,316.06 USDC" without the $ |
+| Lots | `3 lots`, `1 lot` | "Lots" | plural-correct (`noun`, `plural`) |
+| Throughput | `600,000 dTok`, compact `14.4M dTok` in captions | "dTok" | — |
+| Delivered | `82.00%` (from bps) | "Delivered" | "82 % delivered" in sentences is fine |
+| Change | `+0.31%`, `−0.16%` (U+2212) with a triangle | — | "up 0.31%" |
+| Time | `5 Dec 2026 10:04 UTC`; cells `5 Dec 10:04` | "Start (UTC)" | relative ("in 55 min") only next to an absolute time or as a countdown |
+
+- One casing per term: dTok, tUSDC, DGT, Compute Price Index, Delivery Assurance Fund (the Assurance Fund in
+  short), Demo snapshot, View as, Act as, Local devnet, Avalanche Fuji, C-Chain, T&E Compute L1, Interchain
+  Messaging (ICM), G1 Frontier, G2 Workhorse, G3 Efficient, G4 Utility, US East, EU West, D2 ZDR.
+
+### 6.9 Phone
+
+- No horizontal overflow at 390 px (the e2e smoke test measures it): `min-w-0` on flex and grid children,
+  tables stack or scroll inside their box, long strings `break-code`.
+- Tap targets at least 44 px (`buttonClass` and `FIELD` do it below 768 px).
+- Body text at least 14 px (we use 15); labels at least 11 px at AA contrast.
+
+---
+
+## 7 · Accessibility (WCAG 2.2 AA)
+
+- **Contrast**: text 4.5:1, large text (24 px, or 19 px semibold) 3:1, marks, control edges and focus 3:1 —
+  the ratios of §2.1, tested. Information is never carried by colour alone (triangles, words, positions,
+  dashes, hatches).
+- **Focus**: every control shows the 2 px focus ring; nothing removes it. Focus order follows reading order.
+  Menus move with the arrow keys, Home and End; Escape closes them and focus goes back to the button.
+- **Landmarks and headings**: `header`, `nav` "Main", `main#main`, `footer`, a skip link; one h1 per page; each
+  sheet an h2 (SheetHeader) with `aria-labelledby` on its section; panel titles h3.
+- **Names**: every input has a label; icon and repeated buttons name their object ("Buy into ask #41 at
+  $2.455", "Copy CapacityExchange address", "One lot more"); table action columns have a (visually hidden)
+  head.
+- **Live regions**: toasts are a polite region, a failure is an alert. Countdowns, live dots and rolling
+  figures are not announced.
+- **Charts and the map**: `role="img"` with a summary sentence; the data behind them is also on the page as
+  text or a table (the book, the trades, the provider list, the published points). A crosshair is reachable by
+  keyboard where a chart has one.
+- **Tables**: `th scope="col"`, the provenance as the caption; the stacked phone layout keeps each cell's
+  label (`data-label`); a table that scrolls sideways is focusable while it overflows.
+- **Motion**: §2.8; nothing flashes more than three times a second.
+- **Zoom and reflow**: usable at 200 % and at 320 px wide without loss.
+- **Language**: `lang="en"`; numbers and units are read as text, not as images.
+
+---
 
 ## 8 · Copy
 
-- Plain, numerate, present tense for what the contracts do; "we are building" for anything not live.
+- Plain, numerate, present tense for what the contracts do; "we are building" for anything not live. Never
+  "we operate".
 - Never: returns · ROI · investment · yield · APY · guaranteed savings · democratise/democratize · seamless ·
   revolutionary · unlock · portfolio · position value · lock in · we operate · our exchange. `src/` and this
-  file are checked by `test/copy.test.ts`.
-- "Market" or the contract name, not "the exchange", in prose. Test networks say `tUSDC` and "test tokens".
-- Demo accounts are fictional (SPEC §9); the consent authority is labelled **simulated** wherever it appears.
+  file are checked by `test/copy.test.ts`, which also rejects "the exchange", "an exchange" and "exchanges"
+  as common nouns: say "market" or the contract's name (CapacityExchange).
+- No "X, not Y" constructions, no three-word slogans, no rhetorical questions, no exclamation marks.
+- Headings say what the sheet shows ("What one series pays its sellers"), not a slogan. Captions say what a
+  chart shows and what one mark is.
+- Buttons are verbs with their object, in sentence case, and keep the exact words the e2e journeys use (§4.11).
+- Demo accounts are fictional (SPEC §9); simulated activity and the simulated consent authority are labelled
+  wherever they appear; tUSDC is a test token with no value.
+- No AI model names in repo files.
 
-### Accessibility (WCAG 2.1 AA)
+---
 
-- Text contrast ≥ 4.5:1 in both themes on every ground, captions and chip labels included (`--faint`
-  above); `--ghost` is for the em dash, disabled controls and borders only.
-- Every control shows the 2px `--accent` focus ring, selects and text inputs included (inside a
-  segmented control the ring sits inset). The account menu moves focus with the arrow keys, Home and End.
-- Links inside running text are underlined; navigation, tickers and table links are not.
-- Every input has a label; icon-like and repeated buttons have names that say what they act on
-  ("Buy into ask #41 at $2.455", "Copy CapacityExchange address"); table action columns have a header.
-- Toasts are a polite live region; a failed transaction is an alert.
-- Tables stack or scroll on phones; a container that scrolls sideways takes keyboard focus while it
-  overflows. Nothing is wider than 390 px.
+## 9 · Performance
 
-## 9 · Wireframes (desktop 1440; phone notes below each)
+| Budget | Limit | Today |
+|---|---|---|
+| Initial JS (the shell and the first route, gzip) | 260 KB | 239 KB |
+| A route's own chunk (gzip) | 60 KB | Desk 18 KB, Series 10.5 KB |
+| CSS (gzip) | 30 KB | 11 KB with the legacy sheets |
+| Fonts on the first screen | the three latin cuts, about 72 KB, preloaded | — |
+| Map assets (gzip, all of them) | 40 KB | — |
+| Largest Contentful Paint (static build, cable) | 2.0 s | — |
+| Cumulative Layout Shift | 0.05 | — |
+| Interaction to Next Paint | 200 ms | — |
 
-The built pages against the seeded local devnet are in `docs/screenshots/` (light theme, 1440 px wide
-at 2×, phones at 390 px): `overview.png`, `markets.png`, `series.png` and `series-phone.png` (the demo
-buyer on a trading series), `provide.png` (Lisbon Homelab), `use.png` and `use-phone.png` (the demo buyer
-in delivery, with a signed key and one Try it request), `desk.png` and `desk-slice.png` (a slice waiting
-for the simulated consent authority), `index.png`, `index-key.png`, `assurance.png` (the fund's LP) and
-`network.png`. `apps/web/scripts/screenshots.cjs` takes them (`SCALE=2 PLAIN=1`).
+- Keep route code-splitting (App.tsx `lazy` pages). Map data and the map components load with the Overview
+  (and the Provide locator) only, by dynamic import.
+- No chart, animation or icon library: charts are small SVG components, motion is CSS (§2.8), icons are inline
+  SVG. A new npm dependency needs the design lead's agreement and a line in its report.
+- The map is one `<path>` per dot tone; geometry is memoized on the provider list and the width, not
+  recomputed on every block. Animate only `transform`, `opacity` and `stroke-dashoffset`.
+- Reserve space for data (fixed row heights, chart frames) so nothing jumps when it arrives.
 
-```
-┌ HEADER ──────────────────────────────────────────────────────────────────────────────────────┐
-│ ▬▬ exchangeof.ai  OVERVIEW MARKETS PROVIDE USE DESK INDEX ASSURANCE NETWORK   [LOCAL 31337 ▾] │
-│                                                [FAUCET] [+1 H] [+1 D]   [DEMO · Indie dev ▾]  │
-└──────────────────────────────────────────────────────────────────────────────────────────────┘
-```
+---
 
-### 9.1 Overview `#/`
+## 10 · Working in the codebase
 
-```
-OVERVIEW
-The market for graded AI compute, settled on Avalanche.            (display-l)
-Providers sell standardized throughput against collateral; buyers pay into contract escrow in the
-same transaction; delivery is measured and settled on chain.        (body, ≤ 68 ch)
-chain 31337 · block 1,204 · 4 Dec 2026 10:02 UTC
+### 10.1 Owners
 
-[BUY CAPACITY] [SELL CAPACITY] [READ THE INDEX]  Local devnet: no wallet needed, act as a demo account
-DGT · dTok · LOT · IMBALANCE — one line each (Glossary)
-──── INDEX · OFFICIAL VALUES ─────────────────────────────────────────────────────────────────
-DGT.G1.USE.D2     DGT.G2.EUW.D2     DGT.G3.EUW.D1     DGT.G4.EUW.D0     SLICE.PTU.AZURE-OPENAI
-$4.820 /M dTok    $2.460 /M dTok    No official       $0.621 /M dTok    0.6500 per $1 face
-official · 4 Dec  official · 4 Dec  value yet         official · 4 Dec  official · 4 Dec
-09:00–10:00 UTC · 09:00–10:00 UTC · none of 12        …                 …
-2 h ago · n = 7 · 2 h ago · n = 7 · published periods
-5 pairs           5 pairs           passed the tests
-╱╲_╱‾╲_ (history) ‾‾╲_╱‾‾                             _╱‾╲_╱            ‾‾‾‾
-latest 10:00–11:00 UTC [CARRIED][NO TRADES]                            (secondary, per tile)
-──── MARKET ──────────────────────────────────────────────────────────────────────────────────
-SERIES LISTED   OPEN INTEREST      NOTIONAL TRADED        PROVIDERS               ASSURANCE FUND
-42              1,240 lots         $18,204.00 tUSDC       7 qualified of 9        $50,412.80 tUSDC
-12 open         $2,976.00 escrowed n = 312 trades         5 data center · 2 local  levies $412.80
-──── HOW IT WORKS ────────────────────────────────────────────────────────────────────────────
-01 REGISTER            02 TRADE                 03 DELIVER                04 SETTLE
-Provider registers,    Buyer pays notional +    Gateway routes calls,     Seller paid for what
-is probed, graded,     fee into escrow; units   meters dTok, probes;      was delivered; buyers
-posts collateral.      minted in the same tx.   attestors sign report.    redeem refund + imbalance.
-──── WHERE TO START ──────────────────────────────────────────────────────────────────────────
-ROLE                       WHAT YOU DO HERE                                PAGE          ACT AS (local)
-Provider, local hardware   Register, post $25+, sell hourly lots           Provide →     Lisbon Homelab
-Provider, data center      Qualify G1–G2, post 10%, sell D/W/M lots        Provide →     Brightwater DC
-Buyer                      Buy lots, sign an API key, call the endpoint    Markets →     Indie developer
-Holder of a commitment     Assign a slice with provider consent            Desk →        Corporate holder
-Liquidity provider         Deposit into the Delivery Assurance Fund        Assurance →   Assurance LP
-Protocol / risk team       Read the index feed                             Index →       —
-```
-The headline is the key's official value (its last sufficient period, or a released outlier hold) with
-that period, its age against chain time and its n and pairs. The latest period's flags follow as
-secondary information, so an empty latest period (NO TRADES) never hides the value or captions it with
-`n = 0`. A key without an official value says so in words. Phone: tiles 2 per row (1 below 360 px);
-stats 2 per row; steps stacked; the role table stacks.
+| Team | Owns | Tests |
+|---|---|---|
+| Design lead | `docs/DESIGN.md`, `src/styles/atlas.css`, `components/atlas/tokens.ts`, `components/atlas/classes.ts`, `vite.config.ts`, `index.html`, `src/main.tsx`, `package.json` | `test/atlasTokens.test.ts` |
+| Shell | `App.tsx` (layout parts), every shared component directly in `components/*.tsx`, the new `components/Page.tsx` and `components/NetworkStatus.tsx`; deleting the legacy sheets at the end | `shell`, `wallet`, `snapshotUi`, `copy`, the shared blocks of `components`, `a11y`, `hints`, `disclosure`, `pageParts` ("code blocks and the connect prompt") |
+| Visuals | `components/atlas/**` (except tokens.ts and classes.ts), `lib/geo.ts`, `assets/atlas/**`, `scripts/atlas-map.ts` | new `atlasGeo`, `atlasCharts`, `atlasParts` |
+| Overview | `pages/Overview.tsx`, `components/overview/*`, `lib/overview.ts`; one additive change in `lib/market.ts` (`ProviderRecord.hardware`) | Overview blocks of `headline`, `hints`, `disclosure`; new `overview` |
+| Trading | `pages/Markets.tsx`, `pages/Series.tsx`, `components/series/*`, `components/markets/*`, `lib/candles.ts`, `lib/scenarios.ts`, `lib/ticket.ts`, `lib/book.ts`, `lib/market.ts` (except that field) | `ticket`, `market`, series blocks of `components`, `a11y`, `disclosure`; new `candles`, `scenarios` |
+| Index and network | `pages/IndexPage.tsx`, `pages/Network.tsx`, `components/cpi/*`, `components/network/*`, `lib/indexData.ts`, `lib/headline.ts`, `lib/networkInfo.ts` | `indexData`, index and network blocks of `headline`, `pageParts`, `pages`, `network` |
+| Provide and use | `pages/Provide.tsx`, `pages/Use.tsx`, `components/provide/*`, `components/use/*`, `lib/provide.ts`, `lib/use.ts`, `lib/gateway.ts` | `provide`, `use`, their blocks of `pageParts`, `pages` |
+| Desk and assurance | `pages/Desk.tsx`, `pages/Assurance.tsx`, `pages/NotFound.tsx`, `components/desk/*`, `components/assurance/*`, `lib/desk.ts`, `lib/consent.ts`, `lib/assurance.ts` | `desk`, their blocks of `pageParts`, `pages`, `network`, the not-found test of `components` |
 
-### 9.2 Markets `#/markets`
+A test file with several owners: edit only your `describe` blocks, re-read the file right before each edit,
+keep the edit minimal, and put new tests in a new file. Any other change outside your files goes into your
+report.
 
-```
-MARKETS
-Series                                                               (display-m)
-[ALL KEYS ▾] [WINDOW: ALL H D W M Q] [OPEN | ALL]                      filters, mono segmented
-TICKER                          WINDOW  DELIVERY START (UTC)  END          BEST BID  BEST ASK  LAST PRINT  VOLUME        STATE
-DGT.G2.EUW.D2.H.2026-12-04T11   1 h     4 Dec 11:00           4 Dec 12:00  $2.430    $2.455    $2.450      24 lots       [TRADING]
-                                                                           ($/M dTok, accent)   (signal)    $35.28
-DGT.G4.EUW.D0.H.2026-12-04T09   1 h     4 Dec 09:00           4 Dec 10:00  —         —         $0.620      40 lots       [SETTLING]
-chain 31337 · block 1,204 · 4 Dec 2026 10:02 UTC · n = 42 series · prices $/M dTok
-```
-Open = not finalized and not closed. Rows sort: Trading by start ascending, then Delivering, Awaiting
-reports, Settling, then Finalized / Closed by end descending. Phone: `stack` — ticker line, state chip, then
-a 2-column grid of the numbers.
+### 10.2 Tailwind and tokens
 
-### 9.3 Series `#/series/:id`
+- Utilities first, in the JSX. Colours only from the theme (§2.1): Tailwind's default palette is removed, and
+  an arbitrary colour (`text-[#…]`) is not allowed. Arbitrary sizes (`h-[52px]`) only inside charts and maps.
+- Roles for anything that can sit on night (`text-fg-2`, `border-edge`, `bg-surface`); `night` on a panel's
+  root (or `NIGHT_PANEL`) switches its subtree; the `night:` variant styles something only inside one.
+- Type: `text-*` sizes with `font-display` / `type-display` / `type-figure` / `type-label` / `type-key` /
+  `type-region`; widths `max-w-page`, `max-w-prose`; motion `animate-flow`, `animate-ping`, `animate-live`,
+  `animate-rise`, `animate-tick`, always behind `motion-safe:`.
+- SVG: `fill-fg-3`, `stroke-live-mark` and friends, or `roleVar('fg-3')` / `var(--color-ink-3)` in attributes
+  (every palette and role variable is always defined). Hex values for canvas and tests from `tokens.ts`.
+- Responsive: mobile first (`md:`, `lg:`, `2xl:`); `max-md:` for phone-only fixes.
 
-```
-MARKETS / SERIES #2
-DGT.G2.EUW.D2.H.2026-12-04T11  [TRADING]                                    (display-s)
-G2 Workhorse · EU West (EUW) · D2 ZDR · 1 h · 4 Dec 2026 11:00–12:00 UTC · lot 10,000 dTPM = 600,000 dTok
-· tick $0.005 · min order 1 lot · primary closes in 58 min
-LAST PRINT $2.450 /M dTok   BEST BID $2.430   BEST ASK $2.455   VOLUME 24 lots $35.28   OPEN INTEREST 20 lots
-──── ORDER BOOK ───────────────────────────────────────┬──── TICKET ─────────────────────────────
-ASKS  PRICE    LOTS  SOURCE   MAKER                    │ [BUY] [SELL] [PLACE ASK] [PLACE BID]
-      $2.470   10    PRIMARY  Kestrel Labs     [Buy]   │ Ask #41 · $2.455 · Brightwater DC   ▾
-      $2.455    6    PRIMARY  Brightwater DC   [Buy]   │ Lots        [    2 ] of 6
-─────── spread $0.025 ─────────────────────────────────│ Notional              $2.95
-BIDS  $2.430    4             Atlas Robotics   [Sell]  │ Buyer fee 6.00%       $0.18
-      $2.400   12             Fjord Health  [Cancel]   │ Total (max cost)      $3.13 tUSDC
-                                                       │ Balance $9,940.12 · allowance $0.00
-                                                       │ [Approve and buy]  2 steps
-──── RECENT TRADES ────────────────────────────────────────────────────────────────────────────
-TIME (UTC)   PRICE    LOTS  NOTIONAL  SOURCE   BUYER            SELLER           TX
-4 Dec 10:01  $2.450   2     $2.94     PRIMARY  Indie developer  Brightwater DC   0x9c…11ab ↗
-──── SETTLEMENT ───────────────────────────────────────────────────────────────────────────────
-PRIMARY LOTS 24 · SELLERS SETTLED 1 of 3 · ESCROW $23.52 · BUYER POOL $4.18 · REDEEMED 0 lots
-SELLER          LOTS  NOTIONAL  REPORT              DELIVERED  PAYOUT   REFUND  IMBALANCE  SLASHED  COVER   ACTION
-Brightwater DC  10    $14.70    signed 12:04 UTC    100.00%    $14.26   $0.00   $0.00      $0.00    $0.00   SETTLED
-Kestrel Labs    8     $11.76    signed 12:04 UTC    82.00%     …                                            [Settle]
-Lisbon Homelab  6     $2.23     grace to 13:00 UTC  —          —                                            waiting
-(local devnet) gateway measurement, provisional: Kestrel Labs 82.40% · availability 97.10%
-YOU HOLD 2 lots · payout at finalization ≈ buyer pool × 2 / 24            [Redeem 2 lots]
-```
-Ticket rules: Buy needs lots ≤ remaining and allowance ≥ total (else Approve first, exact amount);
-`maxCost` = the quoted total. Sell (hit a bid) offers Primary only to an eligible provider before start
-(with the collateral check) and Resale to a holder before end (with `setApprovalForAll`). Place ask:
-Primary (eligible provider, collateral covers the new open notional) or Resale (units held). Place bid
-locks notional + the primary buyer fee. Every disabled action says why. Phone: book, then ticket, then
-trades and settlement, each full width; book rows keep price · lots · action.
+### 10.3 The legacy layer (while pages migrate)
 
-### 9.4 Provide `#/provide`
+`atlas.css` loads the pre-Atlas stylesheets (`tokens.css`, `base.css`, `components.css`, `pages.css`) in a
+cascade layer below Tailwind's utilities, and points their variables at Atlas values (one light theme, the
+Atlas faces). So:
 
-```
-PROVIDE
-Sell graded throughput
-──── REGISTRY ───────────────────────────── STATUS [QUALIFIED] · G4 · EUW · D0 · ATTESTED
-Kind LOCAL · entity 0x…  · model digest 0x… · registered 3 Dec 2026 09:00 UTC   [Update metadata]
-(not registered) Kind (Local | Data center) · Region · Name · Model id · [Register]
-──── COLLATERAL ─────────────────────────────────────────────────────────────────────────────────
-DEPOSITED $80.00   REQUIRED $25.00   OPEN NOTIONAL $14.40   FREE $55.00   rule: 20% · min $25
-[ amount ] [Deposit]  [ amount ] [Withdraw]
-──── YOUR ASKS ──────────────── table: series · price · lots left · placed · [Cancel]
-──── POSITIONS ──────────────── table: series · lots · notional · state · delivered · payout · [Settle]
-──── NODE ───────────────────── tne-node commands (code block, copy) · gateway status of this provider
-```
+- an unmigrated page still renders, already in Atlas faces and colours;
+- any Tailwind utility on an element beats every legacy rule, whatever its selector;
+- legacy element defaults still apply to new markup until the shell removes `base.css`: `p { max-width: 68ch
+  }`, `h1–h4 { font-weight: 500 }`, `a { color: var(--fg) }`, `pre { font-size: 13px }`, `svg { display:
+  block }`. Set what you need with utilities (`max-w-none`, `font-semibold`);
+- the legacy class names `table` and `table-caption` are also Tailwind utilities: atlas.css keeps them out of
+  the generated CSS; never use them as utilities;
+- do not add rules to the legacy files. When every page and shared component has moved off the legacy classes,
+  the shell team deletes the four files, the bridge layer in atlas.css and `public/fonts/` (§10.4).
 
-### 9.5 Use `#/use`
+### 10.4 Done means
 
-```
-USE
-Your capacity
-──── HOLDINGS ───── table: series · units · window · state · rate (dTok/min) · [Redeem]; rows in the order
-                   they need the holder (drawing, redeemable, settling, upcoming); finalized series with
-                   nothing to redeem fold into one row "24 finalized series · 96 units · nothing to
-                   redeem [Show them]"; the caption keeps the totals (n held, redeemable now)
-──── API KEY ────── [Sign API key] → key (copy) · expires · "signed by your wallet, not stored"
-──── QUICKSTART ─── curl / OpenAI SDK snippets with the gateway URL
-──── USAGE ──────── from the gateway: requests · dTok metered · failed, per series
-(Try it and Usage show a ServiceNotice where the build has no gateway, as the static site on Fuji)
-```
-
-### 9.6 Desk `#/desk`
-
-```
-DESK
-Commitment slices
-──── SLICES ─────── table: id · instrument · region · face · ask · mode · state chip · updated
-──── SLICE #n ──── lifecycle timeline (main path left→right; exits below), corridor floor–ceiling bar
-                   with the ask marked, escrow, bond, consent (authority labelled SIMULATED), role actions
-                   for the connected account (seller: list / withdraw; buyer: match; operator: precheck,
-                   request consent; anyone: relay consent, confirm execution, settle, expire)
-```
-
-### 9.7 Index `#/index`
-
-```
-INDEX
-Compute Price Index
-──── KEYS ───────── table: key · official value · official period · age · n · pairs · volume (of the
-                   official period) · latest period with its flags · published; "none yet" in words
-                   for a key without an official value
-──── KEY DETAIL ─── official value (period, age, n) · latest period with flags · this period so far;
-                    points table (period · value · VWAP · n · pairs · volume · flags) over the last
-                    week, runs of three or more empty periods folded into one row; sparkline;
-                    current period stats (provisional flags), feed address + AggregatorV3 snippet
-──── METHODOLOGY ── thresholds (n ≥ 5 · pairs ≥ 3 · pair ≤ 40% · seller ≤ 30% · buyer ≤ 20% · band 30%)
-```
-
-### 9.8 Assurance `#/assurance`
-
-```
-ASSURANCE
-Delivery Assurance Fund
-FUND $50,412.80   SHARES 50,000.00 tneDAF   LEVIES $412.80   COVERED $0.00   CAP PER CLAIM $7,561.92
-──── YOUR SHARE ─── balance, value · [Deposit] [Withdraw]
-──── COVER LOG ──── table: time · claim (series · seller) · requested · paid · tx
-```
-
-### 9.9 Network `#/network`
-
-```
-NETWORK
-Chain and contracts
-──── CHAIN ──────── name · id · RPC · block · chain time · mode (single / l1 / multichain-local)
-──── CONTRACTS ──── table: name · address (copy) · explorer ↗
-──── L1 AND ICM ─── blockchain IDs, messenger, peer, feeds; fast-forward (local devnet)
-```
-
-Phones, every page: one column; tables `stack` unless the columns are all numbers (then `scroll`);
-actions stay next to the figures they act on.
+1. `pnpm --filter @tne/web typecheck`, `test` and `build` pass.
+2. Screenshots at 1440 × 900, 1024 × 768, 768 × 1024 and 390 × 844, full page and first screen, read by eye and
+   zoomed on text details; every rule of §6 checked.
+3. The names of §4.11 are intact; the e2e smoke expectations hold (a level-1 heading, no horizontal overflow,
+   no console error).
+4. No banned word, no glyph the fonts lack; at the end, `test/copy.test.ts` drops → ↗ ≥ ≤ ≈ from its glyph list
+   (shell team, once no source file uses them).
+5. Your report lists your files, decisions, screenshots, test results and anything you need from another team.

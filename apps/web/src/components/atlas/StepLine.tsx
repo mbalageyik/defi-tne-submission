@@ -1,0 +1,152 @@
+/**
+ * An index history as a step line (docs/DESIGN.md §3.3): each published value holds until the next
+ * period; carried values (an insufficient period that kept the last official value) are dashed; a period
+ * with nothing published leaves a gap; the latest point is marked. `spark` draws it small without axes
+ * (the index board's wide variant and tables).
+ */
+import { useMemo } from 'react';
+import { cx } from './classes.js';
+import { crisp, extent, hourTickText, linearScale, niceDomain, niceTicks, thinLabels, timeTicks } from './chart.js';
+import { textWidth, TICK_STYLE } from './text.js';
+import { useElementWidth, useFontsReady } from './useMeasure.js';
+
+export interface StepPoint {
+  /** Start of the period (unix seconds). */
+  readonly t: number;
+  /** The value of the period, or null when nothing was published. */
+  readonly value: number | null;
+  /** The value was carried forward from an earlier period. */
+  readonly carried?: boolean | undefined;
+}
+
+export interface StepLineProps {
+  readonly points: readonly StepPoint[];
+  readonly unit: string;
+  readonly valueText: (v: number) => string;
+  readonly timeText: (t: number) => string;
+  readonly height?: number | undefined;
+  /** Small, without axes (a sparkline). */
+  readonly spark?: boolean | undefined;
+  /** Width of a spark (px); the full chart takes its container's width. */
+  readonly sparkWidth?: number | undefined;
+  /** The latest point is the period in progress: it is marked in the live colour. */
+  readonly live?: boolean | undefined;
+  readonly label?: string | undefined;
+  readonly className?: string | undefined;
+}
+
+export interface StepSegment {
+  /** x pairs and value of one held step. */
+  readonly x0: number;
+  readonly x1: number;
+  readonly y: number;
+  readonly carried: boolean;
+  /** Vertical join from the previous step's value, when there is one with no gap between. */
+  readonly fromY: number | null;
+}
+
+/** The held steps of a history: one per period with a value, joined vertically to the previous one unless a gap separates them. */
+export function stepSegments(points: readonly StepPoint[], x: (t: number) => number, y: (v: number) => number, periodEnd: (i: number) => number): StepSegment[] {
+  const out: StepSegment[] = [];
+  let prev: number | null = null;
+  points.forEach((p, i) => {
+    if (p.value === null || !Number.isFinite(p.value)) {
+      prev = null;
+      return;
+    }
+    const py = y(p.value);
+    out.push({ x0: x(p.t), x1: periodEnd(i), y: py, carried: p.carried === true, fromY: prev });
+    prev = py;
+  });
+  return out;
+}
+
+export function StepLine({ points, unit, valueText, timeText, height, spark = false, sparkWidth = 96, live = false, label = 'Index history', className }: StepLineProps) {
+  const [ref, measured] = useElementWidth<HTMLDivElement>();
+  const fonts = useFontsReady();
+  const sorted = useMemo(() => [...points].sort((a, b) => a.t - b.t), [points]);
+  const width = spark ? sparkWidth : measured;
+  const H = height ?? (spark ? 24 : 220);
+  const pad = spark ? { top: 3, right: 4, bottom: 3, left: 1 } : { top: 14, right: 56, bottom: 26, left: 4 };
+  const values = sorted.map((p) => p.value);
+  const ext = extent(values);
+
+  const geo = useMemo(() => {
+    if (width <= 0 || sorted.length === 0 || !ext) return null;
+    const period = sorted.length > 1 ? Math.max(1, Math.min(...sorted.slice(1).map((p, i) => p.t - sorted[i]!.t))) : 3_600;
+    const t0 = sorted[0]!.t;
+    const t1 = sorted[sorted.length - 1]!.t + period;
+    const x = linearScale([t0, t1], [pad.left, width - pad.right]);
+    const domain = spark ? ([ext[0], ext[1]] as const) : niceDomain(ext[0], ext[1], 4, 0.1);
+    const y = linearScale(domain[0] === domain[1] ? [domain[0] - 1, domain[1] + 1] : domain, [H - pad.bottom, pad.top]);
+    const segs = stepSegments(sorted, x, y, (i) => x(sorted[i + 1]?.t ?? t1));
+    const ticks = spark ? [] : niceTicks(domain[0], domain[1], 4).filter((v) => v >= domain[0] && v <= domain[1]);
+    const tt = spark ? [] : timeTicks(t0, t1, width - pad.left - pad.right, 64);
+    const timeLabels = tt.map((t) => ({ t, text: hourTickText(t) }));
+    const keepTime = thinLabels(timeLabels.map((l) => ({ at: x(l.t), width: textWidth(l.text, TICK_STYLE) })), 8).map((i) => timeLabels[i]!);
+    return { x, y, segs, ticks, keepTime, t1 };
+  }, [width, sorted, ext, spark, H, pad.left, pad.right, pad.top, pad.bottom, fonts]);
+
+  const lastWithValue = [...sorted].reverse().find((p) => p.value !== null);
+  const carriedCount = sorted.filter((p) => p.carried && p.value !== null).length;
+  const gaps = sorted.filter((p) => p.value === null).length;
+  const summary =
+    lastWithValue && lastWithValue.value !== null
+      ? `${label}: ${sorted.length} periods from ${timeText(sorted[0]!.t)}, latest ${valueText(lastWithValue.value)} ${unit} at ${timeText(lastWithValue.t)}${carriedCount ? `, ${carriedCount} carried` : ''}${gaps ? `, ${gaps} without a value` : ''}.`
+      : `${label}: no published value yet.`;
+
+  const svg = geo ? (
+    <svg width={width} height={H} aria-hidden="true" focusable="false" className="block overflow-visible">
+      {!spark ? (
+        <g>
+          <g stroke="var(--a-rule)" strokeWidth={1}>
+            {geo.ticks.map((v) => (
+              <line key={v} x1={pad.left} x2={width - pad.right} y1={crisp(geo.y(v))} y2={crisp(geo.y(v))} />
+            ))}
+          </g>
+          <g className="font-mono" fontSize={11} fill="var(--a-fg-3)">
+            {geo.ticks.map((v) => (
+              <text key={v} x={width - pad.right + 8} y={geo.y(v) + 4}>
+                {valueText(v)}
+              </text>
+            ))}
+            {geo.keepTime.map((l) => (
+              <text key={l.t} x={geo.x(l.t)} y={H - 8} textAnchor="middle">
+                {l.text}
+              </text>
+            ))}
+          </g>
+        </g>
+      ) : null}
+      <g fill="none" strokeWidth={spark ? 1.25 : 1.75} strokeLinejoin="round" strokeLinecap="round">
+        {geo.segs.map((s, i) => (
+          <g key={i} stroke={spark ? 'var(--a-fg-3)' : 'var(--a-fg)'} strokeDasharray={s.carried ? '3 3' : undefined}>
+            {s.fromY !== null ? <line x1={s.x0} x2={s.x0} y1={s.fromY} y2={s.y} /> : null}
+            <line x1={s.x0} x2={s.x1} y1={s.y} y2={s.y} />
+          </g>
+        ))}
+      </g>
+      {geo.segs.length > 0 ? (
+        <circle cx={geo.segs[geo.segs.length - 1]!.x1} cy={geo.segs[geo.segs.length - 1]!.y} r={spark ? 2.25 : 3.5} fill={live ? 'var(--a-live-mark)' : 'var(--a-fg)'} />
+      ) : null}
+    </svg>
+  ) : null;
+
+  if (spark) {
+    return (
+      <span role="img" aria-label={summary} className={cx('inline-block align-middle', className)} style={{ width: sparkWidth, height: H }}>
+        {svg}
+      </span>
+    );
+  }
+  return (
+    <div ref={ref} role="img" aria-label={summary} className={cx('relative min-w-0', className)} style={{ height: H }}>
+      {svg}
+      {!lastWithValue ? (
+        <div className="absolute inset-0 grid place-items-center">
+          <p className="rounded-xs bg-inset px-3 py-1.5 text-caption text-fg-2">No published value yet</p>
+        </div>
+      ) : null}
+    </div>
+  );
+}

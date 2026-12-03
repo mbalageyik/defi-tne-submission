@@ -8,6 +8,7 @@ import { lazy, Suspense, useEffect, type ComponentType } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell, NAV } from './components/AppShell.js';
 import { safeDecode } from './lib/routes.js';
+import { AtlasGalleryPage } from './components/atlas/devRoute.js';
 
 /** A page component loaded on first use: `load` imports its module, `name` picks the export. */
 function page<M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M & string) {
@@ -77,6 +78,7 @@ export function App() {
           <Route path="/index/:label" element={<IndexKeyPage />} />
           <Route path="/assurance" element={<AssurancePage />} />
           <Route path="/network" element={<NetworkPage />} />
+          {AtlasGalleryPage ? <Route path="/__atlas" element={<AtlasGalleryPage />} /> : null}
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </Suspense>

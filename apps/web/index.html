@@ -8,21 +8,23 @@
       name="description"
       content="A non-custodial market for graded AI inference capacity: providers sell standardized throughput against collateral, buyers pay into contract escrow, delivery is measured and settled on Avalanche."
     />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#fdfdfc" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0f1519" media="(prefers-color-scheme: dark)" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#f3f5f5" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Exchange of AI" />
+    <meta property="og:title" content="Exchange of AI — the market for AI compute on Avalanche" />
+    <meta
+      property="og:description"
+      content="Graded AI throughput sold by the hour against collateral, paid into escrow, metered and settled on chain, priced by a public Compute Price Index. A test network: tUSDC has no value."
+    />
     <link rel="icon" href="/favicon.ico" sizes="16x16" />
     <link rel="icon" href="/brand/mark-solid.svg" type="image/svg+xml" />
-    <link rel="preload" href="/fonts/plex-sans-400.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/plex-sans-500.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/plex-mono-400.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/plex-mono-500.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/martian-display.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- The production build preloads the three Atlas faces here (vite.config.ts, preloadFonts). -->
   </head>
   <body>
     <div id="root"></div>
     <noscript>
-      <p style="font-family: monospace; padding: 16px">
+      <p style="font-family: system-ui, sans-serif; padding: 16px">
         Exchange of AI reads the chain from your browser and needs JavaScript.
       </p>
     </noscript>
