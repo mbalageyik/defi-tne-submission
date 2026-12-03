@@ -10,7 +10,8 @@
  *     ended ones), once per period;
  *
  * topping up, just before an account needs them, its settlement token (MockUSDC faucet), its seller
- * collateral and its gas (sent by the Ops account, demo #0). Used by the keeper's market simulator
+ * collateral (for its asks and for the default exposure its fills add, at the key's reference price) and
+ * its gas (sent by the Ops account, demo #0). Used by the keeper's market simulator
  * (`pnpm --filter @tne/keeper sim`, every period) and by scripts/fuji-keeper.ts (`--activity`, each
  * run). What a pass does is decided from the chain alone, never from memory, so a restart, a second
  * simulator or a fast-forward never makes a period trade twice for the same need.
@@ -20,10 +21,13 @@ import { IDX, at, type DemoAccount } from './accounts.js';
 import {
   ACTIVITY_BUYERS,
   collateralDeposit,
+  driftReferencePeriod,
   faucetDraws,
+  fillExposure,
   gasTopUp,
   periodLevel,
   planTrades,
+  primaryPriceFloor,
   seededIndex,
   seededOrder,
   sellerPrice,
@@ -361,6 +365,7 @@ class PassRun {
   readonly topUps = { usdc: 0, collateral: 0, gas: 0 };
   readonly errors: string[] = [];
   private readonly entities = new Map<string, Hex>();
+  private readonly references = new Map<string, bigint>();
   private readonly gasChecked = new Set<number>();
   private readonly allowanceOk = new Set<number>();
   private params: ExchangeParams | undefined;
@@ -447,6 +452,19 @@ class PassRun {
     }));
   }
 
+  /**
+   * CapacityExchange.referencePrice(key): the R primary prices are banded against and fills' default
+   * exposure is sized at (the index value, else the governance value), read once per pass.
+   */
+  private async exchangeReference(key: Hex): Promise<bigint> {
+    let r = this.references.get(key);
+    if (r === undefined) {
+      r = BigInt(await this.p.read('CapacityExchange').read.referencePrice([key]));
+      this.references.set(key, r);
+    }
+    return r;
+  }
+
   /** The reference the period's VWAP is outlier-tested against (see periodLevel). */
   private async reference(key: Hex): Promise<bigint | undefined> {
     const index = this.p.read('ComputePriceIndex');
@@ -454,6 +472,13 @@ class PassRun {
     if ((Number(flags) & IndexFlag.SUFFICIENT) !== 0 && BigInt(vwap) > 0n) return BigInt(vwap);
     const official = BigInt((await index.read.keyInfo([key])).officialValue);
     return official > 0n ? official : undefined;
+  }
+
+  /** The value the drift hold will test the period's VWAP against (isDrifted), 0 without one. */
+  private async driftReference(key: Hex): Promise<bigint> {
+    const index = this.p.read('ComputePriceIndex');
+    const anchor = BigInt(await index.read.driftAnchorPeriod([key]));
+    return BigInt((await index.read.pointAt([key, driftReferencePeriod(this.period, anchor)])).value);
   }
 
   private async stillInPeriod(): Promise<boolean> {
@@ -522,11 +547,15 @@ class PassRun {
     this.allowanceOk.add(who.index);
   }
 
-  /** Deposits seller collateral when asks adding `addNotional` would need more than it holds. */
-  private async ensureCollateral(seller: DemoAccount, addNotional: bigint): Promise<void> {
-    const [deposited, , open] = await this.p.read('CapacityExchange').read.collateralOf([seller.address]);
+  /**
+   * Deposits seller collateral when asks adding `addNotional`, filled for `addExposure` of default exposure
+   * (CapacityExchange checks it at every fill), would need more than it holds.
+   */
+  private async ensureCollateral(seller: DemoAccount, addNotional: bigint, addExposure: bigint): Promise<void> {
+    const exchange = this.p.read('CapacityExchange');
+    const [[deposited, , open], exposure] = await Promise.all([exchange.read.collateralOf([seller.address]), exchange.read.exposureOf([seller.address])]);
     const kind = Number((await this.p.read('ProviderRegistry').read.getProvider([seller.address])).kind);
-    const deposit = collateralDeposit(deposited, open, addNotional, kind, await this.exchangeParams());
+    const deposit = collateralDeposit(deposited, open, addNotional, kind, await this.exchangeParams(), exposure, addExposure);
     if (deposit === 0n) return;
     await this.ensureUsdc(seller, deposit);
     await this.ensureAllowance(seller, deposit);
@@ -550,9 +579,11 @@ class PassRun {
     }
   }
 
-  private async placeAsk(seller: DemoAccount, seriesId: bigint, p: bigint, lots: bigint): Promise<bigint> {
-    const notional = (p * lots * (await this.lotDTokOf(seriesId))) / 1_000_000n;
-    await this.ensureCollateral(seller, notional);
+  /** A primary ask; the seller's collateral first covers it and the default exposure of its fills. */
+  private async placeAsk(seller: DemoAccount, m: ActivityMarket, seriesId: bigint, p: bigint, lots: bigint): Promise<bigint> {
+    const lotDTok = await this.lotDTokOf(seriesId);
+    const exposure = fillExposure(lots, lotDTok, p, await this.exchangeReference(m.key), await this.exchangeParams());
+    await this.ensureCollateral(seller, (p * lots * lotDTok) / 1_000_000n, exposure);
     const action = `${seller.name} asks ${lots} lots of series ${seriesId} at ${price(p)}`;
     const receipt = await this.send(seller, action, () =>
       this.p.as('CapacityExchange', seller.account).write.placeAsk([seriesId, p, lots, Source.Primary]),
@@ -606,6 +637,14 @@ class PassRun {
       const series = await this.upcoming(m, Math.max(1, this.cfg.depthSeries));
       const target = series[0];
       if (!target) return { ...base, skipped: `no hourly series listed from ${new Date(Number(this.now + this.cfg.leadSeconds) * 1000).toISOString().slice(11, 16)}Z on` };
+      // primary trading needs the exchange's reference price for the key (the index value, else governance's)
+      const exchangeReference = await this.exchangeReference(m.key);
+      if (exchangeReference === 0n) {
+        const skipped = 'no reference price on the exchange (no index value and none set by governance with setReferencePrice)';
+        this.a.warn(`noreference:${m.label}`, `activity: ${m.label}: ${skipped}; primary trades would revert NoReferencePrice`);
+        return { ...base, skipped };
+      }
+      const floor = primaryPriceFloor(exchangeReference, m.tick);
 
       // participants: eligible demo sellers and the demo buyers, in a seeded order per period
       const registry = this.p.read('ProviderRegistry');
@@ -625,7 +664,10 @@ class PassRun {
         raw.map(async (r) => ({ buyerEntity: await this.entityOf(r.buyer), sellerEntity: await this.entityOf(r.seller), volume: r.volume })),
       );
       const reference = await this.reference(m.key);
-      const level = periodLevel({ seed: this.cfg.seed, label: m.label, base: m.base, tick: m.tick, period: this.period, reference });
+      const driftReference = await this.driftReference(m.key);
+      const walked = periodLevel({ seed: this.cfg.seed, label: m.label, base: m.base, tick: m.tick, period: this.period, reference, driftReference });
+      // never below the exchange's primary price floor (70% of its reference price)
+      const level = walked < floor ? floor : walked;
       const jitter = this.cfg.jitter;
       const minTrades = this.cfg.minTrades + (jitter ? seededIndex(3, this.cfg.seed, 'trades', m.label, this.period) : 0);
       const plan = planTrades({
@@ -666,21 +708,27 @@ class PassRun {
         const need = new Map<number, bigint>();
         for (const t of plan.trades) need.set(t.seller, (need.get(t.seller) ?? 0n) + t.lots);
         const asksOf = new Map<number, { id: bigint; remaining: bigint }[]>();
+        const params = await this.exchangeParams();
         for (const [index, total] of need) {
           const s = this.acct(index);
-          const p = sellerPrice(this.cfg.seed, m.label, this.period, index, level, m.tick);
+          const offered = sellerPrice(this.cfg.seed, m.label, this.period, index, level, m.tick);
+          const p = offered < floor ? floor : offered;
           const resting = book
             .filter((o) => o.maker === s.address && o.side === Side.Ask && o.source === Source.Primary && o.remaining > 0n)
-            .filter((o) => (o.price > p ? o.price - p : p - o.price) <= REUSE_TICKS * m.tick)
-            .map((o) => ({ id: o.id, remaining: o.remaining }));
+            .filter((o) => o.price >= floor && (o.price > p ? o.price - p : p - o.price) <= REUSE_TICKS * m.tick)
+            .map((o) => ({ id: o.id, remaining: o.remaining, price: o.price }));
           const have = resting.reduce((x, o) => x + o.remaining, 0n);
-          if (have < total) {
-            try {
-              resting.push({ id: await this.placeAsk(s, target.id, p, total - have), remaining: total - have });
+          try {
+            // every fill adds its default exposure (at the lowest price it can fill at) to the requirement
+            const lowest = resting.reduce((x, o) => (o.price < x ? o.price : x), p);
+            const add = have < total ? total - have : 0n;
+            await this.ensureCollateral(s, (p * add * target.lotDTok) / 1_000_000n, fillExposure(total, target.lotDTok, lowest, exchangeReference, params));
+            if (add > 0n) {
+              resting.push({ id: await this.placeAsk(s, m, target.id, p, add), remaining: add, price: p });
               asks++;
-            } catch (error) {
-              errors.push(errorSummary(error));
             }
+          } catch (error) {
+            errors.push(errorSummary(error));
           }
           asksOf.set(index, resting);
         }
@@ -768,7 +816,7 @@ class PassRun {
     for (const seller of sellers) {
       if (askers.size >= this.cfg.depthOrders) break;
       if (askers.has(seller.address)) continue;
-      await this.placeAsk(seller, s.id, level + (DEPTH_GAP_TICKS + i) * m.tick, this.cfg.lots * (2n + i));
+      await this.placeAsk(seller, m, s.id, level + (DEPTH_GAP_TICKS + i) * m.tick, this.cfg.lots * (2n + i));
       askers.add(seller.address);
       placed++;
       i++;

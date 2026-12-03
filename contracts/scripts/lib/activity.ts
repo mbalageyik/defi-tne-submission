@@ -7,14 +7,16 @@
  *
  *  - sufficiency: the ComputePriceIndex tests on a period's prints, in the contract's integer arithmetic;
  *  - price walk: a bounded, seeded random walk per key, anchored on the index's own last value, so a
- *    restart reproduces the same level and no step can trip the 30% outlier hold;
+ *    restart reproduces the same level and no step can trip the 30% outlier hold or the 50% drift hold,
+ *    and never below the exchange's primary price floor (70% of the key's reference price);
  *  - trade plan: which demo buyer takes how many lots from which eligible demo seller, given every print
  *    already recorded in the period (anyone's), so the period ends SUFFICIENT without over-trading;
- *  - top-ups: settlement token, seller collateral and gas each account needs before it trades.
+ *  - top-ups: settlement token, seller collateral (open notional and the default exposure of fills) and gas
+ *    each account needs before it trades.
  */
 import { keccak256, stringToBytes, type Hex } from 'viem';
 import { BUYERS, DGT_MARKETS, eligibleSellers, type MarketKey } from './seedPlan.js';
-import { IndexFlag, ProviderKind, type ExchangeParams } from './sdk.js';
+import { IndexFlag, ProviderKind, imbalance, type ExchangeParams } from './sdk.js';
 
 const BPS = 10_000n;
 
@@ -29,6 +31,10 @@ export const SUFFICIENCY = {
   maxBuyerBps: 2_000n,
   /** A sufficient VWAP further than this from the official value (bps of it) is held. */
   outlierBandBps: 3_000n,
+  /** A sufficient VWAP further than this from the drift reference (bps of it) is held. */
+  driftBandBps: 5_000n,
+  /** The drift reference is the point this many periods back, or the drift anchor if that is later. */
+  driftLookbackPeriods: 24n,
 } as const;
 
 /** One arm's-length print as the index aggregates it: entities (registry.entityOf) and dTok volume. */
@@ -125,6 +131,34 @@ export function isOutlier(vwap: bigint, official: bigint): boolean {
   return diff * BPS > official * SUFFICIENCY.outlierBandBps;
 }
 
+/**
+ * Whether a sufficient VWAP inside the outlier band would still be held for drift: more than 50% from the
+ * drift reference, the value of the point 24 periods back or of the drift anchor if that is later
+ * (ComputePriceIndex._drifted; 0 means no reference).
+ */
+export function isDrifted(vwap: bigint, driftReference: bigint): boolean {
+  if (driftReference === 0n) return false;
+  const diff = vwap > driftReference ? vwap - driftReference : driftReference - vwap;
+  return diff * BPS > driftReference * SUFFICIENCY.driftBandBps;
+}
+
+/** The period whose point the drift hold tests `period` against: max(period − 24, drift anchor). */
+export function driftReferencePeriod(period: bigint, driftAnchorPeriod: bigint): bigint {
+  const back = period > SUFFICIENCY.driftLookbackPeriods ? period - SUFFICIENCY.driftLookbackPeriods : 0n;
+  return back > driftAnchorPeriod ? back : driftAnchorPeriod;
+}
+
+/** CapacityExchange.PRIMARY_PRICE_FLOOR_BPS: a primary price below 70% of the key's reference price is refused. */
+export const PRIMARY_PRICE_FLOOR_BPS = 7_000n;
+
+/** The lowest primary price on the tick that clears the floor against reference price R (one tick without R). */
+export function primaryPriceFloor(reference: bigint, tick: bigint): bigint {
+  if (tick <= 0n) throw new RangeError('tick must be positive');
+  const min = (reference * PRIMARY_PRICE_FLOOR_BPS + BPS - 1n) / BPS;
+  const onTick = ((min + tick - 1n) / tick) * tick;
+  return onTick < tick ? tick : onTick;
+}
+
 // ── Seeded randomness ──────────────────────────────────────────────────────────────────────
 
 /** A uniform integer in [−10,000, 10,000] from the seed and `parts` (keccak256, so stable everywhere). */
@@ -160,9 +194,11 @@ export interface WalkParams {
   readonly bandBps: bigint;
   /** The level stays within reference ± this, bps of the reference: well inside the 30% outlier band. */
   readonly maxMoveBps: bigint;
+  /** The level stays within the drift reference ± this, bps of it: well inside the 50% drift band. */
+  readonly maxDriftBps: bigint;
 }
 
-export const DEFAULT_WALK: WalkParams = { stepBps: 200n, revertBps: 1_500n, bandBps: 2_500n, maxMoveBps: 2_000n };
+export const DEFAULT_WALK: WalkParams = { stepBps: 200n, revertBps: 1_500n, bandBps: 2_500n, maxMoveBps: 2_000n, maxDriftBps: 4_000n };
 
 /** `value` rounded to the nearest multiple of `tick` (half up), never below one tick. */
 export function roundToTickNearest(value: bigint, tick: bigint): bigint {
@@ -183,13 +219,16 @@ export interface LevelInput {
    * SUFFICIENT, else the key's official value; 0 or undefined before the key has one (then the base).
    */
   readonly reference?: bigint | undefined;
+  /** The value the period's drift is tested against (see isDrifted); 0 or undefined when there is none. */
+  readonly driftReference?: bigint | undefined;
   readonly walk?: WalkParams;
 }
 
 /**
  * The price level of `period`: reference + mean reversion toward the base + a seeded step, kept within
  * the base band and within maxMoveBps of the reference (when the two ranges do not meet, as close to the
- * base as maxMoveBps allows), rounded to the tick. Deterministic in its inputs.
+ * base as maxMoveBps allows) and, where that range meets it, within maxDriftBps of the drift reference,
+ * rounded to the tick. Deterministic in its inputs.
  */
 export function periodLevel(input: LevelInput): bigint {
   const w = input.walk ?? DEFAULT_WALK;
@@ -202,8 +241,16 @@ export function periodLevel(input: LevelInput): bigint {
   const baseHi = (base * (BPS + w.bandBps)) / BPS;
   const refLo = (r * (BPS - w.maxMoveBps)) / BPS;
   const refHi = (r * (BPS + w.maxMoveBps)) / BPS;
-  const lo = baseLo > refLo ? baseLo : refLo;
-  const hi = baseHi < refHi ? baseHi : refHi;
+  let lo = baseLo > refLo ? baseLo : refLo;
+  let hi = baseHi < refHi ? baseHi : refHi;
+  const d = input.driftReference;
+  if (d !== undefined && d > 0n && lo <= hi) {
+    const dLo = (d * (BPS - w.maxDriftBps)) / BPS;
+    const dHi = (d * (BPS + w.maxDriftBps)) / BPS;
+    const lo2 = lo > dLo ? lo : dLo;
+    const hi2 = hi < dHi ? hi : dHi;
+    if (lo2 <= hi2) [lo, hi] = [lo2, hi2];
+  }
   let level: bigint;
   if (lo > hi) level = r > base ? refLo : refHi;
   else level = target < lo ? lo : target > hi ? hi : target;
@@ -366,21 +413,45 @@ export function faucetDraws(balance: bigint, need: bigint, floor: bigint, maxDra
   return Array.from({ length: Math.min(count, maxDraws) }, () => FAUCET_LIMIT);
 }
 
-/** CapacityExchange collateral required for `openNotional` (0 without any, else max(minimum, rate)). */
-export function requiredCollateral(openNotional: bigint, kind: number, params: ExchangeParams): bigint {
+/**
+ * Default exposure a primary fill of `lots` at `price` adds to the seller's collateral requirement
+ * (CapacityExchange._newFill): ⌈lots × lotDTok × (max(0, R − price) + max(α · R, A_floor) + 1) / 1e6⌉ at
+ * the key's reference price R (`referencePrice(key)`: the index value, else the governance value).
+ */
+export function fillExposure(lots: bigint, lotDTok: bigint, price: bigint, reference: bigint, params: Pick<ExchangeParams, 'adderAlphaBps' | 'adderFloor'>): bigint {
+  if (lots === 0n) return 0n;
+  const { imbalancePrice } = imbalance(0n, price, reference, params.adderAlphaBps, params.adderFloor);
+  return (lots * lotDTok * (imbalancePrice + 1n) + 999_999n) / 1_000_000n;
+}
+
+/**
+ * CapacityExchange collateral requirement: 0 without open notional, else max(minimum, open notional ×
+ * rate, open exposure), the minimum and the rate of the provider's kind.
+ */
+export function requiredCollateral(openNotional: bigint, kind: number, params: ExchangeParams, openExposure = 0n): bigint {
   if (openNotional === 0n) return 0n;
   const dc = kind === ProviderKind.DataCenter;
   const byRate = (openNotional * BigInt(dc ? params.collateralBpsDataCenter : params.collateralBpsLocal)) / BPS;
   const min = dc ? params.minCollateralDataCenter : params.minCollateralLocal;
-  return byRate > min ? byRate : min;
+  const required = byRate > min ? byRate : min;
+  return openExposure > required ? openExposure : required;
 }
 
 /**
- * Collateral a seller deposits before asks adding `addNotional`: none while what it holds covers the
- * new requirement, else enough for the requirement plus 20% headroom (so it does not top up every period).
+ * Collateral a seller deposits before asks adding `addNotional` whose fills add `addExposure` (on top of
+ * the `openExposure` of its unsettled fills): none while what it holds covers the requirement once they
+ * are all filled, else enough for it plus 20% headroom (so it does not top up every period).
  */
-export function collateralDeposit(deposited: bigint, openNotional: bigint, addNotional: bigint, kind: number, params: ExchangeParams): bigint {
-  const required = requiredCollateral(openNotional + addNotional, kind, params);
+export function collateralDeposit(
+  deposited: bigint,
+  openNotional: bigint,
+  addNotional: bigint,
+  kind: number,
+  params: ExchangeParams,
+  openExposure = 0n,
+  addExposure = 0n,
+): bigint {
+  const required = requiredCollateral(openNotional + addNotional, kind, params, openExposure + addExposure);
   if (deposited >= required) return 0n;
   return (required * 12n) / 10n - deposited;
 }

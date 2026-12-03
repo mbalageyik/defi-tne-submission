@@ -116,7 +116,8 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     grade: Grade.G3,
     dataClass: DataClass.D1,
     track: VerificationTrack.Attested,
-    collateral: usd(100),
+    // enough for the default exposure of every open-market ask it rests if all of them are taken ($112.80)
+    collateral: usd(150),
     model: 'demo-open-32b-instruct',
     metadata: { name: 'Ostrava GPU Co-op (2× Mac Studio)', models: ['demo-open-32b-instruct'], hardware: '2× Mac Studio, Ostrava', backend: 'llama.cpp' },
   },

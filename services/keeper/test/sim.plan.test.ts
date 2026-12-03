@@ -15,11 +15,15 @@ import {
   SUFFICIENCY,
   assessPrints,
   collateralDeposit,
+  driftReferencePeriod,
   faucetDraws,
+  fillExposure,
   gasTopUp,
+  isDrifted,
   isOutlier,
   periodLevel,
   planTrades,
+  primaryPriceFloor,
   requiredCollateral,
   roundToTickNearest,
   seededBps,
@@ -33,7 +37,7 @@ import {
   type Trader,
 } from '../../../contracts/scripts/lib/activity.js';
 import { ACCOUNT_COUNT, DEMO_ACCOUNT_INFO, IDX, childKey, demoAccounts } from '../../../contracts/scripts/lib/accounts.js';
-import { BUYERS, PROVIDERS } from '../../../contracts/scripts/lib/seedPlan.js';
+import { BUYERS, COMPLETED_SERIES, HISTORY_MARKETS, OPEN_MARKETS, OPEN_ORDERS, PROVIDERS, providerSpec } from '../../../contracts/scripts/lib/seedPlan.js';
 import { DEFAULT_EXCHANGE_PARAMS, DEV_ACCOUNTS, IndexFlag, ProviderKind } from '@tne/sdk';
 
 const H_LOT = 600_000n; // dTok per lot of an hourly series
@@ -236,6 +240,50 @@ describe('price walk', () => {
     assert.equal(sellerPrice('s', m.label, 5n, 9, m.tick, m.tick) >= m.tick, true, 'never below one tick');
   });
 
+  it('keeps within 40% of the drift reference (inside the 50% drift band) where the other bounds allow it', () => {
+    const m = ACTIVITY_MARKETS[1]!;
+    // a released jump left the drift reference 35% above the base: the walk still never trips the drift hold
+    const driftReference = (m.base * 135n) / 100n;
+    let reference: bigint | undefined;
+    for (let period = 1n; period < 200n; period++) {
+      const level = periodLevel({ seed: 'tne-demo', label: m.label, base: m.base, tick: m.tick, period, reference, driftReference });
+      assert.equal(isDrifted(level, driftReference), false, `period ${period}: ${level}`);
+      if (reference !== undefined) assert.equal(isOutlier(level, reference), false);
+      reference = level;
+    }
+    // a drift reference 40% below the base pulls the level down to within 40% of it (to the tick)
+    const dref = (m.base * 60n) / 100n;
+    const low = periodLevel({ seed: 's', label: m.label, base: m.base, tick: m.tick, period: 3n, reference: m.base, driftReference: dref });
+    assert.ok(low <= (dref * 14n) / 10n + m.tick, `${low}`);
+    assert.equal(isDrifted(low, dref), false);
+    assert.equal(isOutlier(low, m.base), false);
+    // one that no level within 20% of the reference can meet is left aside (the other bounds win)
+    const apart = periodLevel({ seed: 's', label: m.label, base: m.base, tick: m.tick, period: 3n, reference: m.base, driftReference: m.base / 2n });
+    assert.equal(apart, periodLevel({ seed: 's', label: m.label, base: m.base, tick: m.tick, period: 3n, reference: m.base }));
+    assert.equal(DEFAULT_WALK.maxDriftBps < SUFFICIENCY.driftBandBps, true);
+  });
+
+  it('holds for drift beyond 50% of the reference 24 periods back or at the anchor, as ComputePriceIndex does', () => {
+    assert.equal(isDrifted(3_000_000n, 2_000_000n), false, 'exactly 50% is not held');
+    assert.equal(isDrifted(3_000_001n, 2_000_000n), true);
+    assert.equal(isDrifted(999_999n, 2_000_000n), true);
+    assert.equal(isDrifted(9_000_000n, 0n), false, 'no reference, no drift test');
+    assert.equal(driftReferencePeriod(100n, 10n), 76n);
+    assert.equal(driftReferencePeriod(100n, 90n), 90n, 'a later anchor (first official point or a release) wins');
+    assert.equal(driftReferencePeriod(10n, 0n), 0n);
+  });
+
+  it('knows the primary price floor of the exchange: 70% of the reference price, on the tick', () => {
+    assert.equal(primaryPriceFloor(2_450_000n, 5_000n), 1_715_000n);
+    assert.equal(primaryPriceFloor(621_000n, 1_000n), 435_000n, '434,700 rounded up to the tick');
+    assert.equal(primaryPriceFloor(0n, 1_000n), 1_000n);
+    // the contract refuses price × 1e4 < R × 7,000
+    for (const [r, tick] of [[4_820_000n, 5_000n], [1_153_000n, 1_000n], [619_000n, 1_000n]] as const) {
+      const f = primaryPriceFloor(r, tick);
+      assert.ok(f * 10_000n >= r * 7_000n && (f - tick) * 10_000n < r * 7_000n);
+    }
+  });
+
   it('rounds to the nearest tick, half up, never to zero', () => {
     assert.equal(roundToTickNearest(2_452_499n, 5_000n), 2_450_000n);
     assert.equal(roundToTickNearest(2_452_500n, 5_000n), 2_455_000n);
@@ -277,6 +325,56 @@ describe('top-ups', () => {
     // a local provider whose collateral was slashed: required $25 minimum, deposit 1.2 × 25 − 10
     assert.equal(collateralDeposit($(10), 0n, $(1), ProviderKind.Local, p), $(20));
     assert.equal(collateralDeposit(0n, $(40_000), $(20_000), ProviderKind.DataCenter, p), $(7_200));
+  });
+
+  it('sizes the default exposure of a fill at the reference price as the exchange does', () => {
+    const p = DEFAULT_EXCHANGE_PARAMS;
+    const D_LOT = 14_400_000n;
+    // the seed's 40% sale: 33 D lots of G4.EUW.D0 at $0.619 against R = $0.62 (InsufficientCollateral(60000000, 119275676) at $60)
+    assert.equal(fillExposure(33n, D_LOT, 619_000n, 620_000n, p), 119_275_676n);
+    // above the reference only the adder counts: max(15% × $2.45, $0.25) + 1e-6 per M dTok
+    assert.equal(fillExposure(10n, H_LOT, 2_500_000n, 2_450_000n, p), 2_205_006n);
+    assert.equal(fillExposure(0n, H_LOT, 2_500_000n, 2_450_000n, p), 0n);
+    // the requirement is max(minimum, rate × open notional, open exposure)
+    assert.equal(requiredCollateral($(100), ProviderKind.Local, p, $(119)), $(119));
+    assert.equal(requiredCollateral($(1_000), ProviderKind.Local, p, $(119)), $(200));
+    assert.equal(requiredCollateral(0n, ProviderKind.Local, p, $(119)), 0n);
+    // a seller about to be filled for $119.28 of exposure tops up to 1.2 × that
+    assert.equal(collateralDeposit($(60), 0n, $(300), ProviderKind.Local, p, 0n, 119_275_676n), 143_130_811n - $(60));
+    assert.equal(collateralDeposit($(150), 0n, $(300), ProviderKind.Local, p, 0n, 119_275_676n), 0n);
+  });
+
+  it('gives every seed provider collateral for its step-2 sale and for all of its open-market asks taken at once', () => {
+    const p = DEFAULT_EXCHANGE_PARAMS;
+    const lotOf = (slot: string): bigint => (slot === 'D' ? 14_400_000n : H_LOT);
+    const required = (index: number, notional: bigint, exposure: bigint): bigint => requiredCollateral(notional, providerSpec(index).kind, p, exposure);
+    // step 2: the key has no index value yet, so R is the deploy's reference price (the base level)
+    const r2 = ACTIVITY_MARKETS.find((m) => m.label === COMPLETED_SERIES.market.label)!.base;
+    for (const sale of COMPLETED_SERIES.sales) {
+      const notional = (sale.price * sale.lots * 14_400_000n) / 1_000_000n;
+      const need = required(sale.seller, notional, fillExposure(sale.lots, 14_400_000n, sale.price, r2, p));
+      assert.ok(need <= providerSpec(sale.seller).collateral, `#${sale.seller} needs ${need} for its step-2 sale`);
+    }
+    // step 5: R is the official value the history ends on; every resting ask filled in full
+    const open = new Map<number, { notional: bigint; exposure: bigint }>();
+    for (const m of OPEN_MARKETS) {
+      const r5 = HISTORY_MARKETS.find((h) => h.label === m.label)!.levels.at(-1)!;
+      for (const o of OPEN_ORDERS.filter((x) => x.side === 'ask')) {
+        const maker = m.makers[o.who % m.makers.length]!;
+        const price = m.level + o.ticks * m.tick;
+        assert.ok(price >= primaryPriceFloor(r5, m.tick), `${m.label} ask at ${price} clears the price floor`);
+        const cur = open.get(maker) ?? { notional: 0n, exposure: 0n };
+        open.set(maker, {
+          notional: cur.notional + (price * o.lots * lotOf(o.slot)) / 1_000_000n,
+          exposure: cur.exposure + fillExposure(o.lots, lotOf(o.slot), price, r5, p),
+        });
+      }
+    }
+    for (const [maker, v] of open) {
+      const need = required(maker, v.notional, v.exposure);
+      assert.ok(need <= providerSpec(maker).collateral, `#${maker} needs ${need} if all its open-market asks are taken`);
+    }
+    assert.ok(PROVIDERS.every((x) => x.collateral > 0n));
   });
 
   it('sends gas only below the floor, up to the target', () => {

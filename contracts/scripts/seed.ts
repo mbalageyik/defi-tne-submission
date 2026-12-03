@@ -516,7 +516,7 @@ class Seeder {
     await this.lpDeposit();
     await this.registerProviders();
     const n = await this.topUpCollateral();
-    this.log(`  collateral: ${n} providers posted (DataCenter $6,000–$10,000, Local $100–$150)`);
+    this.log(`  collateral: ${n} providers posted (DataCenter $6,000–$10,000, Local $150)`);
     this.ran.push('1 participants');
   }
 
