@@ -48,7 +48,7 @@ export interface WaitOptions {
 }
 
 /**
- * Calls `probe` until it returns a value other than undefined. Fails when `service` exits or the
+ * Calls `probe` until it gives a value other than undefined. Fails when `service` exits or the
  * timeout passes; `what` says what was awaited ("the gateway to answer /health").
  */
 export async function waitFor<T>(what: string, probe: () => Promise<T | undefined>, options: WaitOptions): Promise<T> {
