@@ -454,6 +454,27 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
     return c.json(report);
   });
 
+  // ── API key revocation ─────────────────────────────────────────────────────────────────
+
+  // a buyer's signed revocation of its keys (@tne/sdk createKeyRevocation): no key needed to send it
+  app.post(
+    '/v1/keys/revoke',
+    bodyLimit({
+      maxSize: 16 * 1024,
+      onError: (c) => c.json(new OpenAIError(413, 'request body too large', { code: 'request_too_large' }).toJSON(), 413),
+    }),
+    async (c) => {
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        throw new OpenAIError(400, 'request body must be JSON', { code: 'invalid_json' });
+      }
+      const r = await auth.revoke(body);
+      return c.json({ buyer: r.buyer, revokedBefore: r.revokedBefore, revokedBeforeIso: formatIsoUtc(r.revokedBefore) });
+    },
+  );
+
   // ── completions ─────────────────────────────────────────────────────────────────────────
 
   const noRoute = (result: Extract<RouteResult, { ok: false }>, ent: Entitlement, model: string): OpenAIError =>

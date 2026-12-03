@@ -5,6 +5,7 @@
  *   probes/<instance>/<seriesId>.jsonl            window observations and probe outcomes per seller
  *   evidence/<instance>/<seriesId>/<seller>.json  evidence bundle (canonical JSON; keccak256 = evidenceHash)
  *   evidence/<instance>/<seriesId>/<seller>.report.json  signed DeliveryReport and submission status
+ *   keys/<instance>/revocations.jsonl              buyers' signed revocations of their API keys
  *
  * `instance` identifies one deployment (chain id + a hash of its deployment record), so a redeployed
  * local chain never mixes its series ids with an earlier one's. Appends are synchronous: one write per
@@ -52,6 +53,10 @@ export class DataStore {
 
   reportFile(seriesId: bigint, seller: Address): string {
     return join(this.root, 'evidence', this.instance, `${seriesId}`, `${segment(seller.toLowerCase(), 'seller')}.report.json`);
+  }
+
+  revocationsFile(): string {
+    return join(this.root, 'keys', this.instance, 'revocations.jsonl');
   }
 
   /** Series ids that have a receipts or probes file. */

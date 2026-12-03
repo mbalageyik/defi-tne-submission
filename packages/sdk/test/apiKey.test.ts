@@ -11,10 +11,14 @@ import {
   apiKeyFromAuthorization,
   apiKeyMessage,
   createApiKey,
+  createKeyRevocation,
   encodeApiKey,
+  gatewayHttpOrigin,
   newApiKeyNonce,
   parseApiKey,
+  parseKeyRevocation,
   verifyApiKey,
+  verifyKeyRevocation,
   type ApiKeyErrorCode,
   type ApiKeySigner,
 } from '../src/apiKey.js';
@@ -191,7 +195,11 @@ describe('API key verification', () => {
       [`tne_${b64json([1, 2])}.${sig}`, 'invalid_payload'],
       [`tne_${b64json({ ...payload, extra: 1 })}.${sig}`, 'invalid_payload'],
       [`tne_${b64json({ v: 1, buyer: buyer.address, exp: NOW })}.${sig}`, 'invalid_payload'],
-      [`tne_${b64json({ ...payload, v: 2 })}.${sig}`, 'unsupported_version'],
+      [`tne_${b64json({ ...payload, v: 3 })}.${sig}`, 'unsupported_version'],
+      [`tne_${b64json({ ...payload, v: 2 })}.${sig}`, 'invalid_payload'],
+      [`tne_${b64json({ ...payload, v: 2, chainId: 43113, gateway: 'https://gw.example/path', iat: NOW })}.${sig}`, 'invalid_payload'],
+      [`tne_${b64json({ ...payload, v: 2, chainId: 0, gateway: 'https://gw.example', iat: NOW })}.${sig}`, 'invalid_payload'],
+      [`tne_${b64json({ ...payload, v: 2, chainId: 43113, gateway: 'https://gw.example', iat: NOW + 601 })}.${sig}`, 'invalid_payload'],
       [`tne_${b64json({ ...payload, nonce: NONCE.toUpperCase() })}.${sig}`, 'invalid_payload'],
       [`tne_${b64json({ ...payload, nonce: 'abc' })}.${sig}`, 'invalid_payload'],
       [`tne_${b64json({ ...payload, buyer: '0x1234' })}.${sig}`, 'invalid_payload'],
@@ -204,6 +212,88 @@ describe('API key verification', () => {
       assert.equal(await verifyCode(key), code, key);
     }
     assert.equal(await verifyCode(undefined as unknown as string), 'malformed');
+  });
+});
+
+describe('bound keys (v2) and revocations', () => {
+  const GATEWAY = 'https://gw.example';
+  const expect = (allowUnbound = false) => ({ chainId: 43113, acceptsGateway: (o: string) => o === GATEWAY, allowUnbound });
+
+  it('a bound key names the gateway origin and chain in the signed text', async () => {
+    const k = await createApiKey({ signer: buyer, now: NOW, nonce: NONCE, chainId: 43113, gateway: 'https://GW.example:443/v1' });
+    assert.deepEqual(k.payload, { v: 2, buyer: buyer.address, chainId: 43113, gateway: GATEWAY, iat: NOW, exp: NOW + DEFAULT_API_KEY_TTL_SECONDS, nonce: NONCE });
+    assert.equal(
+      k.message,
+      [
+        'Exchange of AI: API key',
+        '',
+        'Sign to create an API key for the Exchange of AI gateway named below. The key works only there.',
+        'Signing does not send a transaction and does not move funds.',
+        '',
+        'Gateway: https://gw.example',
+        'Chain ID: 43113',
+        'Buyer: 0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+        'Issued: 2026-12-04T10:00:00Z (1796378400)',
+        'Expires: 2027-01-03T10:00:00Z (1798970400)',
+        `Nonce: ${NONCE}`,
+        'Version: 2',
+      ].join('\n'),
+    );
+    assert.deepEqual(parseApiKey(k.key), { payload: k.payload, signature: k.signature, message: k.message });
+    assert.ok(k.key.length < MAX_API_KEY_LENGTH);
+    assert.equal(gatewayHttpOrigin('wss://gw.example/v1/nodes/connect'), GATEWAY);
+    await assert.rejects(createApiKey({ signer: buyer, chainId: 43113 }), (e: unknown) => e instanceof ApiKeyError && e.code === 'invalid_payload');
+  });
+
+  it('a verifier refuses keys for another gateway or chain, and unbound keys unless it allows them', async () => {
+    const bound = await createApiKey({ signer: buyer, now: NOW, nonce: NONCE, chainId: 43113, gateway: GATEWAY });
+    const code = async (key: string, options: Parameters<typeof verifyApiKey>[1]): Promise<string> => {
+      const r = await verifyApiKey(key, options);
+      return r.ok ? 'ok' : r.code;
+    };
+    assert.equal(await code(bound.key, { now: NOW, expect: expect() }), 'ok');
+    assert.equal(await code(bound.key, { now: NOW, expect: { ...expect(), chainId: 202612 } }), 'wrong_gateway');
+    assert.equal(await code(bound.key, { now: NOW, expect: { ...expect(), acceptsGateway: () => false } }), 'wrong_gateway');
+    const unbound = await createApiKey({ signer: buyer, now: NOW, nonce: NONCE });
+    assert.equal(await code(unbound.key, { now: NOW, expect: expect() }), 'unbound');
+    assert.equal(await code(unbound.key, { now: NOW, expect: expect(true) }), 'ok');
+    // the gateway in the key is signed: rewriting it breaks the signature
+    assert.equal(await code(encodeApiKey({ ...bound.payload, gateway: 'https://evil.example' } as typeof bound.payload, bound.signature), { now: NOW }), 'invalid_signature');
+    // a key issued in the future could outlive a revocation: refused
+    const future = await createApiKey({ signer: buyer, now: NOW + 3_600, nonce: NONCE, chainId: 43113, gateway: GATEWAY });
+    assert.equal(await code(future.key, { now: NOW }), 'invalid_payload');
+  });
+
+  it('keys live at most 90 days', async () => {
+    assert.equal(MAX_API_KEY_TTL_SECONDS, 90 * 86_400);
+    const payload = { v: 1, buyer: buyer.address, exp: NOW + 365 * 86_400, nonce: NONCE } as const;
+    const key = encodeApiKey(payload, await buyer.signMessage({ message: apiKeyMessage(payload) }));
+    assert.equal(await verifyCode(key), 'lifetime_too_long');
+  });
+
+  it('a revocation is the buyer’s signature over the gateway, chain and time', async () => {
+    const r = await createKeyRevocation({ signer: buyer, chainId: 43113, gateway: 'https://gw.example/', now: NOW });
+    assert.deepEqual([r.buyer, r.chainId, r.gateway, r.before], [buyer.address, 43113, GATEWAY, NOW]);
+    assert.equal(
+      r.message,
+      [
+        'Exchange of AI: revoke API keys',
+        '',
+        'Sign to revoke every API key this wallet made for the gateway named below until the time shown.',
+        'Signing does not send a transaction and does not move funds.',
+        '',
+        'Gateway: https://gw.example',
+        'Chain ID: 43113',
+        'Buyer: 0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+        'Revoke keys issued at or before: 2026-12-04T10:00:00Z (1796378400)',
+      ].join('\n'),
+    );
+    const parsed = parseKeyRevocation(JSON.parse(JSON.stringify(r)));
+    assert.equal(await verifyKeyRevocation(parsed.revocation, parsed.signature), true);
+    assert.equal(await verifyKeyRevocation({ ...parsed.revocation, buyer: stranger.address }, parsed.signature), false);
+    assert.equal(await verifyKeyRevocation({ ...parsed.revocation, before: NOW + 1 }, parsed.signature), false);
+    assert.throws(() => parseKeyRevocation({ ...r, signature: '0x12' }), ApiKeyError);
+    assert.throws(() => parseKeyRevocation({ ...r, gateway: 'gw.example' }), ApiKeyError);
   });
 });
 

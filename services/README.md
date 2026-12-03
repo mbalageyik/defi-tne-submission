@@ -83,6 +83,7 @@ pnpm --filter @tne/gateway start
 | `GET /v1/models` | – | OpenAI model list of the models connected nodes serve, each with `tne` metadata (providers, weight digests, backends, active series). |
 | `POST /v1/chat/completions` | API key | OpenAI-compatible chat completion; `"stream": true` answers with server-sent events ending in `data: [DONE]`. |
 | `GET /v1/usage` | API key | The buyer's entitlements (series, units, rate), usage buckets and receipts. |
+| `POST /v1/keys/revoke` | buyer signature | A signed revocation (`@tne/sdk` `createKeyRevocation`): every key the buyer made for this gateway until its time is refused from then on. |
 | `GET /v1/providers` | – | Connected nodes: models, measured tok/s, availability, recent probes. |
 | `GET /v1/series/:id/delivery` | – | Per seller: contracted dTok, availability, traffic shortfall, provisional deliveredBps. |
 | `GET /v1/evidence/:seriesId/:seller` | – | The evidence bundle, byte for byte (its keccak256 is the report's `evidenceHash`). |
@@ -95,13 +96,19 @@ You need an API key and units of a series whose delivery window is open now.
 
 **Get a key.** In the web app, open the **Use** page, connect the buyer wallet and sign: the page shows a
 key `tne_<payload>.<signature>` (an EIP-191 signature over the canonical message of `@tne/sdk/apiKey`;
-nothing is sent on chain). Keys expire (30 days by default); a key can be refused before then by adding
-its nonce to `REVOKED_KEY_NONCES`. For scripts on a local chain, the SDK makes one from a dev account
+nothing is sent on chain). A key names the gateway it is for (the origin buyers call) and the chain, so it
+is refused anywhere else; keys that name no gateway (version 1) work only on a local devnet gateway without
+`GATEWAY_PUBLIC_URL`. Keys expire (30 days by default, 90 at most). The buyer revokes every key it made
+until now by signing a revocation and posting it to `POST /v1/keys/revoke`; the operator can also refuse
+key nonces with `REVOKED_KEY_NONCES`. For scripts on a local chain, the SDK makes one from a dev account
 (here #13, a seeded buyer):
 
 ```sh
 cd services/gateway
-npx tsx --eval "import { createApiKey, devAccount } from '@tne/sdk'; createApiKey({ signer: devAccount(13) }).then((k) => console.log(k.key))"
+npx tsx --eval "import { createApiKey, devAccount } from '@tne/sdk'; createApiKey({ signer: devAccount(13), chainId: 31337, gateway: 'http://127.0.0.1:8787' }).then((k) => console.log(k.key))"
+
+# revoke every key of that buyer made until now
+npx tsx --eval "import { createKeyRevocation, devAccount } from '@tne/sdk'; createKeyRevocation({ signer: devAccount(13), chainId: 31337, gateway: 'http://127.0.0.1:8787' }).then((r) => fetch('http://127.0.0.1:8787/v1/keys/revoke', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(r) })).then((res) => res.text()).then(console.log)"
 ```
 
 **curl**
@@ -172,7 +179,7 @@ Errors use the OpenAI shape `{"error": {"message", "type", "param", "code"}}`:
 | 400 | `invalid_json`, `invalid_series`, … | Malformed request (the message names the field). |
 | 400 | `context_length_exceeded` | The prompt (about four characters per token) plus `max_tokens` exceed the context the series grade serves at par (G1 200,000 · G2 128,000 · G3 64,000 · G4 32,000 tokens). |
 | 400 | `request_rejected` | Every provider tried refused the request itself (its backend answered HTTP 400, 413 or 422). |
-| 401 | `missing_api_key`, `expired_api_key`, `revoked_api_key`, `invalid_api_key` | No key, or the key does not verify. |
+| 401 | `missing_api_key`, `expired_api_key`, `revoked_api_key`, `invalid_api_key` | No key, or the key does not verify: wrong signature, made for another gateway or chain, longer than 90 days, or revoked by its buyer. |
 | 403 | `no_units`, `no_active_capacity`, `series_not_active` | The buyer holds no units of a series whose window is open now. |
 | 404 | `model_not_found`, `series_not_found`, … | Unknown model or series. |
 | 413 | `request_too_large` | Body over the limit, or a job too large for a provider node (1 MiB). |

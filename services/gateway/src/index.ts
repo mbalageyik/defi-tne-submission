@@ -22,7 +22,7 @@ import {
 import { ConfigError, isMainModule, loadDotEnv, readDeploymentDocument } from '../../shared/env.js';
 import { createLogger, errorMessage, type Logger } from '../../shared/log.js';
 import { Attestor } from './attestor.js';
-import { Authenticator } from './auth.js';
+import { Authenticator, gatewayKeyExpectation, revocationLog } from './auth.js';
 import { createPublic, createViemChainView } from './chain.js';
 import { defaultTrustMockSpeed, readGatewayEnv, type GatewayEnv } from './config.js';
 import { DeliveryLedger } from './delivery.js';
@@ -75,7 +75,13 @@ export async function startGateway(env: GatewayEnv, logger: Logger): Promise<Sta
   ledger.replay();
   const market = new Market(chain);
   await market.refresh(true);
-  const auth = new Authenticator(chain, market, { revokedNonces: env.revokedNonces });
+  // API keys must name this gateway (GATEWAY_PUBLIC_URL, else a loopback origin) and chain; keys that name
+  // no gateway only on a local devnet without a public URL
+  const auth = new Authenticator(chain, market, {
+    revokedNonces: env.revokedNonces,
+    expect: gatewayKeyExpectation(chainId, env.publicUrls, local && env.publicUrls.length === 0),
+    revocations: revocationLog(store),
+  });
   const meter = new Meter();
   const registry = new NodeRegistry();
   const router = new Router(registry);

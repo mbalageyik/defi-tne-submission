@@ -21,7 +21,7 @@ import { silentLogger } from '../../shared/log.js';
 import { MockBackend, type MockBackendOptions } from '../../node/src/backends/mock.js';
 import { NodeClient } from '../../node/src/client.js';
 import { Attestor } from '../src/attestor.js';
-import { Authenticator, type AuthenticatorOptions } from '../src/auth.js';
+import { Authenticator, gatewayKeyExpectation, revocationLog, type AuthenticatorOptions } from '../src/auth.js';
 import type { ChainView, PositionInfo, ProviderInfo, SpotInputs } from '../src/chain.js';
 import { DeliveryLedger } from '../src/delivery.js';
 import { Market } from '../src/market.js';
@@ -47,7 +47,7 @@ const qualified = (grade: number, region = 1, dataClass = 2): ProviderInfo => ({
 });
 
 export class FakeChain implements ChainView {
-  readonly chainId = 31337;
+  readonly chainId: number = 31337;
   readonly oracle: Address = '0x5FC8d32690cc91D4c39d9d3abcBD16989F875707';
   time = T0 + 600n;
   threshold = 1;
@@ -202,7 +202,10 @@ export async function startHarness(
   const store = new DataStore(dir, 'test-instance');
   const ledger = new DeliveryLedger(store);
   const market = new Market(chain, { seriesTtlMs: 0, sellersTtlMs: 0 });
-  const auth = new Authenticator(chain, market, { cacheMs: 0, ...options.auth });
+  // keys must name this gateway: one of its public URLs, or a loopback origin (and v1 keys are accepted) without any
+  const publicUrls = options.config?.publicUrls ?? [];
+  const expect = gatewayKeyExpectation(options.config?.chainId ?? chain.chainId, publicUrls, publicUrls.length === 0);
+  const auth = new Authenticator(chain, market, { cacheMs: 0, expect, revocations: revocationLog(store), ...options.auth });
   const trustMockSpeed = options.trustMockSpeed ?? true;
   const meter = new Meter();
   const registry = new NodeRegistry();

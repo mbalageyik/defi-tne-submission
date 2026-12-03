@@ -9,7 +9,21 @@ import type { AddressInfo } from 'node:net';
 import { describe, test } from 'node:test';
 import type { LocalAccount } from 'viem';
 import { WebSocket } from 'ws';
-import { NODE_CONNECT_PATH, createApiKey, devAccount, encodeNodeMessage, gatewayOrigin, nodeLoginMessage, vwap, type NodeJobRequest, type NodeModel } from '@tne/sdk';
+import {
+  NODE_CONNECT_PATH,
+  apiKeyMessage,
+  createApiKey,
+  createKeyRevocation,
+  devAccount,
+  encodeApiKey,
+  encodeNodeMessage,
+  gatewayOrigin,
+  newApiKeyNonce,
+  nodeLoginMessage,
+  vwap,
+  type NodeJobRequest,
+  type NodeModel,
+} from '@tne/sdk';
 import { silentLogger } from '../../shared/log.js';
 import { OpenAIBackend } from '../../node/src/backends/openai.js';
 import type { Backend, ChatResult } from '../../node/src/backends/types.js';
@@ -536,6 +550,90 @@ describe('F5: a node login is bound to the gateway the node dialed and its chain
       await victim.stop();
       real.close();
       await new Promise<void>((r) => evil.close(() => r()));
+      await h.close();
+    }
+  });
+});
+
+describe('F8: API keys name their gateway and chain, buyers can revoke them, and live at most 90 days', () => {
+  class FujiChain extends FakeChain {
+    override readonly chainId = 43113;
+  }
+  class L1Chain extends FakeChain {
+    override readonly chainId = 202612;
+  }
+  const withMarket = (chain: FakeChain, seller: LocalAccount): FakeChain => {
+    const s = chain.addSeries(T0);
+    chain.addPosition(s, seller.address, 1n);
+    chain.setBalance(BUYER.address, s, 1n);
+    return chain;
+  };
+  const hi = { model: 'auto', messages: [{ role: 'user', content: 'hi' }], max_tokens: 4 };
+
+  test('a key made for one gateway and chain is refused by another; unbound keys are refused where a gateway has a public URL', async () => {
+    const fuji = await startHarness(withMarket(new FujiChain(), SELLER), { config: { chainId: 43113, instance: 'fuji-demo', publicUrls: ['https://fuji-gw.example'] } });
+    const l1 = await startHarness(withMarket(new L1Chain(), HONEST), { config: { chainId: 202612, instance: 'l1-main', publicUrls: ['https://l1-gw.example'] } });
+    try {
+      // no node is connected: a request that authenticates gets 503 no_provider_available, one that does not gets 401
+      const bound = await createApiKey({ signer: BUYER, chainId: 43113, gateway: 'https://fuji-gw.example' });
+      assert.match(bound.message, /Gateway: https:\/\/fuji-gw\.example/);
+      assert.match(bound.message, /Chain ID: 43113/);
+      const home = await post(fuji, bound.key, hi);
+      assert.equal(home.status, 503);
+      assert.equal(await errorCode(home), 'no_provider_available');
+      const elsewhere = await post(l1, bound.key, hi);
+      assert.equal(elsewhere.status, 401);
+      assert.equal(await errorCode(elsewhere), 'invalid_api_key');
+      // a key that names no gateway is refused by gateways that have a public URL
+      const unbound = (await createApiKey({ signer: BUYER })).key;
+      assert.equal((await post(fuji, unbound, hi)).status, 401);
+      assert.equal((await post(l1, unbound, hi)).status, 401);
+    } finally {
+      await fuji.close();
+      await l1.close();
+    }
+  });
+
+  test('a buyer revokes its keys with a signed message, effective at once; a revocation signed by another wallet is refused', async () => {
+    const h = await startHarness(withMarket(new FakeChain(), SELLER));
+    try {
+      await h.connectNode(SELLER);
+      const key = (await createApiKey({ signer: BUYER })).key;
+      assert.equal((await post(h, key, hi)).status, 200);
+      const revoke = (body: unknown): Promise<Response> =>
+        fetch(`${h.url}/v1/keys/revoke`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      // signed by another wallet for this buyer: refused, the key still works
+      const forged = await createKeyRevocation({ signer: BUYER2, chainId: 31337, gateway: h.url });
+      const refused = await revoke({ ...forged, buyer: BUYER.address });
+      assert.equal(refused.status, 401);
+      assert.equal((await post(h, key, hi)).status, 200);
+      // signed by the buyer: every key it made before now is refused, without a restart
+      const revocation = await createKeyRevocation({ signer: BUYER, chainId: 31337, gateway: h.url });
+      assert.equal((await revoke(revocation)).status, 200);
+      const after = await post(h, key, hi);
+      assert.equal(after.status, 401);
+      assert.equal(await errorCode(after), 'revoked_api_key');
+      // a key made afterwards works
+      await sleep(1_100);
+      assert.equal((await post(h, (await createApiKey({ signer: BUYER })).key, hi)).status, 401); // unbound keys carry no issue time
+      const fresh = await createApiKey({ signer: BUYER, chainId: 31337, gateway: h.url });
+      assert.equal((await post(h, fresh.key, hi)).status, 200);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('a key that lives longer than 90 days is refused', async () => {
+    const h = await startHarness(withMarket(new FakeChain(), SELLER));
+    try {
+      await h.connectNode(SELLER);
+      const now = Math.floor(Date.now() / 1000);
+      const payload = { v: 1, buyer: BUYER.address, exp: now + 365 * 86_400, nonce: newApiKeyNonce() } as const;
+      const key = encodeApiKey(payload, await BUYER.signMessage({ message: apiKeyMessage(payload) }));
+      const r = await post(h, key, hi);
+      assert.equal(r.status, 401);
+      assert.match(((await r.json()) as { error: { message: string } }).error.message, /lifetime/);
+    } finally {
       await h.close();
     }
   });

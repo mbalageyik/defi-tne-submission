@@ -225,9 +225,13 @@ tneL1Local 202612), `dgt.ts` (constants, ticker/labels, lot math mirroring DGT.s
 ### 5.1 Gateway (`services/gateway`, default `:8787`)
 - `GET /health` · `GET /v1/models` (OpenAI list format, models served by connected nodes, with `tne` metadata)
 - `POST /v1/chat/completions` (OpenAI-compatible, `stream` SSE supported). Auth `Authorization: Bearer <key>`
-  where the key = `tne_` + base64url(JSON `{v:1,buyer,exp,nonce}`) + `.` + signature (EIP-191 personal_sign
-  of the canonical message built by `@tne/sdk/apiKey`). Gateway verifies the signature and that the buyer
-  holds units of a series whose window is active (header `X-TNE-Series` selects one; else the largest
+  where the key = `tne_` + base64url(JSON `{v:2,buyer,chainId,gateway,iat,exp,nonce}`) + `.` + signature
+  (EIP-191 personal_sign of the canonical message built by `@tne/sdk/apiKey`, which names the gateway origin
+  and the chain; lifetime ≤ 90 days; `{v:1,buyer,exp,nonce}` keys name no gateway and are accepted only by
+  local devnet gateways without a public URL). A buyer revokes every key it made until a time with a signed
+  revocation (`POST /v1/keys/revoke`, `@tne/sdk` `createKeyRevocation`). Gateway verifies the signature, the
+  gateway and chain the key names, and that the buyer holds units of a series whose window is active
+  (header `X-TNE-Series` selects one; else the largest
   balance; the balance of the series drawn on is read afresh per request). Rate limit: token bucket of
   `lots × 10,000` dTok per minute per (buyer, series); admission reserves the request's estimate (prompt +
   max_tokens × R_out, the check asking for at most one minute of the bucket), so a buyer's requests in
