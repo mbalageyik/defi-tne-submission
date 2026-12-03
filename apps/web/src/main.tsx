@@ -15,6 +15,7 @@ import { wagmiConfig } from './lib/wagmi.js';
 import './styles/tokens.css';
 import './styles/base.css';
 import './styles/components.css';
+import './styles/pages.css';
 
 applyTheme(readTheme());
 

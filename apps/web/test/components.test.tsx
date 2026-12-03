@@ -30,7 +30,7 @@ import type { SellerRecord, SeriesDetail, SeriesRow, TradeRow } from '../src/lib
 import { createQueryClient } from '../src/lib/queryClient.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
 import { filterRows } from '../src/pages/Markets.js';
-import { NotFoundPage, PENDING_PAGES, PendingPage } from '../src/pages/Pending.js';
+import { NotFoundPage } from '../src/pages/NotFound.js';
 import { countdownText, parseSeriesId } from '../src/pages/Series.js';
 import { ADDR, protocol } from './fixtures.js';
 
@@ -230,22 +230,19 @@ describe('page helpers', () => {
     assert.equal(titleFor('/markets'), 'Markets · Exchange of AI');
     assert.equal(titleFor('/series/12'), 'Series #12 · Exchange of AI');
     assert.equal(titleFor('/provide'), 'Provide · Exchange of AI');
+    assert.equal(titleFor('/desk/3'), 'Slice #3 · Desk · Exchange of AI');
+    assert.equal(titleFor('/index/DGT.G2.EUW.D2'), 'DGT.G2.EUW.D2 · Index · Exchange of AI');
+    assert.equal(titleFor('/index/SLICE.PTU.AZURE-OPENAI'), 'SLICE.PTU.AZURE-OPENAI · Index · Exchange of AI');
+    assert.equal(titleFor('/index/%E0%A4%A'), '%E0%A4%A · Index · Exchange of AI');
+    for (const item of NAV.filter((n) => n.to !== '/')) assert.equal(titleFor(item.to), `${item.label} · Exchange of AI`);
     assert.equal(titleFor('/nope'), 'Not found · Exchange of AI');
   });
 
-  it('gives every navigation item beyond Overview and Markets a page that says what we are building', () => {
-    const live = new Set(['/', '/markets']);
-    assert.deepEqual(
-      PENDING_PAGES.map((p) => p.path),
-      NAV.map((n) => n.to).filter((to) => !live.has(to)),
-    );
-    for (const spec of PENDING_PAGES) {
-      assert.ok(spec.items.length >= 3, `${spec.path} lists what it will hold`);
-      const out = text(html(<PendingPage spec={spec} />));
-      assert.match(out, /We are building this page\. It will hold:/);
-      assert.match(out, /Markets/);
-    }
-    assert.match(text(html(<NotFoundPage />)), /Markets/);
+  it('says where to go from an unknown address', () => {
+    const out = text(html(<NotFoundPage />));
+    assert.match(out, /No page at this address/);
+    assert.match(out, /Overview/);
+    assert.match(out, /Markets/);
   });
 });
 
@@ -324,13 +321,15 @@ describe('Settlement', () => {
     assert.match(t, /Connect a wallet to see the units you hold and redeem them after settlement\./);
   });
 
-  it('marks a defaulted seller and lets anyone settle a seller without a report once the grace is over', () => {
+  it('marks a seller settled without a report (counted as full delivery) and lets anyone settle one once the grace is over', () => {
     const late = detail({
       now: END + 3_700n,
-      sellers: [seller(ADDR.brightwater, { settled: true, defaulted: true, deliveredBps: 4_000 }), seller(ADDR.lisbon)],
+      sellers: [seller(ADDR.brightwater, { settled: true, defaulted: true, deliveredBps: 10_000 }), seller(ADDR.lisbon)],
     });
-    const t = text(inApp(<Settlement protocol={P} detail={late} names={NAMES} account={undefined} />));
-    assert.match(t, /Settled Defaulted/);
+    const out = inApp(<Settlement protocol={P} detail={late} names={NAMES} account={undefined} />);
+    const t = text(out);
+    assert.match(t, /Settled No report/);
+    assert.match(out, /title="settled after the grace period without a delivery report: counted as delivered in full"/);
     assert.match(t, /none · grace over .*Settle Connect a wallet/);
   });
 

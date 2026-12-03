@@ -1,0 +1,234 @@
+/**
+ * The Use page's reads and rules (docs/DESIGN.md §9.5): the units a wallet holds per series with the
+ * throughput they entitle it to, redemption once a series is finalized, the API key (signed by the
+ * wallet with @tne/sdk's apiKey, held in this tab's memory only) and the quickstart snippets for the
+ * gateway's OpenAI-compatible endpoint.
+ */
+import { useSyncExternalStore } from 'react';
+import type { Address, Hex, PublicClient } from 'viem';
+import {
+  ApiKeyError,
+  capacityExchangeAbi,
+  capacityTokenAbi,
+  createApiKey,
+  dTokPerMinute,
+  parseApiKey,
+  redeemPayout,
+  seriesTicker,
+  type ApiKey,
+  type Series,
+} from '@tne/sdk';
+import { readHead, readParams, toBookData, toSeries, type ChainHead, type SeriesBookData } from './market.js';
+import type { DeployedProtocol } from './protocol.js';
+import { compareSeries, seriesPhase, type SeriesPhase } from './seriesState.js';
+import type { TxPlan } from './tx.js';
+
+// ── Holdings ──────────────────────────────────────────────────────────────────────────────
+
+export interface Holding {
+  readonly seriesId: bigint;
+  readonly ticker: string;
+  readonly series: Series;
+  readonly book: SeriesBookData;
+  readonly phase: SeriesPhase;
+  readonly units: bigint;
+  /** dTok per minute the units entitle the holder to draw during delivery (10,000 per unit). */
+  readonly ratePerMinute: bigint;
+  /** Redemption payout for every unit held, once the series is finalized; null before. */
+  readonly payout: bigint | null;
+}
+
+export interface HoldingsView {
+  readonly head: ChainHead;
+  readonly now: bigint;
+  /** Series listed on chain (the scan's sample size). */
+  readonly seriesCount: number;
+  readonly holdings: readonly Holding[];
+}
+
+/** Every series `account` holds units of, in Markets order (delivering and trading first). */
+export async function loadHoldings(
+  client: PublicClient,
+  protocol: DeployedProtocol,
+  account: Address,
+  now: (head: ChainHead) => bigint = (h) => h.timestamp,
+): Promise<HoldingsView> {
+  const { token, exchange } = protocol.addresses;
+  const head = await readHead(client);
+  const t = now(head);
+  const [count, params] = await Promise.all([
+    client.readContract({ address: token, abi: capacityTokenAbi, functionName: 'seriesCount' }),
+    readParams(client, exchange),
+  ]);
+  const ids = Array.from({ length: Number(count) }, (_, i) => BigInt(i + 1));
+  const balances =
+    ids.length === 0
+      ? []
+      : await client.readContract({ address: token, abi: capacityTokenAbi, functionName: 'balanceOfBatch', args: [ids.map(() => account), ids] });
+  const held = ids.map((id, i) => ({ id, units: balances[i] ?? 0n })).filter((h) => h.units > 0n);
+  const holdings = await Promise.all(
+    held.map(async ({ id, units }): Promise<Holding> => {
+      const [s, b] = await Promise.all([
+        client.readContract({ address: token, abi: capacityTokenAbi, functionName: 'getSeries', args: [id] }),
+        client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'seriesBook', args: [id] }),
+      ]);
+      const series = toSeries(s);
+      const book = toBookData(b);
+      return {
+        seriesId: id,
+        ticker: seriesTicker(series),
+        series,
+        book,
+        phase: seriesPhase({ start: series.start, end: series.end, now: t, finalized: book.finalized, sellerCount: book.sellerCount, reportGrace: params.reportGrace }),
+        units,
+        ratePerMinute: dTokPerMinute(units),
+        payout: book.finalized && book.primaryLots > 0n ? redeemPayout(book.buyerPool, units, book.primaryLots) : null,
+      };
+    }),
+  );
+  holdings.sort((a, b) =>
+    compareSeries({ id: a.seriesId, phase: a.phase, start: a.series.start, end: a.series.end }, { id: b.seriesId, phase: b.phase, start: b.series.start, end: b.series.end }),
+  );
+  return { head, now: t, seriesCount: ids.length, holdings };
+}
+
+export function planRedeem(protocol: DeployedProtocol, h: Pick<Holding, 'seriesId' | 'units'>): TxPlan {
+  return {
+    steps: [
+      {
+        label: `Redeem ${h.units} ${h.units === 1n ? 'unit' : 'units'} of #${h.seriesId}`,
+        request: { address: protocol.addresses.exchange, abi: capacityExchangeAbi, functionName: 'redeem', args: [h.seriesId, h.units] },
+      },
+    ],
+  };
+}
+
+// ── API key ───────────────────────────────────────────────────────────────────────────────
+
+export const KEY_LIFETIMES: readonly { readonly days: number; readonly label: string }[] = [
+  { days: 1, label: '1 day' },
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+];
+
+/** The wallet half of @tne/sdk's ApiKeySigner: personal_sign through the connected wallet. */
+export type SignMessage = (args: { message: string }) => Promise<Hex>;
+
+/** Signs a new key for `address` valid for `days` (the gateway checks expiry against its own clock). */
+export function signApiKey(address: Address, signMessage: SignMessage, days: number, nowSeconds?: number): Promise<ApiKey> {
+  return createApiKey({ signer: { address, signMessage }, ttlSeconds: days * 86_400, ...(nowSeconds !== undefined ? { now: nowSeconds } : {}) });
+}
+
+export type KeyCheck =
+  | { readonly ok: true; readonly buyer: Address; readonly exp: number }
+  | { readonly ok: false; readonly reason: string; readonly buyer?: Address };
+
+/**
+ * Whether a key can be used now by the connected wallet's page: well formed, not expired (against the
+ * wall clock, as the gateway checks it), and signed for `account` when one is connected.
+ */
+export function checkApiKey(key: string, account: Address | undefined, nowSeconds: number): KeyCheck {
+  let payload;
+  try {
+    payload = parseApiKey(key.trim()).payload;
+  } catch (error) {
+    return { ok: false, reason: error instanceof ApiKeyError ? `Not a valid key: ${error.message}` : 'Not a valid key' };
+  }
+  if (payload.exp <= nowSeconds) return { ok: false, reason: 'This key has expired; sign a new one', buyer: payload.buyer };
+  if (account && payload.buyer.toLowerCase() !== account.toLowerCase()) {
+    return { ok: false, reason: `This key belongs to ${payload.buyer}, not the connected wallet`, buyer: payload.buyer };
+  }
+  return { ok: true, buyer: payload.buyer, exp: payload.exp };
+}
+
+/** The key with its middle hidden: "tne_eyJ2Ijo…k3Qw". */
+export const maskKey = (key: string): string => (key.length <= 16 ? '…' : `${key.slice(0, 11)}…${key.slice(-4)}`);
+
+/**
+ * The key in use, kept in this tab's memory only (never in storage): it survives moving between pages
+ * and is gone on reload. A tiny external store, like the network selection.
+ */
+interface HeldKey {
+  readonly key: string;
+  readonly buyer: Address;
+  readonly exp: number;
+  /** Shown in full until the holder hides it: a new key is shown once. */
+  readonly revealed: boolean;
+}
+
+let held: HeldKey | null = null;
+const listeners = new Set<() => void>();
+const emit = (): void => {
+  for (const l of listeners) l();
+};
+
+export const keyStore = {
+  get: (): HeldKey | null => held,
+  set(key: HeldKey | null): void {
+    held = key;
+    emit();
+  },
+  hide(): void {
+    if (held) {
+      held = { ...held, revealed: false };
+      emit();
+    }
+  },
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+};
+
+export function useHeldKey(): HeldKey | null {
+  return useSyncExternalStore(keyStore.subscribe, keyStore.get, keyStore.get);
+}
+
+// ── Quickstart ────────────────────────────────────────────────────────────────────────────
+
+export interface Quickstart {
+  readonly curl: string;
+  readonly javascript: string;
+  readonly python: string;
+}
+
+/**
+ * Snippets for the gateway at `base` that read the key from $TNE_API_KEY (the key itself never goes
+ * into a snippet). `seriesId` pins the series to draw on with X-TNE-Series.
+ */
+export function quickstart(base: string, seriesId?: bigint): Quickstart {
+  const series = seriesId === undefined ? undefined : String(seriesId);
+  const curl = [
+    `curl -N ${base}/v1/chat/completions \\`,
+    '  -H "Authorization: Bearer $TNE_API_KEY" \\',
+    '  -H "Content-Type: application/json" \\',
+    ...(series ? [`  -H "X-TNE-Series: ${series}" \\`] : []),
+    `  -d '{"model": "auto", "stream": true, "messages": [{"role": "user", "content": "Hello"}]}'`,
+  ].join('\n');
+  const javascript = [
+    "import OpenAI from 'openai';",
+    '',
+    `const client = new OpenAI({ baseURL: '${base}/v1', apiKey: process.env.TNE_API_KEY });`,
+    'const stream = await client.chat.completions.create(',
+    "  { model: 'auto', messages: [{ role: 'user', content: 'Hello' }], stream: true },",
+    ...(series ? [`  { headers: { 'X-TNE-Series': '${series}' } },`] : []),
+    ');',
+    "for await (const chunk of stream) process.stdout.write(chunk.choices[0]?.delta?.content ?? '');",
+  ].join('\n');
+  const python = [
+    'import os',
+    'from openai import OpenAI',
+    '',
+    `client = OpenAI(base_url="${base}/v1", api_key=os.environ["TNE_API_KEY"])`,
+    'stream = client.chat.completions.create(',
+    '    model="auto",',
+    '    messages=[{"role": "user", "content": "Hello"}],',
+    '    stream=True,',
+    ...(series ? [`    extra_headers={"X-TNE-Series": "${series}"},`] : []),
+    ')',
+    'for chunk in stream:',
+    '    print(chunk.choices[0].delta.content or "", end="")',
+  ].join('\n');
+  return { curl, javascript, python };
+}

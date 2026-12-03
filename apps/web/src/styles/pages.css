@@ -1,0 +1,497 @@
+/*
+ * Page parts of Provide, Use, Desk, Index, Assurance and Network — docs/DESIGN.md §9.4–§9.9. Built on
+ * components.css: colours come from tokens.css only, 2px radius, no shadows, gradients or motion.
+ */
+
+/* ── Shared: code blocks, text fields, connect prompt ──────────────────────────────────── */
+
+.codeblock {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.codeblock__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  min-height: 28px;
+}
+
+.codeblock__label {
+  font-family: var(--font-data);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mut);
+}
+
+.codeblock__note {
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.codeblock .code {
+  white-space: pre;
+}
+
+.connect-prompt__accounts {
+  margin-top: var(--s3);
+}
+
+.input--text input,
+.input--text textarea {
+  font-family: var(--font-body);
+  text-align: left;
+}
+
+.input--mono input,
+.input--mono textarea {
+  font-family: var(--font-data);
+}
+
+.input--area {
+  height: auto;
+  align-items: stretch;
+}
+
+.input--area textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: calc(var(--control) * 2);
+  padding: var(--s2);
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+/* ── Provide ───────────────────────────────────────────────────────────────────────────── */
+
+.provide-registry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+}
+
+.provide-registry__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--s6);
+  align-items: start;
+}
+
+.provide-registry__wrap {
+  overflow-wrap: anywhere;
+}
+
+.provide-history {
+  max-width: none;
+  font-size: 13px;
+}
+
+.provide-register {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  max-width: 960px;
+}
+
+.provide-kinds {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.provide-kinds legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+.provide-kinds__options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+
+.provide-kind {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px var(--s2);
+  padding: var(--s3);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.provide-kind input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.provide-kind__name {
+  font-family: var(--font-data);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.provide-kind__note,
+.provide-kind__rule {
+  grid-column: 2;
+  font-size: 12px;
+  color: var(--mut);
+}
+
+.provide-kind__rule {
+  font-family: var(--font-data);
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.provide-kind.is-selected,
+.provide-kind:focus-within {
+  border-color: var(--accent);
+}
+
+.provide-kind.is-selected .provide-kind__name {
+  color: var(--accent);
+}
+
+.provide-forms {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+
+@media (max-width: 899px) {
+  .provide-registry__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .provide-kinds__options,
+  .provide-forms {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── Use ───────────────────────────────────────────────────────────────────────────────── */
+
+.use-key__once {
+  max-width: none;
+  padding: var(--s3) var(--s4);
+  border-color: var(--accent);
+}
+
+.use-key__once .label {
+  color: var(--accent);
+}
+
+.use-key__value {
+  padding: var(--s3);
+  background: var(--sunk);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-all;
+  user-select: all;
+}
+
+.use-key__sign {
+  gap: var(--s2) var(--s3);
+}
+
+.use-try__out {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+}
+
+.use-try__text {
+  min-height: 96px;
+  max-height: 360px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ── Desk ──────────────────────────────────────────────────────────────────────────────── */
+
+.desk-instrument {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.desk-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+
+.desk-action__title {
+  font-family: var(--font-data);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.desk-kyb-head {
+  margin-top: var(--s6);
+}
+
+/* Lifecycle: the main path in one row of eleven at desktop, wrapped rows on tablets, a list on phones.
+   Each step's rule carries its status through --tl (colour) and --tl-style (solid or dashed). */
+
+.timeline {
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
+  gap: var(--s3) var(--s2);
+}
+
+.timeline--exits {
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+}
+
+.timeline__step {
+  --tl: var(--line);
+  --tl-style: solid;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--s2);
+  border-top: 2px var(--tl-style) var(--tl);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.timeline__index {
+  color: var(--faint);
+}
+
+.timeline__label {
+  font-family: var(--font-data);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.timeline__time,
+.timeline__actor {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline__note {
+  color: var(--mut);
+  overflow-wrap: anywhere;
+}
+
+.timeline__step.is-done {
+  --tl: var(--fg);
+}
+
+.timeline__step.is-current {
+  --tl: var(--accent);
+  background: var(--panel);
+}
+
+.timeline__step.is-current .timeline__label,
+.timeline__step.is-current .timeline__index {
+  color: var(--accent);
+}
+
+.timeline__step.is-upcoming .timeline__label {
+  color: var(--mut);
+}
+
+.timeline__step.is-skipped {
+  --tl: var(--ghost);
+  --tl-style: dashed;
+}
+
+.timeline__step.is-skipped .timeline__label {
+  color: var(--faint);
+}
+
+.timeline__step.is-exit .timeline__index {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 1279px) {
+  .timeline {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .timeline,
+  .timeline--exits {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .timeline__step {
+    grid-template-columns: 32px minmax(0, 1fr);
+    column-gap: var(--s2);
+    padding: 6px var(--s2);
+    border-top: 0;
+    border-left: 2px var(--tl-style) var(--tl);
+  }
+
+  .timeline__step > * {
+    grid-column: 2;
+  }
+
+  .timeline__step > .timeline__index {
+    grid-column: 1;
+    grid-row: 1 / span 4;
+  }
+
+  .timeline__time,
+  .timeline__actor {
+    white-space: normal;
+  }
+}
+
+/* Corridor: one scale from 0 to the face value; the band is the corridor, rules mark floor and
+   ceiling, the dashed rule the stolen-inventory minimum, the taller bar the ask. */
+
+.corridor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+}
+
+.corridor__track {
+  position: relative;
+  height: 24px;
+  margin: 6px 0 0;
+  background: var(--sunk);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.corridor__band {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  background: var(--accent);
+  opacity: 0.2;
+}
+
+.corridor__mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px solid var(--fg);
+  transform: translateX(-1px);
+}
+
+.corridor__mark--min {
+  border-left: 2px dashed var(--critical);
+}
+
+.corridor__ask {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 0;
+  border-left: 3px solid var(--accent);
+  transform: translateX(-1px);
+}
+
+.corridor__ask--transacted {
+  border-left-color: var(--signal);
+}
+
+.corridor__ask.is-out {
+  border-left-color: var(--critical);
+}
+
+.corridor__scale {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.corridor__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  font-size: 13px;
+}
+
+.corridor__legend .label {
+  font-size: 11px;
+}
+
+/* ── Index ─────────────────────────────────────────────────────────────────────────────── */
+
+.cpi-rules {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: var(--s4) var(--s6);
+}
+
+.cpi-rules__item {
+  border-top: 1px solid var(--hair);
+  padding-top: var(--s2);
+}
+
+.cpi-rules__item dd {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.cpi-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: var(--s2) var(--s6);
+}
+
+.cpi-legend__item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+
+.cpi-legend__item .chip {
+  flex: none;
+}
+
+.cpi-spark {
+  height: 64px;
+  max-width: 720px;
+  margin-bottom: var(--s4);
+}
+
+/* ── Network ───────────────────────────────────────────────────────────────────────────── */
+
+.net-address .addr {
+  overflow-wrap: anywhere;
+}

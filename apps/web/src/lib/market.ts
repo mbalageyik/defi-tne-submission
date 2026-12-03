@@ -86,7 +86,8 @@ export async function readParams(client: PublicClient, exchange: Address): Promi
   };
 }
 
-const toSeries = (s: {
+/** A CapacityToken.getSeries result with numeric fields normalized. */
+export const toSeries = (s: {
   grade: number;
   region: number;
   dataClass: number;
@@ -112,7 +113,8 @@ const toSeries = (s: {
   indexKey: s.indexKey,
 });
 
-const toBookData = (b: {
+/** A CapacityExchange.seriesBook result with numeric fields normalized. */
+export const toBookData = (b: {
   primaryLots: bigint;
   settledLots: bigint;
   redeemedLots: bigint;
@@ -391,7 +393,8 @@ export interface IndexSnapshot {
   readonly tiles: readonly IndexTile[];
 }
 
-const toPoint = (p: {
+/** An IComputePriceIndex IndexPoint with numeric fields normalized. */
+export const toPoint = (p: {
   period: bigint;
   value: bigint;
   vwap: bigint;

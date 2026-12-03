@@ -1,0 +1,410 @@
+/**
+ * The Index page's reads (docs/DESIGN.md §9.7): every key the ComputePriceIndex knows with its latest
+ * published point, the running period's provisional statistics, one key's history with the prints the
+ * related-entity rule kept out, and the IndexFeed adapter (Chainlink AggregatorV3Interface) that other
+ * contracts read a key through. The methodology thresholds are read from the contract itself, so the
+ * page states what the chain enforces.
+ */
+import type { Address, Hex, PublicClient } from 'viem';
+import {
+  computePriceIndexAbi,
+  indexFeedAbi,
+  INDEX_THRESHOLDS,
+  instrumentId,
+  labelForIndexKey,
+  parseKeyLabel,
+  indexKey,
+  formatDTok,
+  periodBounds,
+  revertErrorName,
+  sliceIndexKey,
+} from '@tne/sdk';
+import { bytes32Text } from './bytes.js';
+import { KNOWN_INSTRUMENTS } from './desk.js';
+import { bpsText, durationText, moneyText, priceText, sliceValueText } from './format.js';
+import { blockTimestamps, readLogs } from './logs.js';
+import { readHead, toPoint, type ChainHead, type IndexPointData } from './market.js';
+import type { DeployedProtocol } from './protocol.js';
+
+export type IndexKeyKind = 'dgt' | 'slice' | 'other';
+
+/** DGT keys price compute ($/M dTok); SLICE keys value commitments per $1 of face. */
+export const keyKindOf = (label: string): IndexKeyKind => (label.startsWith('DGT.') ? 'dgt' : label.startsWith('SLICE.') ? 'slice' : 'other');
+
+/** What a key's value counts, for captions and the feed snippet. */
+export function valueUnitOf(kind: IndexKeyKind): string {
+  return kind === 'slice' ? 'per $1 of face' : '$/M dTok';
+}
+
+/**
+ * The key of a label: DGT labels and SLICE labels are computed (DGT.indexKey, DGT.sliceIndexKey of the
+ * instrument name); anything else is undefined (look it up among the contract's labels instead).
+ */
+export function keyOfLabel(label: string): Hex | undefined {
+  if (label.startsWith('DGT.')) {
+    try {
+      const t = parseKeyLabel(label);
+      return indexKey(t.grade, t.region, t.dataClass);
+    } catch {
+      return undefined;
+    }
+  }
+  if (label.startsWith('SLICE.') && label.length > 'SLICE.'.length) return sliceIndexKey(instrumentId(label.slice('SLICE.'.length)));
+  return undefined;
+}
+
+/** Display label of a key: the contract's label, else a known DGT or slice family, else the short key. */
+export function labelOfKey(key: Hex, onChain: string): string {
+  if (onChain.trim() !== '') return onChain;
+  return labelForIndexKey(key, KNOWN_INSTRUMENTS) ?? `${key.slice(0, 10)}…`;
+}
+
+/** A key's value in its unit: DGT prices with 3 decimals, slice values per $1 of face with 4. */
+export const indexValueText = (kind: IndexKeyKind, value: bigint): string => (kind === 'slice' ? sliceValueText(value) : priceText(value));
+
+/** A period's volume: dTok for DGT keys (compact), face value for SLICE keys. */
+export const indexVolumeText = (kind: IndexKeyKind, volume: bigint): string =>
+  kind === 'slice' ? `${moneyText(volume)} face` : formatDTok(volume, { compact: true });
+
+// ── Methodology ───────────────────────────────────────────────────────────────────────────
+
+export interface IndexThresholds {
+  readonly minTransactions: number;
+  readonly minPairs: number;
+  readonly maxPairShareBps: number;
+  readonly maxSellerShareBps: number;
+  readonly maxBuyerShareBps: number;
+  readonly outlierBandBps: number;
+}
+
+/** The thresholds of SPEC §4.4 as @tne/sdk states them (shown until the contract's own are read). */
+export const SDK_THRESHOLDS: IndexThresholds = { ...INDEX_THRESHOLDS };
+
+const pct = (b: number): string => bpsText(b).replace(/\.00%$/, '%');
+
+export interface MethodologyRule {
+  readonly title: string;
+  readonly text: string;
+}
+
+/**
+ * The index rules as the contract enforces them (IOSCO Principle 7 data-sufficiency disclosure), with
+ * the thresholds read from the chain and the period length of this deployment.
+ */
+export function methodologyRules(t: IndexThresholds, periodLength: bigint): MethodologyRule[] {
+  return [
+    {
+      title: 'Prints',
+      text:
+        'Every primary trade of a series records a print under its DGT key (price in $/M dTok, volume in dTok); resales do not. Every settled desk slice records one under its instrument\'s SLICE key (value per $1 of face, volume in face value).',
+    },
+    {
+      title: 'Related entities',
+      text:
+        'A print between two wallets of one entity (the same entity id in the provider registry) is excluded: it is logged as PrintExcluded and never counts toward n, pairs, volume or the VWAP.',
+    },
+    {
+      title: 'Sufficiency',
+      text: `A period's value is its VWAP only when it has at least ${t.minTransactions} arm's-length transactions and ${t.minPairs} distinct unrelated buyer–seller pairs, no pair above ${pct(
+        t.maxPairShareBps,
+      )} of volume, no seller entity above ${pct(t.maxSellerShareBps)} and no buyer entity above ${pct(t.maxBuyerShareBps)}. Each failed test sets its flag.`,
+    },
+    {
+      title: 'Carry-forward',
+      text: 'An insufficient period publishes the last official value, flagged Carried with the reasons; before a key has any official value it publishes 0, shown as no value.',
+    },
+    {
+      title: 'Outlier hold',
+      text: `A sufficient VWAP more than ${pct(
+        t.outlierBandBps,
+      )} away from the last official value is held: the official value stays, flagged Outlier hold, until the index administrator releases it (Released). A key's first sufficient point has no outlier test.`,
+    },
+    {
+      title: 'Publication',
+      text: `Periods are ${durationText(periodLength)} long (period = floor(time / length)). Anyone may publish a period once it has ended, even one without prints (No trades); the keeper publishes each key as its period closes.`,
+    },
+    {
+      title: 'Disclosure',
+      text: 'Every point carries its n, pairs, volume, raw VWAP and flags, so a reader can see how much data stands behind a value before using it.',
+    },
+  ];
+}
+
+async function readThresholds(client: PublicClient, index: Address): Promise<IndexThresholds> {
+  const read = (functionName: 'MIN_TRANSACTIONS' | 'MIN_PAIRS' | 'MAX_PAIR_SHARE_BPS' | 'MAX_SELLER_SHARE_BPS' | 'MAX_BUYER_SHARE_BPS' | 'OUTLIER_BAND_BPS') =>
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName }).then(Number);
+  const [minTransactions, minPairs, maxPairShareBps, maxSellerShareBps, maxBuyerShareBps, outlierBandBps] = await Promise.all([
+    read('MIN_TRANSACTIONS'),
+    read('MIN_PAIRS'),
+    read('MAX_PAIR_SHARE_BPS'),
+    read('MAX_SELLER_SHARE_BPS'),
+    read('MAX_BUYER_SHARE_BPS'),
+    read('OUTLIER_BAND_BPS'),
+  ]);
+  return { minTransactions, minPairs, maxPairShareBps, maxSellerShareBps, maxBuyerShareBps, outlierBandBps };
+}
+
+// ── Keys ──────────────────────────────────────────────────────────────────────────────────
+
+export interface ProvisionalStats {
+  readonly period: bigint;
+  readonly n: number;
+  readonly pairs: number;
+  readonly volume: bigint;
+  /** 0 when the period has no arm's-length print yet. */
+  readonly vwap: bigint;
+  /** The flags the period would carry if it were published now. */
+  readonly flags: number;
+}
+
+export interface IndexKeyRow {
+  readonly key: Hex;
+  readonly label: string;
+  readonly kind: IndexKeyKind;
+  /** Latest published point, or null when the key has none. */
+  readonly latest: IndexPointData | null;
+  /** End of the latest point's period (unix seconds), or null. */
+  readonly periodEnd: bigint | null;
+  readonly publishedCount: number;
+  /** The running period so far. */
+  readonly provisional: ProvisionalStats;
+  /** Most recent arm's-length print; null before the first. */
+  readonly lastPrint: { readonly price: bigint; readonly timestamp: bigint } | null;
+  /** IndexFeed adapter of this key in the deployment, when there is one. */
+  readonly feed: Address | undefined;
+}
+
+export interface IndexKeysView {
+  readonly head: ChainHead;
+  readonly index: Address;
+  readonly periodLength: bigint;
+  readonly currentPeriod: bigint;
+  readonly thresholds: IndexThresholds;
+  /** DGT keys first, then slice keys, then others; each group by label. */
+  readonly rows: readonly IndexKeyRow[];
+}
+
+const KIND_ORDER: Readonly<Record<IndexKeyKind, number>> = { dgt: 0, slice: 1, other: 2 };
+
+const toStats = (period: bigint, s: readonly [number, number, bigint, bigint, number]): ProvisionalStats => ({
+  period,
+  n: Number(s[0]),
+  pairs: Number(s[1]),
+  volume: BigInt(s[2]),
+  vwap: BigInt(s[3]),
+  flags: Number(s[4]),
+});
+
+/** Every key of the index with its latest point, the running period so far and its feed. */
+export async function loadIndexKeys(client: PublicClient, protocol: DeployedProtocol): Promise<IndexKeysView> {
+  const index = protocol.addresses.index;
+  const head = await readHead(client);
+  const [keys, periodLength, currentPeriod, thresholds] = await Promise.all([
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'keys' }),
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'periodLength' }),
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'currentPeriod' }),
+    readThresholds(client, index),
+  ]);
+  const len = BigInt(periodLength);
+  const current = BigInt(currentPeriod);
+  const rows = await Promise.all(
+    keys.map(async (key): Promise<IndexKeyRow> => {
+      const [onChainLabel, info, stats, [lastPrice, lastAt]] = await Promise.all([
+        client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'label', args: [key] }),
+        client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'keyInfo', args: [key] }),
+        client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'periodStats', args: [key, current] }),
+        client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'lastPrint', args: [key] }),
+      ]);
+      const publishedCount = Number(info.publishedCount);
+      const latest = publishedCount > 0 ? toPoint(await client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'latest', args: [key] })) : null;
+      const label = labelOfKey(key, onChainLabel);
+      return {
+        key,
+        label,
+        kind: keyKindOf(label),
+        latest,
+        periodEnd: latest ? periodBounds(latest.period, len).end : null,
+        publishedCount,
+        provisional: toStats(current, stats),
+        lastPrint: BigInt(lastAt) > 0n ? { price: BigInt(lastPrice), timestamp: BigInt(lastAt) } : null,
+        feed: protocol.deployment.feeds[label],
+      };
+    }),
+  );
+  rows.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.label.localeCompare(b.label));
+  return { head, index, periodLength: len, currentPeriod: current, thresholds, rows };
+}
+
+// ── One key ───────────────────────────────────────────────────────────────────────────────
+
+export interface ExcludedPrint {
+  readonly period: bigint;
+  readonly price: bigint;
+  readonly buyer: Address;
+  readonly seller: Address;
+  /** The contract's reason code ("RELATED" for a related-entity print). */
+  readonly reason: string;
+  readonly blockNumber: bigint;
+  readonly timestamp: bigint;
+  readonly transactionHash: Hex;
+}
+
+export interface FeedRound {
+  readonly roundId: bigint;
+  readonly answer: bigint;
+  readonly updatedAt: bigint;
+}
+
+export interface FeedView {
+  readonly address: Address;
+  readonly description: string;
+  readonly decimals: number;
+  /** The newest round, or null while the feed has no official value (latestRoundData reverts NoData). */
+  readonly latest: FeedRound | null;
+}
+
+export interface KeyDetail {
+  readonly head: ChainHead;
+  readonly key: Hex;
+  readonly label: string;
+  readonly kind: IndexKeyKind;
+  readonly periodLength: bigint;
+  readonly currentPeriod: bigint;
+  /** Published points, oldest first (at most `historyLength`). */
+  readonly history: readonly IndexPointData[];
+  readonly publishedCount: number;
+  /** The official value and the period it comes from (0 before the first sufficient period). */
+  readonly officialValue: bigint;
+  readonly officialPeriod: bigint;
+  readonly provisional: ProvisionalStats;
+  /** Prints excluded from the key, newest first. */
+  readonly excluded: readonly ExcludedPrint[];
+  readonly feed: FeedView | null;
+}
+
+export class IndexKeyNotFoundError extends Error {
+  constructor(readonly label: string) {
+    super(`the index has no key labelled ${label}`);
+    this.name = 'IndexKeyNotFoundError';
+  }
+}
+
+/** Reads the feed at `address`; a feed with no official value yet answers latest = null. */
+export async function readFeed(client: PublicClient, address: Address): Promise<FeedView> {
+  const [description, decimals, latest] = await Promise.all([
+    client.readContract({ address, abi: indexFeedAbi, functionName: 'description' }),
+    client.readContract({ address, abi: indexFeedAbi, functionName: 'decimals' }),
+    client
+      .readContract({ address, abi: indexFeedAbi, functionName: 'latestRoundData' })
+      .then(([roundId, answer, , updatedAt]): FeedRound => ({ roundId: BigInt(roundId), answer: BigInt(answer), updatedAt: BigInt(updatedAt) }))
+      .catch((error: unknown) => {
+        if ((revertErrorName(error) ?? (error as { errorName?: unknown } | null)?.errorName) === 'NoData') return null;
+        throw error;
+      }),
+  ]);
+  return { address, description, decimals: Number(decimals), latest };
+}
+
+/** One key by label: up to `historyLength` published points, the running period, exclusions and its feed. */
+export async function loadKeyDetail(client: PublicClient, protocol: DeployedProtocol, label: string, historyLength = 48): Promise<KeyDetail> {
+  const index = protocol.addresses.index;
+  const head = await readHead(client);
+  const [keys, periodLength, currentPeriod] = await Promise.all([
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'keys' }),
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'periodLength' }),
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'currentPeriod' }),
+  ]);
+  const computed = keyOfLabel(label)?.toLowerCase();
+  let key = keys.find((k) => k.toLowerCase() === computed);
+  if (!key) {
+    // A key outside the DGT and slice families: match on the contract's own labels.
+    const labels = await Promise.all(keys.map((k) => client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'label', args: [k] })));
+    key = keys[labels.findIndex((l) => l === label)];
+  }
+  if (!key) throw new IndexKeyNotFoundError(label);
+  const current = BigInt(currentPeriod);
+  const [info, periods, stats, logs, feed] = await Promise.all([
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'keyInfo', args: [key] }),
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'publishedPeriods', args: [key] }),
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'periodStats', args: [key, current] }),
+    readLogs(client as never, {
+      chainId: protocol.chainId,
+      address: index,
+      abi: computePriceIndexAbi,
+      eventNames: ['PrintExcluded'],
+      fromBlock: protocol.fromBlock,
+      toBlock: head.number,
+    }),
+    protocol.deployment.feeds[label] ? readFeed(client, protocol.deployment.feeds[label]) : Promise.resolve(null),
+  ]);
+  const recent = periods.slice(-historyLength);
+  const history = await Promise.all(
+    recent.map(async (p) => toPoint(await client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'pointAt', args: [key, p] }))),
+  );
+  const own = logs.filter((l) => String(l.args['key']).toLowerCase() === key.toLowerCase());
+  const times = await blockTimestamps(client as never, protocol.chainId, own.map((l) => l.blockNumber));
+  const excluded = own
+    .map((l) => ({
+      period: BigInt(l.args['period'] as bigint),
+      price: BigInt(l.args['price'] as bigint),
+      buyer: l.args['buyer'] as Address,
+      seller: l.args['seller'] as Address,
+      reason: bytes32Text(l.args['reason'] as Hex) ?? String(l.args['reason']),
+      blockNumber: l.blockNumber,
+      timestamp: times.get(l.blockNumber) ?? 0n,
+      transactionHash: l.transactionHash,
+    }))
+    .reverse();
+  const onChainLabel = await client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'label', args: [key] });
+  const shown = labelOfKey(key, onChainLabel);
+  return {
+    head,
+    key,
+    label: shown,
+    kind: keyKindOf(shown),
+    periodLength: BigInt(periodLength),
+    currentPeriod: current,
+    history,
+    publishedCount: Number(info.publishedCount),
+    officialValue: BigInt(info.officialValue),
+    officialPeriod: BigInt(info.officialPeriod),
+    provisional: toStats(current, stats),
+    excluded,
+    feed,
+  };
+}
+
+// ── Feed snippet ──────────────────────────────────────────────────────────────────────────
+
+/**
+ * A Solidity consumer of the key's IndexFeed: it reads latestRoundData, refuses a stale or empty
+ * answer and keeps the value. `maxAgeSeconds` is how old an answer may be (two index periods is a
+ * sensible default: a period is published after it ends).
+ */
+export function aggregatorSnippet(feed: Address, label: string, kind: IndexKeyKind, maxAgeSeconds: bigint): string {
+  const unit = kind === 'slice' ? 'per 1.000000 of face value' : 'settlement-token units (6 decimals) per 1,000,000 dTok';
+  return [
+    '// SPDX-License-Identifier: MIT',
+    'pragma solidity ^0.8.24;',
+    '',
+    'import {AggregatorV3Interface} from "@chainlink/contracts/src/v0.8/shared/interfaces/AggregatorV3Interface.sol";',
+    '',
+    `/// Keeps the official ${label} value, read through its IndexFeed.`,
+    'contract ComputePriceReader {',
+    `    AggregatorV3Interface public constant FEED = AggregatorV3Interface(${feed});`,
+    `    uint256 public constant MAX_AGE = ${maxAgeSeconds}; // seconds`,
+    '',
+    `    int256 public value;      // ${unit}`,
+    '    uint256 public updatedAt; // publication time of the point',
+    '    uint80 public period;     // roundId = index period',
+    '',
+    '    function refresh() external {',
+    '        // latestRoundData reverts NoData() until the key has an official value.',
+    '        (uint80 roundId, int256 answer, , uint256 at, ) = FEED.latestRoundData();',
+    '        require(answer > 0, "no official value");',
+    '        require(block.timestamp - at <= MAX_AGE, "stale index value");',
+    '        (period, value, updatedAt) = (roundId, answer, at);',
+    '    }',
+    '}',
+  ].join('\n');
+}

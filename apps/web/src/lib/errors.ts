@@ -35,6 +35,32 @@ const PLAIN: Readonly<Record<string, string>> = {
   ReportExists: 'A report for this seller is already in',
   NotRegistered: 'This account is not registered as a provider',
   AlreadyRegistered: 'This account is already registered',
+  EmptyEntity: 'The entity id must not be empty',
+  InvalidRegion: 'There is no such hub',
+  InvalidDataClass: 'There is no such data class',
+  // Commitment Desk
+  InvalidState: 'The slice is not in a state that allows this step',
+  NotSeller: 'Only the seller of this slice can do this',
+  UnknownAuthority: 'No consent authority is set for this instrument',
+  AskOutsideCorridor: 'The ask is outside the corridor of this sale mode',
+  EmptyCorridor: 'The corridor of this sale mode is empty: the floor is above the ceiling',
+  BelowStolenInventoryFloor: 'The ask is below 40% of the official slice index value (stolen-inventory floor)',
+  DeadlinePassed: 'The deadline for this step has passed',
+  DeadlineNotPassed: 'The deadline for this step has not passed yet',
+  BadSignature: 'The signature is not from the consent authority of this instrument',
+  SellerCannotBuy: 'The seller cannot match their own slice',
+  NonTransferable: 'Slice receipts cannot be transferred',
+  ZeroValue: 'A value that must be above zero is zero',
+  KybRequired: 'This account is not KYB-cleared on the desk',
+  // Index feeds
+  NoData: 'The feed has no official value yet',
+  // Delivery Assurance Fund (ERC-4626)
+  ERC4626ExceededMaxDeposit: 'The deposit is above what the fund accepts from this account',
+  ERC4626ExceededMaxMint: 'The mint is above what the fund accepts from this account',
+  ERC4626ExceededMaxWithdraw: 'The amount is above what this account can withdraw now',
+  ERC4626ExceededMaxRedeem: 'The shares are above what this account holds',
+  ZeroShares: 'The deposit is too small to mint a share',
+  ClaimAlreadyCovered: 'This claim was already covered',
 };
 
 export interface ExplainedError {

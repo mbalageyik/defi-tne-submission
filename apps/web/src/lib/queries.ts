@@ -25,7 +25,8 @@ import { MARKET_CONTRACTS, type DeployedProtocol } from './protocol.js';
 
 export const refreshMs = (chainId: number): number => (isLocalChain(chainId) ? 4_000 : 15_000);
 
-function useClient(chainId: number): PublicClient | undefined {
+/** The app's public client for `chainId` (undefined until wagmi has one). */
+export function useClient(chainId: number): PublicClient | undefined {
   return usePublicClient({ chainId: chainId as never }) as PublicClient | undefined;
 }
 

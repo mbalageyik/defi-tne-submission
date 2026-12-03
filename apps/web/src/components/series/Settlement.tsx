@@ -93,7 +93,9 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
           return (
             <span className="chips">
               <StatusChip tone="ok" variant="solid" label="Settled" />
-              {s.defaulted ? <StatusChip tone="critical" variant="solid" label="Defaulted" title="collateral did not cover the imbalance" /> : null}
+              {s.defaulted ? (
+                <StatusChip tone="neutral" variant="outline" label="No report" title="settled after the grace period without a delivery report: counted as delivered in full" />
+              ) : null}
             </span>
           );
         }
