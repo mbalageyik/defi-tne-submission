@@ -604,8 +604,12 @@ async function main(): Promise<void> {
     dryRun: hasFlag(argv, 'dry-run'),
   });
   if (result.failures.length > 0) process.exitCode = 1;
+  // a report only: an RPC hiccup here must not fail a pass that did its work
+  await reportBudget(ctx, ops, activity, result, hasFlag(argv, 'dry-run')).catch((error: unknown) => console.log(`  budget: not read (${errorSummary(error)})`));
+}
 
-  // what a day costs at this gas price, and how long the deployer's balance lasts
+/** Logs what a day of keeper passes costs at the current gas price and how long Ops' balance lasts; adds the job summary in GitHub Actions. */
+async function reportBudget(ctx: ChainContext, ops: LocalAccount, activity: KeeperActivityOptions | undefined, result: KeeperResult, dryRun: boolean): Promise<void> {
   const client = ctx.publicClient;
   const [balance, fees] = await Promise.all([client.getBalance({ address: ops.address }), client.estimateFeesPerGas().catch(() => undefined)]);
   const gasPrice = fees?.maxFeePerGas ?? (await client.getGasPrice());
@@ -624,7 +628,7 @@ async function main(): Promise<void> {
     appendFileSync(
       summary,
       [
-        `### Keeper pass on chain ${ctx.chainId}${hasFlag(argv, 'dry-run') ? ' (dry run)' : ''}`,
+        `### Keeper pass on chain ${ctx.chainId}${dryRun ? ' (dry run)' : ''}`,
         '',
         '| | |',
         '|---|---|',

@@ -107,21 +107,10 @@ jobs:
           echo "::warning title=Deploy stopped half-way::Its journal is committed; run the workflow again to resume without paying twice."
       - name: Regenerate SDK deployment index and README address table
         if: steps.deploy.outcome == 'success'
+        # the generator fills only the block between the deployments markers of docs/DEPLOYMENTS.md and README.md
         run: |
           pnpm --filter @tne/sdk gen
-          cp docs/DEPLOYMENTS.md "$RUNNER_TEMP/DEPLOYMENTS.md"
           node scripts/write-deployments-table.mjs
-          # docs/DEPLOYMENTS.md is a guide around a generated block: keep the guide when the generator wrote
-          # only the table (no-op once it fills just the block between the markers, as it does in the README)
-          node -e '
-            const fs = require("node:fs");
-            const [s, e] = ["<!-- deployments:start -->", "<!-- deployments:end -->"];
-            const before = fs.readFileSync(process.env.RUNNER_TEMP + "/DEPLOYMENTS.md", "utf8");
-            const after = fs.readFileSync("docs/DEPLOYMENTS.md", "utf8");
-            if (after.includes(s) || !before.includes(s) || !before.includes(e)) process.exit(0);
-            const table = after.replace(/^# Deployments\s*/, "").trimEnd();
-            fs.writeFileSync("docs/DEPLOYMENTS.md", before.slice(0, before.indexOf(s) + s.length) + "\n" + table + "\n" + before.slice(before.indexOf(e)));
-          '
       - name: Commit deployment record
         if: steps.deploy.outcome == 'success'
         run: |

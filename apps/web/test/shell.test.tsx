@@ -12,8 +12,10 @@ import { WagmiProvider } from 'wagmi';
 import { listDeployments } from '@tne/sdk';
 import { ProtocolGate } from '../src/components/ProtocolGate.js';
 import { autoDismisses, placeToast, ToastProvider, ToastRegion, type ToastData } from '../src/components/Toast.js';
+import { CHAINS } from '../src/lib/chains.js';
 import { getSelectedChainId, setSelectedChainId } from '../src/lib/network.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
+import { isSnapshotChain } from '../src/lib/snapshot.js';
 import { applyTheme, readTheme } from '../src/lib/theme.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
 
@@ -123,12 +125,19 @@ describe('ProtocolGate', () => {
   const initial = getSelectedChainId();
   afterEach(() => setSelectedChainId(initial));
 
-  it('explains a network without a deployment and offers the networks that have one', () => {
-    setSelectedChainId(43113);
+  it('explains a network without a deployment and offers the networks that have one', (ctx) => {
+    // Fuji until the Deploy to Fuji action records a deployment, then the local L1 stand-in (202612)
+    const bare = CHAINS.find((c) => !isSnapshotChain(c.id) && !listDeployments().some((d) => d.chainId === c.id));
+    if (!bare) {
+      ctx.skip('every network of this build has a deployment');
+      return;
+    }
+    setSelectedChainId(bare.id);
     const t = text(inApp(<ProtocolGate>{<p>market page</p>}</ProtocolGate>));
-    assert.match(t, /^Network Not deployed on Avalanche Fuji \(43113\) This build carries no deployment for chain 43113\./);
+    const head = `Network Not deployed on ${bare.name} (${bare.id}) This build carries no deployment for chain ${bare.id}.`;
+    assert.ok(t.startsWith(head), `${JSON.stringify(t.slice(0, 160))} starts with ${JSON.stringify(head)}`);
     assert.doesNotMatch(t, /market page/);
-    const elsewhere = listDeployments().filter((d) => d.chainId !== 43113 && d.contracts['CapacityExchange']);
+    const elsewhere = listDeployments().filter((d) => d.chainId !== bare.id && d.contracts['CapacityExchange']);
     if (elsewhere.some((d) => d.chainId === 31337)) assert.match(t, /Switch to Local devnet/);
     else assert.match(t, /No network in this build has a deployment yet\./);
   });

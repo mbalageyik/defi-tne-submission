@@ -273,7 +273,14 @@ class ChainDeployer {
     let address: Address;
     let block: bigint;
     let note = '';
-    if (earlier !== undefined && (await this.hasCode(earlier.address))) {
+    if (earlier !== undefined) {
+      // a journal of another chain state (the steps it skips would be missing here): stop, never mix
+      if (!(await this.hasCode(earlier.address))) {
+        throw new Error(
+          `the deployment journal names ${record ?? name} at ${earlier.address}, which has no code on chain ${this.ctx.chainId}: ` +
+            'it does not belong to this chain; delete it to deploy from the start',
+        );
+      }
       address = getAddress(earlier.address);
       block = BigInt(earlier.blockNumber);
       note = ' (deployed by an earlier run)';

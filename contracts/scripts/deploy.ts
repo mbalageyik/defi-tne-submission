@@ -142,25 +142,26 @@ function deployAccountsOf(accounts: readonly DemoAccount[]): DeployAccounts {
   };
 }
 
-/** The settings a deployment journal belongs to: a journal is only resumed by a deployment with the same ones. */
-function deployPlan(config: DeployConfig, chainIds: readonly number[], deployer: Address, accounts: DeployAccounts): unknown {
-  return {
+/**
+ * The journal of a deployment of `config` off local devnets (none on them: a restart discards their state),
+ * opened from contracts/deployments/<network>.journal.json (or DEPLOYMENTS_OUT_DIR). It belongs to the
+ * deployment's settings (chains, deployer, mode, periods, token, wired accounts): one written by a
+ * deployment with other settings is refused.
+ */
+export function deployJournal(config: DeployConfig, core: ChainContext, cchain?: ChainContext): FileDeployJournal | undefined {
+  if (core.local && (cchain?.local ?? true)) return undefined;
+  const accounts = demoAccounts(accountSource(false, config.deployerKey));
+  const plan = {
     mode: config.mode,
-    chainIds,
-    deployer,
+    chainIds: [core.chainId, ...(cchain ? [cchain.chainId] : [])],
+    deployer: at(accounts, IDX.ops).address,
     indexPeriod: config.indexPeriod.toString(),
     reportGrace: config.reportGrace.toString(),
     settlementToken: config.settlementToken ?? null,
     teleporterMessenger: config.teleporterMessenger ?? null,
-    accounts,
+    accounts: deployAccountsOf(accounts),
   };
-}
-
-/** The journal of a deployment to live networks (none on local devnets, whose state a restart discards). */
-function openJournal(config: DeployConfig, core: ChainContext, cchain: ChainContext | undefined, deployer: Address, accounts: DeployAccounts): FileDeployJournal | undefined {
-  if (core.local && (cchain?.local ?? true)) return undefined;
-  const chainIds = [core.chainId, ...(cchain ? [cchain.chainId] : [])];
-  return new FileDeployJournal(journalFile(networkName(core.chainId, core.local), config.outDir), deployPlan(config, chainIds, deployer, accounts));
+  return new FileDeployJournal(journalFile(networkName(core.chainId, core.local), config.outDir), plan);
 }
 
 const rel = (file: string): string => relative(REPO_ROOT, file) || file;
@@ -188,7 +189,7 @@ export async function runDeploy(config: DeployConfig): Promise<DeployOutcome> {
     const balance = await ctx.publicClient.getBalance({ address: deployer.address });
     if (balance === 0n) throw new Error(`the deployer ${deployer.address} has no gas on chain ${ctx.chainId}; fund it first`);
   }
-  const journal = openJournal(config, core, cchain, deployer.address, wired);
+  const journal = deployJournal(config, core, cchain);
 
   log(`Deploying Exchange of AI (${config.mode}) as ${deployer.address}`);
   if (journal && journal.size > 0) {
@@ -328,7 +329,7 @@ export async function preflight(config: DeployConfig, seed?: boolean, ctx?: Chai
   const recorded = !chain.local && existsSync(recordFile);
   const deploy = !recorded || config.force;
   // opening the journal also refuses one of a deployment with other settings, before anything is sent
-  const journal = deploy ? openJournal(config, chain, undefined, deployer, deployAccountsOf(accounts)) : undefined;
+  const journal = deploy ? deployJournal(config, chain) : undefined;
   const resumed = journal && journal.size > 0 ? { contracts: journal.contracts, steps: journal.size, file: rel(journal.file) } : undefined;
   const seeding = seed ?? chain.local;
   const remaining = BigInt(Math.max(1, DEPLOY_CONTRACTS - (resumed?.contracts ?? 0)));
@@ -413,7 +414,7 @@ async function main(): Promise<void> {
     if (output !== undefined) appendFileSync(output, `deploy=${r.deploy}\nseed=${r.seed}\n`);
     if (!r.ok) {
       const message =
-        `The deployer ${r.deployer} holds ${native(r.balance)} ${r.symbol}; the deploy${r.seed ? ' and the live seed' : ''} need about ` +
+        `The deployer ${r.deployer} holds ${native(r.balance)} ${r.symbol}; ${r.seed ? 'the deploy and the live seed need' : 'the deploy needs'} about ` +
         `${native(r.needed)} ${r.symbol} at the current gas price. Send at least ${native(r.short)} ${r.symbol} to ${r.deployer} and run again.`;
       if (envString('GITHUB_ACTIONS') === 'true') console.log(`::error title=Fund the deployer::${message}`);
       throw new Error(message);

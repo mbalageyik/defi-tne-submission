@@ -452,18 +452,19 @@ second run of a period finds it SUFFICIENT and sends nothing.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KEEPER_ACTIVITY` | off | `1` turns the step on (the workflow sets it). |
-| `KEEPER_ACTIVITY_KEYS` | the four DGT keys | Keys to keep active; fewer keys cost proportionally less. |
+| `KEEPER_ACTIVITY_KEYS` | `DGT.G1.USE.D2,DGT.G2.EUW.D2` (`all` for the four DGT keys) | Keys to keep active; fewer keys cost proportionally less. |
 | `KEEPER_ACTIVITY_LOTS` | `1` | Lots per trade (gas does not depend on it; tUSDC comes from the faucet). |
-| `KEEPER_ACTIVITY_MIN_AVAX` | `0.5` | Below this (and below five runs at the current gas price), the step is skipped with a warning. |
+| `KEEPER_ACTIVITY_MIN_AVAX` | `0.05` | Below this (and below five runs at the current gas price), the step is skipped with a warning. |
 | `KEEPER_ACTIVITY_SEED` | `tne-fuji` | Seed of the price walk. |
 
-**Cost.** Each run prints its transactions, gas and AVAX. Measured over six hourly runs on a local chain with
-the defaults: about 12.5 million gas per index period for the activity (22 trades, 41–54 transactions with
-the asks, top-ups and the cleanup of stale demo orders) and about 3 million for the keeper's own publishing,
-listing and settlement of the positions it creates; the second run of a period costs nothing. In all about
-15.5 million gas per period, 370 million a day: **about 0.37 AVAX a day at 1 nAVAX per gas, 1.9 AVAX at
-5 nAVAX, 9.3 AVAX at 25 nAVAX**. Check the current Fuji base fee on the explorer and keep the deployer funded
-for a few days at that rate (the Fuji faucet: https://core.app/tools/testnet-faucet/).
+**Cost.** Each run prints its transactions, gas and AVAX, and what a day costs at the current gas price.
+Measured over 19 hourly index periods on a local chain with Fuji's chain id and the default two keys: about
+9.3 million gas per period (31–32 transactions: the trades and asks of the activity, and the keeper's own
+publishing, listing and settlement), 225 million a day: **about 0.23 AVAX a day at 1 nAVAX per gas, 1.1 AVAX
+at 5 nAVAX, 5.6 AVAX at 25 nAVAX**. One key costs about 5.1 million gas per period, the keeper without the
+activity step about 1 million, and a run with nothing due (the second run of a period) costs nothing. The
+full gas table and the current Fuji gas price: `docs/DEPLOYMENTS.md`. Keep the deployer funded for a few days
+at that rate (the Fuji faucet: https://core.app/tools/testnet-faucet/).
 
 ---
 

@@ -22,5 +22,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": [".", "../test/e2e.lifecycle.test.ts"]
+  "include": [".", "../test/e2e.lifecycle.test.ts", "../test/fuji.golive.test.ts"]
 }
