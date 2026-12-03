@@ -1,0 +1,163 @@
+/**
+ * Buyer authentication and entitlement (SPEC §5.1).
+ *
+ * Key: `Authorization: Bearer tne_<payload>.<signature>`, verified with @tne/sdk `verifyApiKey`
+ * (signature by the buyer wallet, expiry, lifetime bound) against the wall clock: a key is an
+ * off-chain credential. Verified keys are cached so a request costs one ecrecover at most once per key.
+ *
+ * Entitlement: the buyer must hold units of a series whose delivery window is active at chain time.
+ * `X-TNE-Series` selects one; otherwise the series with the largest balance (ties: lowest id). Balances
+ * of the active series are read with one `balanceOfBatch` and cached per buyer for 15 s.
+ */
+import { apiKeyFromAuthorization, formatIsoUtc, verifyApiKey } from '@tne/sdk';
+import type { Address } from 'viem';
+import type { ChainView } from './chain.js';
+import { phaseOf, type Market, type SeriesEntry } from './market.js';
+import { OpenAIError } from './openai.js';
+
+export interface KeyIdentity {
+  readonly buyer: Address;
+  /** Key expiry, unix seconds. */
+  readonly exp: number;
+  readonly nonce: string;
+}
+
+export interface Entitlement extends KeyIdentity {
+  readonly entry: SeriesEntry;
+  /** Units (lots) the buyer holds in the series. */
+  readonly lots: bigint;
+  /** Chain time of the check. */
+  readonly now: bigint;
+}
+
+export interface Holding {
+  readonly entry: SeriesEntry;
+  readonly lots: bigint;
+}
+
+export interface AuthenticatorOptions {
+  /** Entitlement cache lifetime, ms (default 15,000). */
+  readonly cacheMs?: number;
+  /** Key nonces that are refused (revoked keys). */
+  readonly revokedNonces?: Iterable<string>;
+  readonly nowMs?: () => number;
+  /** Verified keys kept in memory (default 10,000). */
+  readonly maxCachedKeys?: number;
+}
+
+const SERIES_HEADER_RE = /^[1-9]\d{0,30}$/;
+
+export class Authenticator {
+  private readonly chain: ChainView;
+  private readonly market: Market;
+  private readonly cacheMs: number;
+  private readonly revoked: ReadonlySet<string>;
+  private readonly nowMs: () => number;
+  private readonly maxCachedKeys: number;
+  private readonly keys = new Map<string, KeyIdentity>();
+  private readonly holdingsCache = new Map<string, { atMs: number; balances: Map<string, bigint> }>();
+
+  constructor(chain: ChainView, market: Market, options: AuthenticatorOptions = {}) {
+    this.chain = chain;
+    this.market = market;
+    this.cacheMs = options.cacheMs ?? 15_000;
+    this.revoked = new Set([...(options.revokedNonces ?? [])].map((n) => n.toLowerCase()));
+    this.nowMs = options.nowMs ?? Date.now;
+    this.maxCachedKeys = options.maxCachedKeys ?? 10_000;
+  }
+
+  /** Verifies the API key in an Authorization header; throws a 401 OpenAIError. */
+  async identify(authorization: string | undefined | null): Promise<KeyIdentity> {
+    const key = apiKeyFromAuthorization(authorization);
+    if (!key) {
+      throw new OpenAIError(401, 'Missing API key: send `Authorization: Bearer <key>`. Create a key on the Use page of the web app.', {
+        code: 'missing_api_key',
+      });
+    }
+    const nowSeconds = Math.floor(this.nowMs() / 1000);
+    const cached = this.keys.get(key);
+    if (cached) {
+      if (nowSeconds >= cached.exp) {
+        this.keys.delete(key);
+        throw new OpenAIError(401, `API key expired at ${formatIsoUtc(cached.exp)}`, { code: 'expired_api_key' });
+      }
+      return cached;
+    }
+    const v = await verifyApiKey(key, { now: nowSeconds });
+    if (!v.ok) {
+      throw new OpenAIError(401, `Invalid API key: ${v.message}`, { code: v.code === 'expired' ? 'expired_api_key' : 'invalid_api_key' });
+    }
+    if (this.revoked.has(v.nonce)) throw new OpenAIError(401, 'API key has been revoked', { code: 'revoked_api_key' });
+    const identity: KeyIdentity = { buyer: v.buyer, exp: v.exp, nonce: v.nonce };
+    if (this.keys.size >= this.maxCachedKeys) {
+      const oldest = this.keys.keys().next();
+      if (!oldest.done) this.keys.delete(oldest.value);
+    }
+    this.keys.set(key, identity);
+    return identity;
+  }
+
+  /** Units the buyer holds in each series active at `now` (cached per buyer). */
+  async holdings(buyer: Address, now: bigint): Promise<Holding[]> {
+    const active = await this.market.activeSeries(now);
+    const k = buyer.toLowerCase();
+    let cached = this.holdingsCache.get(k);
+    const missing = cached ? active.filter((e) => !cached!.balances.has(e.id.toString())) : active;
+    if (!cached || this.nowMs() - cached.atMs >= this.cacheMs || missing.length > 0) {
+      const ids = active.map((e) => e.id);
+      const balances = await this.chain.balancesOf(buyer, ids);
+      cached = { atMs: this.nowMs(), balances: new Map(ids.map((id, i) => [id.toString(), balances[i] ?? 0n])) };
+      this.holdingsCache.set(k, cached);
+      if (this.holdingsCache.size > 50_000) this.pruneCache();
+    }
+    const balances = cached.balances;
+    return active
+      .map((entry) => ({ entry, lots: balances.get(entry.id.toString()) ?? 0n }))
+      .filter((h) => h.lots > 0n);
+  }
+
+  /**
+   * Full check for a completion request: key, then an active series the buyer holds units of.
+   * Throws OpenAIError 401 (key), 400 (bad X-TNE-Series) or 403 (no entitlement).
+   */
+  async entitle(authorization: string | undefined | null, seriesHeader: string | undefined | null): Promise<Entitlement> {
+    const identity = await this.identify(authorization);
+    const now = await this.chain.now();
+    const requested = seriesHeader?.trim();
+    if (requested) {
+      if (!SERIES_HEADER_RE.test(requested)) {
+        throw new OpenAIError(400, 'X-TNE-Series must be a series id (a positive integer)', { code: 'invalid_series', param: 'X-TNE-Series' });
+      }
+      const entry = await this.market.getSeries(BigInt(requested));
+      if (!entry) throw new OpenAIError(404, `series ${requested} does not exist`, { code: 'series_not_found', param: 'X-TNE-Series' });
+      const phase = phaseOf(entry.series, now);
+      if (phase !== 'active') {
+        const when = phase === 'upcoming' ? `starts at ${formatIsoUtc(entry.series.start)}` : `ended at ${formatIsoUtc(entry.series.end)}`;
+        throw new OpenAIError(403, `series ${requested} (${entry.ticker}) is not in its delivery window: it ${when} (chain time ${formatIsoUtc(now)})`, {
+          code: 'series_not_active',
+          param: 'X-TNE-Series',
+        });
+      }
+      const holding = (await this.holdings(identity.buyer, now)).find((h) => h.entry.id === entry.id);
+      if (!holding) {
+        throw new OpenAIError(403, `${identity.buyer} holds no units of series ${requested} (${entry.ticker})`, { code: 'no_units', param: 'X-TNE-Series' });
+      }
+      return { ...identity, entry, lots: holding.lots, now };
+    }
+    const holdings = await this.holdings(identity.buyer, now);
+    if (holdings.length === 0) {
+      throw new OpenAIError(
+        403,
+        `${identity.buyer} holds no units of a series whose delivery window is active (chain time ${formatIsoUtc(now)}). Buy capacity on the Markets page, then use it during its window.`,
+        { code: 'no_active_capacity' },
+      );
+    }
+    const best = holdings.reduce((a, b) => (b.lots > a.lots || (b.lots === a.lots && b.entry.id < a.entry.id) ? b : a));
+    return { ...identity, entry: best.entry, lots: best.lots, now };
+  }
+
+  private pruneCache(): void {
+    const cutoff = this.nowMs() - this.cacheMs;
+    for (const [k, v] of this.holdingsCache) if (v.atMs < cutoff) this.holdingsCache.delete(k);
+  }
+}

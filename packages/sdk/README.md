@@ -27,6 +27,13 @@ enabled (the deployments index imports JSON with `with { type: 'json' }`).
 | `apiKey` | Wallet-signed gateway API keys: `createApiKey`, `parseApiKey`, `verifyApiKey`, `apiKeyFromAuthorization` |
 | `format` | Amount, price, dTok, dTPM, bps, time and address formatting with units; `parseUsd`, `parsePrice` |
 | `roles` | `Roles.sol` role ids and `roleName` |
+| `devAccounts` | Hardhat test-mnemonic accounts with their SPEC §9 demo roles; `devAccountForChain` gives one only on local chains |
+| `readiness` | `selectDeployment` (file on disk, else bundled, else a message naming the fix) and `assertDeploymentLive` / `checkDeploymentLiveness` (chain id and contract code at the deployment's addresses) |
+| `tx` | `chainForDeployment`, `revertErrorName` / `revertErrorArgs` (decoded custom errors), `TxError` and `toTxError` (one-line write failures) |
+| `clock` | `ChainClock`: chain-time estimate from the latest block, read at most once a second, monotonic |
+| `nodeProtocol` | Gateway ↔ node WebSocket protocol: message types, validators, login message, close codes |
+| `sse` | Server-sent events: `encodeSseEvent`, `encodeSseComment`, `readSseStream` |
+| `providerMetadata` | ProviderRegistry `metadataURI` encoding (`data:application/json,…`), `providerEntityId`, `modelDigest` |
 
 Units follow SPEC §3: settlement-token amounts in 6-decimal base units (`1_000_000n` = $1), prices in
 base units per 1,000,000 dTok (`3_000_000n` = $3.00 /M dTok), one lot = 10,000 dTPM over the window
