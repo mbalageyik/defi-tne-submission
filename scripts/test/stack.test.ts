@@ -81,12 +81,12 @@ describe('assertSupportedPlatform', () => {
 });
 
 describe('stackAccounts', () => {
-  it('lists the 18 demo accounts with their roles and local addresses', () => {
+  it('lists the 28 demo accounts with their roles and local addresses', () => {
     const accounts = stackAccounts();
-    assert.equal(accounts.length, 18);
+    assert.equal(accounts.length, 28);
     assert.deepEqual(accounts[0], { index: 0, role: 'ops', name: 'T&E Ops', address: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266' });
     assert.equal(accounts[2]!.name, 'Provider consent desk (simulated)');
-    assert.equal(accounts.filter((a) => a.role === 'buyer').length, 5);
+    assert.equal(accounts.filter((a) => a.role === 'buyer').length, 7);
   });
 });
 
