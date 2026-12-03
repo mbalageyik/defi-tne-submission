@@ -160,9 +160,9 @@ print(reply.choices[0].message.content)
 Use any model id that `GET /v1/models` lists (`mock-1` is what a mock node serves). Request headers:
 `X-TNE-Series: <id>` picks the series to draw on when the buyer holds several active ones (default: the
 largest holding). Response headers: `X-TNE-Series`, `X-TNE-Provider` (the seller that served the request),
-`X-TNE-Receipt`, `X-TNE-DTok` (normalized dTok counted), `X-Request-Id`. In a stream, the last chunk
-before `data: [DONE]` carries the same facts in a `tne` object (`seriesId`, `provider`, `dTok`,
-`receiptId`).
+`X-TNE-Receipt`, `X-TNE-DTok` (normalized dTok counted), `X-Request-Id`. The body carries the same
+facts in a `tne` object (`seriesId`, `provider`, `dTok`, `receiptId`); in a stream, the last chunk
+before `data: [DONE]` does.
 
 Errors use the OpenAI shape `{"error": {"message", "type", "param", "code"}}`:
 
