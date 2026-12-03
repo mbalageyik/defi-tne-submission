@@ -12,7 +12,7 @@ and settled by contract; every trade becomes a print in an on-chain reference pr
 | | |
 |---|---|
 | Live demo | https://cagancaliskan.github.io/defi-tne/ |
-| Video (2:30) | see `docs/DEMO-SCRIPT.md` · recording: `pnpm demo:video` |
+| Video (2:30) | recorded with `pnpm demo:video` from the shot list in `docs/DEMO-SCRIPT.md`; voice-over (English, Turkish) in `docs/VOICEOVER.md` |
 | Contracts | [Deployments](#deployments) · `docs/DEPLOYMENTS.md` |
 | Docs | [Spec](docs/SPEC.md) · [Pitch](docs/PITCH.md) · [Business plan](docs/BUSINESS.md) · [Design](docs/DESIGN.md) · [L1 on Fuji](docs/L1.md) · [L1 design](l1/README.md) · [Threat model](docs/THREAT-MODEL.md) · [Submission](docs/SUBMISSION.md) |
 

@@ -15,6 +15,5 @@ contracts/types/
 contracts/coverage.json
 # local runtime state
 .tne/
-demo/output/
 test-results/
 playwright-report/

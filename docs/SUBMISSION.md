@@ -40,7 +40,7 @@ ve dengesizlik ödemesi alıcıya. Her işlem, zincir üzerindeki işlem gücü 
 ## Links
 - **GitHub (public):** https://github.com/cagancaliskan/defi-tne ☐ make the repository public
 - **Live demo:** https://cagancaliskan.github.io/defi-tne/ ☐ enable Pages (Settings → Pages → Source: GitHub Actions) and run **Deploy to Fuji**
-- **Video (≤ 2:30):** ☐ upload `demo/output/exchange-of-ai-demo.webm` (from `pnpm demo:video`) or a narrated recording per `docs/DEMO-SCRIPT.md`
+- **Video (≤ 2:30):** ☐ run `pnpm demo:video` (writes `.tne/video/exchange-of-ai-demo.mp4`: 1920×1080, H.264, captioned, silent), record the voice-over in `docs/VOICEOVER.md` (English; Turkish there too), add it with the ffmpeg command there, upload, paste the link here
 - **Contracts and explorer links:** `docs/DEPLOYMENTS.md` (filled automatically by the Deploy to Fuji action)
 
 ## How it meets the judging criteria
