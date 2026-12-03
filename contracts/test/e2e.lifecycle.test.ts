@@ -899,6 +899,14 @@ describe('multichain-local deployment and seed', async () => {
     assert.equal(coreDoc.icm?.peer?.['IndexMirror'], c.address('IndexMirror'));
     assert.equal(cchainDoc.icm?.peer?.['IndexBroadcaster'], l1.address('IndexBroadcaster'));
   });
+
+  it('the simulator trades on the T&E L1 with the bridged USDC (no faucet there)', async () => {
+    const engine = new MarketActivity(l1, demoAccounts({ kind: 'mnemonic' }), { ...SIM_ACTIVITY_DEFAULTS, markets: ACTIVITY_MARKETS });
+    const pass = await engine.pass();
+    assert.deepEqual(pass.errors, []);
+    assert.equal(pass.topUps.usdc, 0, 'buyers trade on what the seed bridged to them');
+    for (const k of pass.keys) assert.ok(k.reached && k.after && hasIndexFlag(k.after.flags, IndexFlag.SUFFICIENT), `${k.label} on chain ${core.chainId}`);
+  });
 });
 
 // ── deploy configuration ────────────────────────────────────────────────────────────────
