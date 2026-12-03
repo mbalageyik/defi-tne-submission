@@ -27,22 +27,40 @@ jobs:
         run: pnpm --filter @tne/contracts build
       - name: Contract tests (Solidity unit, fuzz, invariant + TypeScript integration)
         run: pnpm --filter @tne/contracts test
-      - name: SDK (regenerate ABIs from artifacts, then test)
-        run: pnpm --filter @tne/sdk gen && pnpm --filter @tne/sdk test
+      - name: SDK generated files match the contracts and the deployment records
+        working-directory: packages/sdk
+        run: npx tsx scripts/gen-abis.ts --check && npx tsx scripts/gen-deployments.ts --check
+      - name: SDK tests
+        run: pnpm --filter @tne/sdk test
       - name: Services tests
         run: pnpm --filter "./services/*" test
+      - name: Web tests
+        run: pnpm --filter @tne/web test
+      - name: Local stack tests (stack library, pnpm dev and pnpm e2e command lines)
+        run: pnpm run test:scripts
       - name: Typecheck
         run: pnpm typecheck
       - name: Web build
         run: pnpm --filter @tne/web build
-      - name: Install Playwright Chromium
-        run: npx -y playwright@1.63.0 install --with-deps chromium
-      - name: End-to-end (local chain + contracts + gateway + node + keeper + web)
+      # The browser journeys load the Playwright library from the global npm root (it is not a
+      # workspace dependency), so the version here is the one they are written against.
+      - name: Playwright library and Chromium
+        run: |
+          npm install -g playwright@1.63.0
+          playwright install --with-deps chromium
+          echo "NODE_PATH=$(npm root -g)" >> "$GITHUB_ENV"
+      - name: End-to-end (local chain, deploy and seed, gateway, provider nodes, keeper, web app, browser journeys)
         run: pnpm e2e
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: e2e-output
           path: |
-            .tne/e2e/**
+            .tne/e2e/logs/
+            .tne/e2e/journeys/
+            .tne/e2e/screenshots/
+            .tne/e2e/deployments/
+            .tne/e2e/stack.json
           if-no-files-found: ignore
+          # .tne is a dot directory, which upload-artifact skips unless asked
+          include-hidden-files: true

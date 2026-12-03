@@ -11,7 +11,9 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { E2E_USAGE, E2eUsageError, JOURNEY_SUMMARY, e2eReport, findPlaywright, formatSeconds, parseE2eArgs, parseTestCounts, type E2eArgs, type Journey, type JourneyResult } from './lib/e2eCli.js';
 import { Service } from './lib/proc.js';
-import { REPO_ROOT, StackError, stackFilePath, start, type Stack } from './lib/stack.js';
+import { REPO_ROOT, StackError, loadDotEnv, stackFilePath, start, type Stack } from './lib/stack.js';
+
+loadDotEnv();
 
 const OUT = join(REPO_ROOT, '.tne', 'e2e');
 const WEB_DIR = join(REPO_ROOT, 'apps', 'web');

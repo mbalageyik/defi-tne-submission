@@ -170,6 +170,7 @@ export const STACK_CONTROLLED_ENV = [
   'KEEPER_KEY',
   'LISTER_KEY',
   'TNE_PROVIDER_KEY',
+  'SIM_KEY',
   'RPC_URL',
   'L1_RPC_URL',
   'CCHAIN_RPC_URL',
@@ -201,6 +202,17 @@ export const STACK_CONTROLLED_ENV = [
   'VITE_GATEWAY_URL',
   'VITE_KEEPER_URL',
 ] as const;
+
+/**
+ * Loads `<repo>/.env` into this process (variables already set win), as the services and scripts do,
+ * so the local stack's own settings (TNE_PORT_BASE, NO_COLOR, OLLAMA_URL, …) can live there. Gives the
+ * file loaded, if any.
+ */
+export function loadDotEnv(file: string = join(REPO_ROOT, '.env')): string | undefined {
+  if (!existsSync(file)) return undefined;
+  process.loadEnvFile(file);
+  return file;
+}
 
 /** `base` with every stack-controlled variable cleared, then `set` applied. */
 export function childEnv(base: Readonly<Record<string, string | undefined>>, set: Readonly<Record<string, string>>): NodeJS.ProcessEnv {

@@ -7,8 +7,9 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DEV_USAGE, UsageError, devBanner, parseDevArgs, type DevArgs } from './lib/devCli.js';
-import { DEFAULT_PORTS, PortError, REPO_ROOT, SIM_SCRIPT, StackError, consoleEcho, planPorts, stackAccounts, start, type Stack, type StackPorts } from './lib/stack.js';
+import { DEFAULT_PORTS, PortError, REPO_ROOT, SIM_SCRIPT, StackError, consoleEcho, loadDotEnv, planPorts, stackAccounts, start, type Stack, type StackPorts } from './lib/stack.js';
 
+loadDotEnv();
 const color = process.stdout.isTTY === true && !process.env['NO_COLOR'];
 const say = (line: string): void => void process.stdout.write(`${color ? '\u001b[1m▸\u001b[0m' : '▸'} ${line}\n`);
 const fail = (line: string): void => void process.stderr.write(`${color ? '\u001b[31m' : ''}${line}${color ? '\u001b[0m' : ''}\n`);

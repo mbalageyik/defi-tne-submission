@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { isPortFree } from '../lib/ports.js';
 import { groupAlive } from '../lib/proc.js';
 import { getJson, rpcChainId } from '../lib/ready.js';
-import { REPO_ROOT, STACK_CONTROLLED_ENV, StackError, childEnv, consoleEcho, readStackFile, stackAccounts, stackFilePath, start, takeLock, webEnv } from '../lib/stack.js';
+import { REPO_ROOT, STACK_CONTROLLED_ENV, StackError, childEnv, consoleEcho, loadDotEnv, readStackFile, stackAccounts, stackFilePath, start, takeLock, webEnv } from '../lib/stack.js';
 
 const sha = (file: string): string => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -51,6 +51,24 @@ describe('child environment', () => {
     assert.equal(multi['VITE_DEFAULT_CHAIN_ID'], '202612');
     assert.equal(multi['VITE_L1_RPC_URL'], 'http://127.0.0.1:4');
     assert.equal(multi['TNE_DEPLOYMENTS_FILE'], '/d/202612.json,/d/31337.json');
+  });
+});
+
+describe('loadDotEnv', () => {
+  it('reads a .env file without overriding what the shell set, and is quiet without one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tne-env-'));
+    const keys = ['TNE_TEST_FROM_FILE', 'TNE_TEST_FROM_SHELL'] as const;
+    try {
+      writeFileSync(join(dir, '.env'), 'TNE_TEST_FROM_FILE=file\nTNE_TEST_FROM_SHELL=file\n');
+      process.env['TNE_TEST_FROM_SHELL'] = 'shell';
+      assert.equal(loadDotEnv(join(dir, '.env')), join(dir, '.env'));
+      assert.equal(process.env['TNE_TEST_FROM_FILE'], 'file');
+      assert.equal(process.env['TNE_TEST_FROM_SHELL'], 'shell');
+      assert.equal(loadDotEnv(join(dir, 'missing.env')), undefined);
+    } finally {
+      for (const k of keys) delete process.env[k];
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
