@@ -2,7 +2,7 @@
 // Regenerate after `cd contracts && npx hardhat build`: pnpm --filter @tne/sdk gen
 // Sources: Hardhat 3 artifacts in contracts/artifacts; OpenZeppelin Contracts 5.6.1 build artifacts.
 //
-// Implementation artifacts (8):
+// Implementation artifacts (10):
 //   MockUSDC                 contracts/mocks/MockUSDC.sol
 //   ProviderRegistry         contracts/registry/ProviderRegistry.sol
 //   CapacityToken            contracts/exchange/CapacityToken.sol
@@ -10,14 +10,14 @@
 //   ComputePriceIndex        contracts/index/ComputePriceIndex.sol
 //   IndexFeed                contracts/index/IndexFeed.sol
 //   AssuranceVault           contracts/vault/AssuranceVault.sol
+//   CapacityExchange         contracts/exchange/CapacityExchange.sol
 //   CommitmentDesk           contracts/desk/CommitmentDesk.sol
+//   SettlementKeeper         contracts/keeper/SettlementKeeper.sol
 //
-// Fallbacks (7): no implementation artifact at generation time, so the ABI is the
+// Fallbacks (5): no implementation artifact at generation time, so the ABI is the
 // interface merged with the OpenZeppelin pieces the implementation inherits and the signatures
 // docs/SPEC.md §4 names. They are replaced by the real ABI the next time this runs after the
 // implementation compiles.
-//   CapacityExchange         ICapacityExchange + OZ AccessControl, Pausable, ERC1155Holder, ReentrancyGuard, SafeERC20 + SPEC §4: pause, unpause
-//   SettlementKeeper         AutomationCompatibleInterface + SPEC §4: UpkeepPerformed
 //   MockTeleporterMessenger  ITeleporterMessenger + OZ AccessControl + SPEC §4: MessageSent, deliver
 //   IndexBroadcaster         OZ AccessControl + SPEC §4: broadcast
 //   IndexMirror              ITeleporterReceiver + IIndexSource + OZ AccessControl
@@ -384,21 +384,35 @@ export const assuranceVaultAbi = [
   {"type":"error","name":"ZeroShares","inputs":[]},
 ] as const;
 
-/** CapacityExchange: fallback (ICapacityExchange + OZ AccessControl, Pausable, ERC1155Holder, ReentrancyGuard, SafeERC20 + SPEC §4: pause, unpause). */
+/** CapacityExchange: implementation (contracts/exchange/CapacityExchange.sol). */
 export const capacityExchangeAbi = [
+  {"type":"constructor","inputs":[{"name":"admin","type":"address","internalType":"address"},{"name":"usdc_","type":"address","internalType":"contract IERC20"},{"name":"token_","type":"address","internalType":"contract ICapacityToken"},{"name":"registry_","type":"address","internalType":"contract IProviderRegistry"},{"name":"oracle_","type":"address","internalType":"contract IDeliveryOracle"},{"name":"index_","type":"address","internalType":"contract IComputePriceIndex"},{"name":"vault_","type":"address","internalType":"contract IAssuranceVault"},{"name":"treasury_","type":"address","internalType":"address"},{"name":"p","type":"tuple","internalType":"struct ExchangeParams","components":[{"name":"primaryBuyerFeeBps","type":"uint16","internalType":"uint16"},{"name":"primarySellerFeeBps","type":"uint16","internalType":"uint16"},{"name":"resaleFeeBps","type":"uint16","internalType":"uint16"},{"name":"levyBps","type":"uint16","internalType":"uint16"},{"name":"collateralBpsLocal","type":"uint16","internalType":"uint16"},{"name":"collateralBpsDataCenter","type":"uint16","internalType":"uint16"},{"name":"adderAlphaBps","type":"uint16","internalType":"uint16"},{"name":"adderFloor","type":"uint64","internalType":"uint64"},{"name":"reportGrace","type":"uint64","internalType":"uint64"},{"name":"minCollateralLocal","type":"uint128","internalType":"uint128"},{"name":"minCollateralDataCenter","type":"uint128","internalType":"uint128"}]}],"stateMutability":"nonpayable"},
   {"type":"function","name":"DEFAULT_ADMIN_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"GOVERNOR_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"LEVY_PRIMARY_BUYER","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"LEVY_PRIMARY_SELLER","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"LEVY_RESALE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"MAX_ADDER_ALPHA_BPS","inputs":[],"outputs":[{"name":"","type":"uint16","internalType":"uint16"}],"stateMutability":"view"},
+  {"type":"function","name":"MAX_COLLATERAL_BPS","inputs":[],"outputs":[{"name":"","type":"uint16","internalType":"uint16"}],"stateMutability":"view"},
+  {"type":"function","name":"MAX_FEE_BPS","inputs":[],"outputs":[{"name":"","type":"uint16","internalType":"uint16"}],"stateMutability":"view"},
+  {"type":"function","name":"MAX_REPORT_GRACE","inputs":[],"outputs":[{"name":"","type":"uint64","internalType":"uint64"}],"stateMutability":"view"},
+  {"type":"function","name":"MIN_COLLATERAL_BPS","inputs":[],"outputs":[{"name":"","type":"uint16","internalType":"uint16"}],"stateMutability":"view"},
+  {"type":"function","name":"PAUSER_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
   {"type":"function","name":"activeOrderIds","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"","type":"uint256[]","internalType":"uint256[]"}],"stateMutability":"view"},
   {"type":"function","name":"bidLock","inputs":[{"name":"bidId","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"buy","inputs":[{"name":"askId","type":"uint256","internalType":"uint256"},{"name":"lots","type":"uint64","internalType":"uint64"},{"name":"maxCost","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"cancel","inputs":[{"name":"orderId","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"claimIdOf","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256"},{"name":"seller","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"pure"},
   {"type":"function","name":"collateralOf","inputs":[{"name":"seller","type":"address","internalType":"address"}],"outputs":[{"name":"deposited","type":"uint256","internalType":"uint256"},{"name":"required","type":"uint256","internalType":"uint256"},{"name":"openNotional","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"depositCollateral","inputs":[{"name":"amount","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"getOrder","inputs":[{"name":"orderId","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"","type":"tuple","internalType":"struct Order","components":[{"name":"seriesId","type":"uint256","internalType":"uint256"},{"name":"maker","type":"address","internalType":"address"},{"name":"side","type":"uint8","internalType":"enum Side"},{"name":"source","type":"uint8","internalType":"enum Source"},{"name":"price","type":"uint64","internalType":"uint64"},{"name":"lots","type":"uint64","internalType":"uint64"},{"name":"remaining","type":"uint64","internalType":"uint64"},{"name":"createdAt","type":"uint64","internalType":"uint64"},{"name":"active","type":"bool","internalType":"bool"}]}],"stateMutability":"view"},
   {"type":"function","name":"getRoleAdmin","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
   {"type":"function","name":"grantRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"hasRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
-  {"type":"function","name":"onERC1155BatchReceived","inputs":[{"name":"","type":"address","internalType":"address"},{"name":"","type":"address","internalType":"address"},{"name":"","type":"uint256[]","internalType":"uint256[]"},{"name":"","type":"uint256[]","internalType":"uint256[]"},{"name":"","type":"bytes","internalType":"bytes"}],"outputs":[{"name":"","type":"bytes4","internalType":"bytes4"}],"stateMutability":"nonpayable"},
-  {"type":"function","name":"onERC1155Received","inputs":[{"name":"","type":"address","internalType":"address"},{"name":"","type":"address","internalType":"address"},{"name":"","type":"uint256","internalType":"uint256"},{"name":"","type":"uint256","internalType":"uint256"},{"name":"","type":"bytes","internalType":"bytes"}],"outputs":[{"name":"","type":"bytes4","internalType":"bytes4"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"index","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract IComputePriceIndex"}],"stateMutability":"view"},
+  {"type":"function","name":"onERC1155BatchReceived","inputs":[{"name":"","type":"address","internalType":"address"},{"name":"","type":"address","internalType":"address"},{"name":"","type":"uint256[]","internalType":"uint256[]"},{"name":"","type":"uint256[]","internalType":"uint256[]"},{"name":"","type":"bytes","internalType":"bytes"}],"outputs":[{"name":"","type":"bytes4","internalType":"bytes4"}],"stateMutability":"pure"},
+  {"type":"function","name":"onERC1155Received","inputs":[{"name":"operator","type":"address","internalType":"address"},{"name":"","type":"address","internalType":"address"},{"name":"","type":"uint256","internalType":"uint256"},{"name":"","type":"uint256","internalType":"uint256"},{"name":"","type":"bytes","internalType":"bytes"}],"outputs":[{"name":"","type":"bytes4","internalType":"bytes4"}],"stateMutability":"view"},
+  {"type":"function","name":"oracle","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract IDeliveryOracle"}],"stateMutability":"view"},
   {"type":"function","name":"orderCount","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"params","inputs":[],"outputs":[{"name":"","type":"tuple","internalType":"struct ExchangeParams","components":[{"name":"primaryBuyerFeeBps","type":"uint16","internalType":"uint16"},{"name":"primarySellerFeeBps","type":"uint16","internalType":"uint16"},{"name":"resaleFeeBps","type":"uint16","internalType":"uint16"},{"name":"levyBps","type":"uint16","internalType":"uint16"},{"name":"collateralBpsLocal","type":"uint16","internalType":"uint16"},{"name":"collateralBpsDataCenter","type":"uint16","internalType":"uint16"},{"name":"adderAlphaBps","type":"uint16","internalType":"uint16"},{"name":"adderFloor","type":"uint64","internalType":"uint64"},{"name":"reportGrace","type":"uint64","internalType":"uint64"},{"name":"minCollateralLocal","type":"uint128","internalType":"uint128"},{"name":"minCollateralDataCenter","type":"uint128","internalType":"uint128"}]}],"stateMutability":"view"},
   {"type":"function","name":"pause","inputs":[],"outputs":[],"stateMutability":"nonpayable"},
@@ -408,17 +422,21 @@ export const capacityExchangeAbi = [
   {"type":"function","name":"positionOf","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256"},{"name":"seller","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"tuple","internalType":"struct Position","components":[{"name":"lots","type":"uint64","internalType":"uint64"},{"name":"settled","type":"bool","internalType":"bool"},{"name":"defaulted","type":"bool","internalType":"bool"},{"name":"deliveredBps","type":"uint16","internalType":"uint16"},{"name":"notional","type":"uint128","internalType":"uint128"},{"name":"sellerPayout","type":"uint128","internalType":"uint128"},{"name":"refund","type":"uint128","internalType":"uint128"},{"name":"imbalance","type":"uint128","internalType":"uint128"},{"name":"collateralSlashed","type":"uint128","internalType":"uint128"},{"name":"vaultCovered","type":"uint128","internalType":"uint128"}]}],"stateMutability":"view"},
   {"type":"function","name":"quoteBuy","inputs":[{"name":"askId","type":"uint256","internalType":"uint256"},{"name":"lots","type":"uint64","internalType":"uint64"}],"outputs":[{"name":"notional","type":"uint256","internalType":"uint256"},{"name":"fee","type":"uint256","internalType":"uint256"},{"name":"total","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"redeem","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256"},{"name":"lots","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"payout","type":"uint256","internalType":"uint256"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"registry","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract IProviderRegistry"}],"stateMutability":"view"},
   {"type":"function","name":"renounceRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"callerConfirmation","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"revokeRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"sell","inputs":[{"name":"bidId","type":"uint256","internalType":"uint256"},{"name":"lots","type":"uint64","internalType":"uint64"},{"name":"source","type":"uint8","internalType":"enum Source"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"sellersOf","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"","type":"address[]","internalType":"address[]"}],"stateMutability":"view"},
   {"type":"function","name":"seriesBook","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"","type":"tuple","internalType":"struct SeriesBook","components":[{"name":"primaryLots","type":"uint64","internalType":"uint64"},{"name":"settledLots","type":"uint64","internalType":"uint64"},{"name":"redeemedLots","type":"uint64","internalType":"uint64"},{"name":"sellerCount","type":"uint32","internalType":"uint32"},{"name":"settledSellers","type":"uint32","internalType":"uint32"},{"name":"escrow","type":"uint128","internalType":"uint128"},{"name":"buyerPool","type":"uint128","internalType":"uint128"},{"name":"redeemedAmount","type":"uint128","internalType":"uint128"},{"name":"finalized","type":"bool","internalType":"bool"}]}],"stateMutability":"view"},
-  {"type":"function","name":"setParams","inputs":[{"name":"params","type":"tuple","internalType":"struct ExchangeParams","components":[{"name":"primaryBuyerFeeBps","type":"uint16","internalType":"uint16"},{"name":"primarySellerFeeBps","type":"uint16","internalType":"uint16"},{"name":"resaleFeeBps","type":"uint16","internalType":"uint16"},{"name":"levyBps","type":"uint16","internalType":"uint16"},{"name":"collateralBpsLocal","type":"uint16","internalType":"uint16"},{"name":"collateralBpsDataCenter","type":"uint16","internalType":"uint16"},{"name":"adderAlphaBps","type":"uint16","internalType":"uint16"},{"name":"adderFloor","type":"uint64","internalType":"uint64"},{"name":"reportGrace","type":"uint64","internalType":"uint64"},{"name":"minCollateralLocal","type":"uint128","internalType":"uint128"},{"name":"minCollateralDataCenter","type":"uint128","internalType":"uint128"}]}],"outputs":[],"stateMutability":"nonpayable"},
-  {"type":"function","name":"setTreasury","inputs":[{"name":"treasury","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"setParams","inputs":[{"name":"p","type":"tuple","internalType":"struct ExchangeParams","components":[{"name":"primaryBuyerFeeBps","type":"uint16","internalType":"uint16"},{"name":"primarySellerFeeBps","type":"uint16","internalType":"uint16"},{"name":"resaleFeeBps","type":"uint16","internalType":"uint16"},{"name":"levyBps","type":"uint16","internalType":"uint16"},{"name":"collateralBpsLocal","type":"uint16","internalType":"uint16"},{"name":"collateralBpsDataCenter","type":"uint16","internalType":"uint16"},{"name":"adderAlphaBps","type":"uint16","internalType":"uint16"},{"name":"adderFloor","type":"uint64","internalType":"uint64"},{"name":"reportGrace","type":"uint64","internalType":"uint64"},{"name":"minCollateralLocal","type":"uint128","internalType":"uint128"},{"name":"minCollateralDataCenter","type":"uint128","internalType":"uint128"}]}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"setTreasury","inputs":[{"name":"treasury_","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"settleSeller","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256"},{"name":"seller","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"supportsInterface","inputs":[{"name":"interfaceId","type":"bytes4","internalType":"bytes4"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
+  {"type":"function","name":"token","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract ICapacityToken"}],"stateMutability":"view"},
   {"type":"function","name":"treasury","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"view"},
   {"type":"function","name":"unpause","inputs":[],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"usdc","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract IERC20"}],"stateMutability":"view"},
+  {"type":"function","name":"vault","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract IAssuranceVault"}],"stateMutability":"view"},
   {"type":"function","name":"withdrawCollateral","inputs":[{"name":"amount","type":"uint256","internalType":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"event","name":"CollateralDeposited","inputs":[{"name":"seller","type":"address","internalType":"address","indexed":true},{"name":"amount","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
   {"type":"event","name":"CollateralWithdrawn","inputs":[{"name":"seller","type":"address","internalType":"address","indexed":true},{"name":"amount","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
@@ -426,6 +444,7 @@ export const capacityExchangeAbi = [
   {"type":"event","name":"OrderPlaced","inputs":[{"name":"orderId","type":"uint256","internalType":"uint256","indexed":true},{"name":"seriesId","type":"uint256","internalType":"uint256","indexed":true},{"name":"maker","type":"address","internalType":"address","indexed":true},{"name":"side","type":"uint8","internalType":"enum Side","indexed":false},{"name":"source","type":"uint8","internalType":"enum Source","indexed":false},{"name":"price","type":"uint64","internalType":"uint64","indexed":false},{"name":"lots","type":"uint64","internalType":"uint64","indexed":false}],"anonymous":false},
   {"type":"event","name":"ParamsUpdated","inputs":[{"name":"params","type":"tuple","internalType":"struct ExchangeParams","indexed":false,"components":[{"name":"primaryBuyerFeeBps","type":"uint16","internalType":"uint16"},{"name":"primarySellerFeeBps","type":"uint16","internalType":"uint16"},{"name":"resaleFeeBps","type":"uint16","internalType":"uint16"},{"name":"levyBps","type":"uint16","internalType":"uint16"},{"name":"collateralBpsLocal","type":"uint16","internalType":"uint16"},{"name":"collateralBpsDataCenter","type":"uint16","internalType":"uint16"},{"name":"adderAlphaBps","type":"uint16","internalType":"uint16"},{"name":"adderFloor","type":"uint64","internalType":"uint64"},{"name":"reportGrace","type":"uint64","internalType":"uint64"},{"name":"minCollateralLocal","type":"uint128","internalType":"uint128"},{"name":"minCollateralDataCenter","type":"uint128","internalType":"uint128"}]}],"anonymous":false},
   {"type":"event","name":"Paused","inputs":[{"name":"account","type":"address","internalType":"address","indexed":false}],"anonymous":false},
+  {"type":"event","name":"PayoutCredited","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256","indexed":true},{"name":"seller","type":"address","internalType":"address","indexed":true},{"name":"amount","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
   {"type":"event","name":"Redeemed","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256","indexed":true},{"name":"holder","type":"address","internalType":"address","indexed":true},{"name":"lots","type":"uint256","internalType":"uint256","indexed":false},{"name":"payout","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
   {"type":"event","name":"RoleAdminChanged","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"previousAdminRole","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"newAdminRole","type":"bytes32","internalType":"bytes32","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleGranted","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
@@ -451,7 +470,7 @@ export const capacityExchangeAbi = [
   {"type":"error","name":"OrderInactive","inputs":[{"name":"orderId","type":"uint256","internalType":"uint256"}]},
   {"type":"error","name":"ReentrancyGuardReentrantCall","inputs":[]},
   {"type":"error","name":"ReportPending","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256"},{"name":"seller","type":"address","internalType":"address"},{"name":"graceEndsAt","type":"uint256","internalType":"uint256"}]},
-  {"type":"error","name":"SafeERC20FailedDecreaseAllowance","inputs":[{"name":"spender","type":"address","internalType":"address"},{"name":"currentAllowance","type":"uint256","internalType":"uint256"},{"name":"requestedDecrease","type":"uint256","internalType":"uint256"}]},
+  {"type":"error","name":"SafeCastOverflowedUintDowncast","inputs":[{"name":"bits","type":"uint8","internalType":"uint8"},{"name":"value","type":"uint256","internalType":"uint256"}]},
   {"type":"error","name":"SafeERC20FailedOperation","inputs":[{"name":"token","type":"address","internalType":"address"}]},
   {"type":"error","name":"SelfTrade","inputs":[]},
   {"type":"error","name":"SellerIneligible","inputs":[{"name":"seller","type":"address","internalType":"address"},{"name":"seriesId","type":"uint256","internalType":"uint256"}]},
@@ -460,6 +479,7 @@ export const capacityExchangeAbi = [
   {"type":"error","name":"UnknownOrder","inputs":[{"name":"orderId","type":"uint256","internalType":"uint256"}]},
   {"type":"error","name":"WindowNotEnded","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256"}]},
   {"type":"error","name":"WrongSide","inputs":[{"name":"orderId","type":"uint256","internalType":"uint256"}]},
+  {"type":"error","name":"ZeroAddress","inputs":[]},
   {"type":"error","name":"ZeroAmount","inputs":[]},
 ] as const;
 
@@ -591,11 +611,20 @@ export const commitmentDeskAbi = [
   {"type":"error","name":"ZeroValue","inputs":[]},
 ] as const;
 
-/** SettlementKeeper: fallback (AutomationCompatibleInterface + SPEC §4: UpkeepPerformed). */
+/** SettlementKeeper: implementation (contracts/keeper/SettlementKeeper.sol). */
 export const settlementKeeperAbi = [
-  {"type":"function","name":"checkUpkeep","inputs":[{"name":"checkData","type":"bytes","internalType":"bytes"}],"outputs":[{"name":"upkeepNeeded","type":"bool","internalType":"bool"},{"name":"performData","type":"bytes","internalType":"bytes"}],"stateMutability":"nonpayable"},
+  {"type":"constructor","inputs":[{"name":"exchange_","type":"address","internalType":"contract ICapacityExchange"},{"name":"token_","type":"address","internalType":"contract ICapacityToken"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"DEFAULT_MAX_ITEMS","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
+  {"type":"function","name":"checkUpkeep","inputs":[{"name":"checkData","type":"bytes","internalType":"bytes"}],"outputs":[{"name":"upkeepNeeded","type":"bool","internalType":"bool"},{"name":"performData","type":"bytes","internalType":"bytes"}],"stateMutability":"view"},
+  {"type":"function","name":"exchange","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract ICapacityExchange"}],"stateMutability":"view"},
+  {"type":"function","name":"oracle","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract IDeliveryOracle"}],"stateMutability":"view"},
   {"type":"function","name":"performUpkeep","inputs":[{"name":"performData","type":"bytes","internalType":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
-  {"type":"event","name":"UpkeepPerformed","inputs":[{"name":"settled","type":"uint256","indexed":false},{"name":"failed","type":"uint256","indexed":false}],"anonymous":false},
+  {"type":"function","name":"settleable","inputs":[{"name":"fromSeriesId","type":"uint256","internalType":"uint256"},{"name":"toSeriesId","type":"uint256","internalType":"uint256"},{"name":"maxItems","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"seriesIds","type":"uint256[]","internalType":"uint256[]"},{"name":"sellers","type":"address[]","internalType":"address[]"}],"stateMutability":"view"},
+  {"type":"function","name":"token","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract ICapacityToken"}],"stateMutability":"view"},
+  {"type":"event","name":"SettlementFailed","inputs":[{"name":"seriesId","type":"uint256","internalType":"uint256","indexed":true},{"name":"seller","type":"address","internalType":"address","indexed":true},{"name":"reason","type":"bytes","internalType":"bytes","indexed":false}],"anonymous":false},
+  {"type":"event","name":"UpkeepPerformed","inputs":[{"name":"settled","type":"uint256","internalType":"uint256","indexed":false},{"name":"failed","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
+  {"type":"error","name":"LengthMismatch","inputs":[{"name":"seriesIds","type":"uint256","internalType":"uint256"},{"name":"sellers","type":"uint256","internalType":"uint256"}]},
+  {"type":"error","name":"ZeroAddress","inputs":[]},
 ] as const;
 
 /** MockTeleporterMessenger: fallback (ITeleporterMessenger + OZ AccessControl + SPEC §4: MessageSent, deliver). */
@@ -747,9 +776,9 @@ export const abiSources: Readonly<Record<ContractName, AbiSource>> = {
   ComputePriceIndex: { kind: 'implementation', parts: ["contracts/index/ComputePriceIndex.sol"] },
   IndexFeed: { kind: 'implementation', parts: ["contracts/index/IndexFeed.sol"] },
   AssuranceVault: { kind: 'implementation', parts: ["contracts/vault/AssuranceVault.sol"] },
-  CapacityExchange: { kind: 'fallback', parts: ["ICapacityExchange","OZ AccessControl, Pausable, ERC1155Holder, ReentrancyGuard, SafeERC20","SPEC §4: pause, unpause"] },
+  CapacityExchange: { kind: 'implementation', parts: ["contracts/exchange/CapacityExchange.sol"] },
   CommitmentDesk: { kind: 'implementation', parts: ["contracts/desk/CommitmentDesk.sol"] },
-  SettlementKeeper: { kind: 'fallback', parts: ["AutomationCompatibleInterface","SPEC §4: UpkeepPerformed"] },
+  SettlementKeeper: { kind: 'implementation', parts: ["contracts/keeper/SettlementKeeper.sol"] },
   MockTeleporterMessenger: { kind: 'fallback', parts: ["ITeleporterMessenger","OZ AccessControl","SPEC §4: MessageSent, deliver"] },
   IndexBroadcaster: { kind: 'fallback', parts: ["OZ AccessControl","SPEC §4: broadcast"] },
   IndexMirror: { kind: 'fallback', parts: ["ITeleporterReceiver","IIndexSource","OZ AccessControl"] },

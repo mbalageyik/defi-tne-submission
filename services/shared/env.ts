@@ -165,9 +165,13 @@ export interface DeploymentDocument {
  * The deployments document for `chainId`: the explicit `file` (DEPLOYMENTS_FILE) when given, else
  * `<repo>/packages/sdk/deployments/<chainId>.json` when present (fresher than the copy bundled into the
  * SDK at generation time). Undefined when neither exists; the caller then falls back to the bundled
- * registry. Throws ConfigError for an unreadable or invalid JSON file.
+ * registry. Throws ConfigError for an unreadable or invalid JSON file. `variable` names the setting
+ * that gave `file`, for the message.
  */
-export function readDeploymentDocument(chainId: number, options: { readonly file?: string; readonly root?: string } = {}): DeploymentDocument | undefined {
+export function readDeploymentDocument(
+  chainId: number,
+  options: { readonly file?: string; readonly root?: string; readonly variable?: string } = {},
+): DeploymentDocument | undefined {
   const candidates: string[] = [];
   if (options.file) candidates.push(resolve(options.file));
   else {
@@ -176,7 +180,7 @@ export function readDeploymentDocument(chainId: number, options: { readonly file
   }
   for (const file of candidates) {
     if (!existsSync(file)) {
-      if (options.file) throw new ConfigError(`DEPLOYMENTS_FILE ${file} does not exist`);
+      if (options.file) throw new ConfigError(`${options.variable ?? 'DEPLOYMENTS_FILE'} ${file} does not exist`);
       continue;
     }
     let text: string;
