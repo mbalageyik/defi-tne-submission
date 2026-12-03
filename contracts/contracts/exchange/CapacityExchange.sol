@@ -77,9 +77,11 @@ import {SettlementMath} from "./lib/SettlementMath.sol";
 ///      ComputePriceIndex, and LEVY_ROLE and COVER_ROLE on the AssuranceVault (the deploy script grants
 ///      them); without them trades or settlements revert and no state changes. The constructor approves the
 ///      vault (immutable) for the settlement token so it can pull levies. Solvency: the settlement-token
-///      balance of this contract ≥ Σ escrow + Σ (buyerPool − redeemedAmount) + Σ collateral + Σ bid locks;
-///      the excess is redemption rounding dust (< 1 base unit per redemption). The settlement token must be
-///      a plain ERC-20 (no transfer fee, no transfer hooks) such as USDC.
+///      balance of this contract ≥ Σ escrow + Σ (buyerPool − redeemedAmount) + Σ collateral + Σ bid locks,
+///      with equality unless someone transfers the token here directly (test/ExchangeInvariants.t.sol).
+///      Redemption rounding dust (< 1 base unit per redemption) stays inside its series' buyerPool −
+///      redeemedAmount. The settlement token must be a plain ERC-20 (no transfer fee, no transfer hooks)
+///      such as USDC.
 contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, ReentrancyGuard, ERC1155Holder {
     using SafeERC20 for IERC20;
     using SafeCast for uint256;
