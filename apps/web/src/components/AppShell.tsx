@@ -3,13 +3,14 @@
  * switch-network button, faucet, fast-forward and account control, the main navigation (a MENU
  * disclosure below 900 px, where the account control stays visible), and the footer.
  */
-import { useEffect, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { useAccount } from 'wagmi';
 import { useProtocol } from '../lib/protocol.js';
 import { useDisclosure } from '../lib/useDisclosure.js';
 import { AccountControl } from './AccountControl.js';
 import { Footer } from './Footer.js';
-import { FastForward, FaucetButton } from './HeaderActions.js';
+import { FastForward } from './HeaderActions.js';
 import { Logo } from './Logo.js';
 import { NetworkSelector } from './NetworkSelector.js';
 import { SwitchNetworkButton } from './Wallet.js';
@@ -37,13 +38,21 @@ function NavLinks() {
   );
 }
 
+/** The faucet and the transaction runner it brings load once a wallet is connected. */
+const FaucetButton = lazy(async () => ({ default: (await import('./Faucet.js')).FaucetButton }));
+
 function Tools() {
   const protocol = useProtocol();
+  const { isConnected } = useAccount();
   return (
     <>
       <NetworkSelector />
       <SwitchNetworkButton />
-      {protocol.status === 'deployed' ? <FaucetButton protocol={protocol} /> : null}
+      {protocol.status === 'deployed' && isConnected ? (
+        <Suspense fallback={null}>
+          <FaucetButton protocol={protocol} />
+        </Suspense>
+      ) : null}
       <FastForward chainId={protocol.chainId} />
     </>
   );

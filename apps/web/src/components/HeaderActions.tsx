@@ -1,50 +1,16 @@
 /**
- * Header tools that depend on the network: the tUSDC faucet (test networks: shown when the settlement
- * token is MockUSDC) and fast-forward (local devnet with the keeper's dev server running).
+ * Header tool that depends on the network: fast-forward (local devnet with the keeper's dev server
+ * running). The tUSDC faucet is in Faucet.tsx, loaded once a wallet is connected.
  */
 import { useState } from 'react';
-import { useAccount } from 'wagmi';
 import { useQueryClient } from '@tanstack/react-query';
-import { isLocalChain, mockUsdcAbi } from '@tne/sdk';
+import { isLocalChain } from '@tne/sdk';
 import { advanceTime } from '../lib/devtools.js';
 import { appEnv } from '../lib/env.js';
 import { explainError } from '../lib/errors.js';
-import { countText, moneyText } from '../lib/format.js';
-import type { DeployedProtocol } from '../lib/protocol.js';
-import { useToken } from '../lib/queries.js';
+import { countText } from '../lib/format.js';
 import { useKeeperService } from '../lib/services.js';
-import { useTx } from '../lib/tx.js';
 import { useToasts } from './Toast.js';
-
-export function FaucetButton({ protocol }: { readonly protocol: DeployedProtocol }) {
-  const token = useToken(protocol);
-  const { address } = useAccount();
-  const tx = useTx(protocol);
-  const limit = token.data?.faucetLimit;
-  // Account-specific: offered once a wallet is connected (the faucet mints to the caller).
-  if (!limit || !token.data || !address) return null;
-  const amount = `${moneyText(limit).replace(/^\$/, '')} ${token.data.symbol}`;
-  return (
-    <button
-      type="button"
-      className="btn"
-      disabled={tx.busy}
-      title={`Mint ${amount} (test tokens, no value) to your account`}
-      onClick={() =>
-        void tx.run({
-          steps: [
-            {
-              label: `Faucet ${amount}`,
-              request: { address: protocol.addresses.usdc, abi: mockUsdcAbi, functionName: 'faucet', args: [limit] },
-            },
-          ],
-        })
-      }
-    >
-      {tx.busy ? 'Pending…' : 'Faucet'}
-    </button>
-  );
-}
 
 const STEPS: readonly { readonly seconds: number; readonly label: string }[] = [
   { seconds: 3_600, label: '+1 h' },

@@ -3,7 +3,7 @@ import { networkInfo, rpcUrlOf } from '../lib/chains.js';
 import { activityDisclosure } from '../lib/disclosure.js';
 import { countText, timeText } from '../lib/format.js';
 import { useSelectedChainId } from '../lib/network.js';
-import { useHead } from '../lib/queries.js';
+import { useHead } from '../lib/chainQueries.js';
 import { THEME_CHOICES, useTheme } from '../lib/theme.js';
 
 export function Footer() {

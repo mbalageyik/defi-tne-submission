@@ -1,21 +1,31 @@
 /**
  * Routes (SPEC §6): Overview, Markets, Series, Provide, Use, Desk (and one slice), Index (and one key),
- * Assurance and Network. Each route sets the document title and starts at the top.
+ * Assurance and Network. Each page is its own chunk, loaded when its route is first visited, so the
+ * first load carries the shell and one page; the shell stays up while a page loads. Each route sets the
+ * document title and starts at the top.
  */
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect, type ComponentType } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell, NAV } from './components/AppShell.js';
-import { AssurancePage } from './pages/Assurance.js';
-import { DeskPage, SlicePage } from './pages/Desk.js';
-import { IndexKeyPage, IndexPage } from './pages/IndexPage.js';
 import { safeDecode } from './lib/routes.js';
-import { MarketsPage } from './pages/Markets.js';
-import { NetworkPage } from './pages/Network.js';
-import { NotFoundPage } from './pages/NotFound.js';
-import { OverviewPage } from './pages/Overview.js';
-import { ProvidePage } from './pages/Provide.js';
-import { SeriesPage } from './pages/Series.js';
-import { UsePage } from './pages/Use.js';
+
+/** A page component loaded on first use: `load` imports its module, `name` picks the export. */
+function page<M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M & string) {
+  return lazy(async () => ({ default: (await load())[name] as ComponentType }));
+}
+
+const OverviewPage = page(() => import('./pages/Overview.js'), 'OverviewPage');
+const MarketsPage = page(() => import('./pages/Markets.js'), 'MarketsPage');
+const SeriesPage = page(() => import('./pages/Series.js'), 'SeriesPage');
+const ProvidePage = page(() => import('./pages/Provide.js'), 'ProvidePage');
+const UsePage = page(() => import('./pages/Use.js'), 'UsePage');
+const DeskPage = page(() => import('./pages/Desk.js'), 'DeskPage');
+const SlicePage = page(() => import('./pages/Desk.js'), 'SlicePage');
+const IndexPage = page(() => import('./pages/IndexPage.js'), 'IndexPage');
+const IndexKeyPage = page(() => import('./pages/IndexPage.js'), 'IndexKeyPage');
+const AssurancePage = page(() => import('./pages/Assurance.js'), 'AssurancePage');
+const NetworkPage = page(() => import('./pages/Network.js'), 'NetworkPage');
+const NotFoundPage = page(() => import('./pages/NotFound.js'), 'NotFoundPage');
 
 const SITE = 'Exchange of AI';
 
@@ -41,24 +51,35 @@ function RouteEffects() {
   return null;
 }
 
+/** While a page's code loads: the frame stays, a caption says what is happening (no spinner). */
+export function PageLoading() {
+  return (
+    <div className="wrap page" aria-busy="true">
+      <span className="caption">Loading the page…</span>
+    </div>
+  );
+}
+
 export function App() {
   return (
     <AppShell>
       <RouteEffects />
-      <Routes>
-        <Route path="/" element={<OverviewPage />} />
-        <Route path="/markets" element={<MarketsPage />} />
-        <Route path="/series/:id" element={<SeriesPage />} />
-        <Route path="/provide" element={<ProvidePage />} />
-        <Route path="/use" element={<UsePage />} />
-        <Route path="/desk" element={<DeskPage />} />
-        <Route path="/desk/:id" element={<SlicePage />} />
-        <Route path="/index" element={<IndexPage />} />
-        <Route path="/index/:label" element={<IndexKeyPage />} />
-        <Route path="/assurance" element={<AssurancePage />} />
-        <Route path="/network" element={<NetworkPage />} />
-        <Route path="*" element={<NotFoundPage />} />
-      </Routes>
+      <Suspense fallback={<PageLoading />}>
+        <Routes>
+          <Route path="/" element={<OverviewPage />} />
+          <Route path="/markets" element={<MarketsPage />} />
+          <Route path="/series/:id" element={<SeriesPage />} />
+          <Route path="/provide" element={<ProvidePage />} />
+          <Route path="/use" element={<UsePage />} />
+          <Route path="/desk" element={<DeskPage />} />
+          <Route path="/desk/:id" element={<SlicePage />} />
+          <Route path="/index" element={<IndexPage />} />
+          <Route path="/index/:label" element={<IndexKeyPage />} />
+          <Route path="/assurance" element={<AssurancePage />} />
+          <Route path="/network" element={<NetworkPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Suspense>
     </AppShell>
   );
 }

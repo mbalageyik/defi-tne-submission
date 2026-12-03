@@ -9,7 +9,7 @@ import { useQuery } from '@tanstack/react-query';
 import { isLocalChain } from '@tne/sdk';
 import { getJson, keeperHealth, type Fetch } from './devtools.js';
 import { appEnv, gatewayUrlFor } from './env.js';
-import { useHead } from './queries.js';
+import { useHead } from './chainQueries.js';
 
 export type ServiceState = 'none' | 'checking' | 'up' | 'down';
 

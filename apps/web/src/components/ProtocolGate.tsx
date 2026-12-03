@@ -8,7 +8,7 @@ import { errorSummary } from '@tne/sdk';
 import { rpcUrlOf } from '../lib/chains.js';
 import { DeployedContext } from '../lib/deployedContext.js';
 import { useProtocol, type DeployedProtocol, type MissingProtocol } from '../lib/protocol.js';
-import { useLiveness } from '../lib/queries.js';
+import { useLiveness } from '../lib/chainQueries.js';
 import { useSelectNetwork } from './NetworkSelector.js';
 import { Notice } from './States.js';
 

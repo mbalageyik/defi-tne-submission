@@ -22,6 +22,9 @@ import {
   type Series,
 } from '@tne/sdk';
 import { buildBook, toBookOrder, type Book, type BookOrder } from './book.js';
+import { readHead, type ChainHead } from './chainReads.js';
+
+export { loadToken, readHead, type ChainHead, type TokenInfo } from './chainReads.js';
 import { blockTimestamps, readLogs, type EventLog } from './logs.js';
 import { compareSeries, isOpenPhase, seriesPhase, type SellerSettlementState, type SeriesPhase } from './seriesState.js';
 import { demoAccountOf } from './demoAccounts.js';
@@ -55,17 +58,6 @@ export interface TradeEvent {
   readonly blockNumber: bigint;
   readonly logIndex: number;
   readonly transactionHash: Hex;
-}
-
-export interface ChainHead {
-  readonly number: bigint;
-  readonly timestamp: bigint;
-}
-
-/** Latest block number and timestamp. */
-export async function readHead(client: PublicClient): Promise<ChainHead> {
-  const block = await client.getBlock({ blockTag: 'latest' });
-  return { number: block.number ?? 0n, timestamp: block.timestamp };
 }
 
 /** CapacityExchange.params() with numeric fields normalized. */
@@ -561,24 +553,6 @@ export async function loadFund(client: PublicClient, protocol: DeployedProtocol)
     client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'totalCovered' }),
   ]);
   return { totalAssets, totalLevies, totalCovered };
-}
-
-// ── Settlement token ─────────────────────────────────────────────────────────────────────────────
-
-export interface TokenInfo {
-  readonly symbol: string;
-  readonly decimals: number;
-  /** MockUSDC's per-call faucet limit; null for a token without a faucet. */
-  readonly faucetLimit: bigint | null;
-}
-
-export async function loadToken(client: PublicClient, usdc: Address): Promise<TokenInfo> {
-  const [symbol, decimals, faucetLimit] = await Promise.all([
-    client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'symbol' }),
-    client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'decimals' }),
-    client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'FAUCET_LIMIT' }).catch(() => null),
-  ]);
-  return { symbol, decimals: Number(decimals), faucetLimit };
 }
 
 // ── One series (Series page) ─────────────────────────────────────────────────────────────────────

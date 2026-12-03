@@ -13,7 +13,7 @@ import { CHAINS, networkInfo } from '../lib/chains.js';
 import { isDemoConnector } from '../lib/demoAccounts.js';
 import { explainError } from '../lib/errors.js';
 import { useSelectedChainId } from '../lib/network.js';
-import { addChainToWallet, injectedWallet } from '../lib/networkInfo.js';
+import { addChainToWallet, injectedWallet } from '../lib/walletChain.js';
 import { useProtocol } from '../lib/protocol.js';
 import { useToasts } from './Toast.js';
 
