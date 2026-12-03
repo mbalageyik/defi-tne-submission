@@ -4,15 +4,17 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { network } from 'hardhat';
 import { getAddress, parseEventLogs, sha256, stringToBytes, zeroHash, type Address, type LocalAccount } from 'viem';
-import { runKeeper } from '../scripts/fuji-keeper.js';
+import { configFromEnv } from '../scripts/deploy.js';
+import { runKeeper, verifiedGatewayReport } from '../scripts/fuji-keeper.js';
 import { IDX } from '../scripts/lib/accounts.js';
 import { abiOf } from '../scripts/lib/artifacts.js';
 import { chainNow, connectProvider, timeMachine, type ChainContext, type TimeMachine } from '../scripts/lib/chain.js';
 import { INDEX_KEYS, SLICE_INSTRUMENT, deployAll, type DeployResult } from '../scripts/lib/deployAll.js';
 import { networkName, toDocument } from '../scripts/lib/deployments.js';
+import { loadDotEnv } from '../scripts/lib/env.js';
 import { Protocol } from '../scripts/lib/protocol.js';
 import { COMPLETED_SERIES, HISTORY_PERIODS, PROVIDERS, usd } from '../scripts/lib/seedPlan.js';
-import { settleDue } from '../scripts/lib/upkeep.js';
+import { broadcastLatest, publishPending, settleDue } from '../scripts/lib/upkeep.js';
 import { runSeed, type SeedReport } from '../scripts/seed.js';
 import {
   DataClass,
@@ -406,6 +408,65 @@ describe('deployAll (single mode) and the capacity series lifecycle', async () =
   });
 });
 
+// ── settlement upkeep ───────────────────────────────────────────────────────────────────
+
+describe('settlement upkeep (settleDue)', async () => {
+  const { p, clock, ctx } = await deployFresh();
+  const sellers = [
+    await provider(p, IDX.brightwater, usd(5_000)),
+    await provider(p, IDX.kestrel, usd(5_000)),
+    await provider(p, IDX.calder, usd(5_000)),
+  ];
+  const taker = await buyer(p, IDX.indie, usd(100));
+  const seriesId = await listHour(p, Grade.G2, Region.EUW, DataClass.D2);
+  for (const seller of sellers) await trade(p, seriesId, seller, taker, 2_450_000n, 2n);
+  const series = await p.read('CapacityToken').read.getSeries([seriesId]);
+  const grace = (await p.read('CapacityExchange').read.params()).reportGrace;
+  await clock.mineAt(series.end + grace);
+  const vault = p.as('AssuranceVault', ops);
+  const exchangeAddress = p.address('CapacityExchange');
+
+  it('lists positions whose settlement reverts, without retrying them or hiding the ones behind', async () => {
+    // without LEVY_ROLE the exchange cannot book the seller-fee levy, so every settlement reverts
+    await p.tx('revoke levy role', () => vault.write.revokeRole([Roles.LEVY_ROLE, exchangeAddress]));
+    const txs = ctx.stats.txs;
+    const r = await settleDue(p, ops, seriesId, seriesId, 1n);
+    assert.equal(r.settled, 0);
+    assert.deepEqual(
+      r.failures.map((f) => [f.seriesId, f.seller, f.reason]),
+      sellers.map((s) => [seriesId, s.address, 'AccessControlUnauthorizedAccount']),
+    );
+    assert.equal(ctx.stats.txs - txs, 3, 'one performUpkeep per position');
+  });
+
+  it('settles them once the cause is fixed', async () => {
+    await p.tx('grant levy role', () => vault.write.grantRole([Roles.LEVY_ROLE, exchangeAddress]));
+    assert.deepEqual(await settleDue(p, ops, seriesId, seriesId, 1n), { settled: 3, failures: [] });
+    for (const s of sellers) {
+      const position = await p.read('CapacityExchange').read.positionOf([seriesId, s.address]);
+      assert.equal(position.settled, true);
+      assert.equal(position.defaulted, true, 'settled by grace expiry as full delivery');
+    }
+    assert.deepEqual(await settleDue(p, ops, seriesId, seriesId), { settled: 0, failures: [] });
+  });
+
+  it('publishes the index backlog in sequence, round-robin across keys, at most `max` per call', async () => {
+    const index = p.read('ComputePriceIndex');
+    const current = await index.read.currentPeriod();
+    const next = async () => Promise.all(INDEX_KEYS.map(async (k) => (await index.read.keyInfo([k.key])).nextPeriod));
+    const before = await next();
+    const backlog = before.reduce((sum, n) => sum + Number(current - n), 0);
+    assert.ok(before.every((n) => current - n >= 2n), 'every key has at least two ended periods');
+    const max = INDEX_KEYS.length + 1;
+    assert.deepEqual(await publishPending(p, ops, { max }), { published: max, remaining: backlog - max });
+    const steps = (await next()).map((n, i) => Number(n - before[i]!));
+    assert.deepEqual([...steps].sort(), [1, 1, 1, 1, 2], 'one period per key, then the first key again');
+    assert.deepEqual(await publishPending(p, ops), { published: backlog - max, remaining: 0 });
+    assert.ok((await next()).every((n) => n === current));
+    assert.deepEqual(await broadcastLatest(p, ops), [], 'single mode has no broadcaster');
+  });
+});
+
 // ── fuji-keeper ─────────────────────────────────────────────────────────────────────────
 
 describe('fuji-keeper passes', async () => {
@@ -449,6 +510,57 @@ describe('fuji-keeper passes', async () => {
   const cosignedReport = await publish(cosigned.address, 9_000, false);
   await publish(tampered.address, 9_500, true, (text) => text.replace('"deliveredBps":9500', '"deliveredBps":9900'));
   const gateway = await gatewayStub(files);
+
+  it('accepts only gateway reports that match their evidence, this deployment and the chain', async () => {
+    const seller = tampered.address;
+    const text = await gatewayEvidence(p, seriesId, seller, 9_500, 2_450_000n);
+    const report = reportFromEvidence(text);
+    const state = (over: Record<string, unknown>, signer: LocalAccount = attestor, r: DeliveryReport = report) =>
+      (async () =>
+        JSON.stringify({
+          version: 1,
+          chainId: p.chainId,
+          oracle: p.address('DeliveryOracle'),
+          report: { ...r, seriesId: r.seriesId.toString(), spotPrice: r.spotPrice.toString(), servedDTok: r.servedDTok.toString() },
+          signatures: [{ signer: signer.address, signature: await signDeliveryReport(signer, domain, r) }],
+          threshold: 1,
+          status: 'signed',
+          ...over,
+        }))();
+    const base = `/v1/evidence/${seriesId}/${seller.toLowerCase()}`;
+    const check = async (evidence: string | undefined, reportState: string | undefined) => {
+      const stubFiles = new Map<string, string>();
+      if (evidence !== undefined) stubFiles.set(base, evidence);
+      if (reportState !== undefined) stubFiles.set(`${base}/report`, reportState);
+      const stub = await gatewayStub(stubFiles);
+      try {
+        return await verifiedGatewayReport(p, stub.url, seriesId, seller);
+      } finally {
+        await stub.close();
+      }
+    };
+
+    assert.equal(await check(undefined, undefined), 'the gateway holds no report');
+    assert.equal(await check(text, await state({ oracle: p.address('CapacityExchange') })), 'the gateway report belongs to another deployment');
+    assert.equal(await check(text, await state({ chainId: 43113 })), 'the gateway report belongs to another deployment');
+    assert.equal(await check(text, await state({}, attestor, { ...report, seriesId: seriesId + 1n })), 'the gateway report names another position');
+    assert.equal(await check(undefined, await state({})), 'the gateway evidence request answered HTTP 404');
+    // evidence that hashes correctly but claims another position size than the chain holds
+    const wrongLots = text.replace(/"lots":"5"/, '"lots":"6"');
+    assert.notEqual(wrongLots, text);
+    assert.equal(
+      await check(wrongLots, await state({}, attestor, { ...report, evidenceHash: evidenceHash(wrongLots) })),
+      'the evidence bundle does not match the report or the chain',
+    );
+    // a signature by a key that is not an oracle attestor is dropped
+    const unsigned = await check(text, await state({}, ops));
+    assert.ok(typeof unsigned !== 'string');
+    assert.deepEqual(unsigned.signatures, []);
+    assert.deepEqual(unsigned.report, report);
+    const signed = await check(text, await state({}));
+    assert.ok(typeof signed !== 'string');
+    assert.deepEqual(signed.signatures.map((x) => x.signer), [attestor.address]);
+  });
 
   it('a dry run reports what is due and sends nothing', async () => {
     const lines: string[] = [];
@@ -552,6 +664,7 @@ describe('seed (SPEC §9) on a fresh deployment', async () => {
 
   it('runs every step and reaches the SPEC §9 end state', () => {
     assertSeedEndState(report);
+    assert.equal(report.mirror, undefined, 'single mode has no C-Chain mirror');
     assert.ok(report.seconds < 90, `seeded in ${report.seconds} s`);
   });
 
@@ -656,6 +769,7 @@ describe('multichain-local deployment and seed', async () => {
   });
 
   it('mirrors the newest index points to C-Chain', async () => {
+    assert.deepEqual(report.mirror, { chainId: cchain.chainId, keys: INDEX_KEYS.length, current: INDEX_KEYS.length });
     const index = l1.read('ComputePriceIndex');
     const mirror = c.read('IndexMirror');
     for (const k of INDEX_KEYS) {
@@ -671,5 +785,53 @@ describe('multichain-local deployment and seed', async () => {
     assert.equal(cchainDoc.icm?.peer?.blockchainID, coreDoc.icm?.blockchainID);
     assert.equal(coreDoc.icm?.peer?.['IndexMirror'], c.address('IndexMirror'));
     assert.equal(cchainDoc.icm?.peer?.['IndexBroadcaster'], l1.address('IndexBroadcaster'));
+  });
+});
+
+// ── deploy configuration ────────────────────────────────────────────────────────────────
+
+describe('deploy configuration from the environment', () => {
+  // a developer's .env is read once here, so the cases below see only the variables they set
+  loadDotEnv();
+  const NAMES = ['DEPLOY_MODE', 'RPC_URL', 'L1_RPC_URL', 'CCHAIN_RPC_URL', 'DEPLOYER_KEY', 'SETTLEMENT_TOKEN', 'INDEX_PERIOD', 'REPORT_GRACE', 'SEED', 'FORCE', 'TELEPORTER_MESSENGER', 'CCHAIN_BLOCKCHAIN_ID', 'L1_BLOCKCHAIN_ID'];
+  const withEnv = <T>(vars: Record<string, string>, fn: () => T): T => {
+    const saved = new Map(NAMES.map((n) => [n, process.env[n]]));
+    for (const n of NAMES) delete process.env[n];
+    Object.assign(process.env, vars);
+    try {
+      return fn();
+    } finally {
+      for (const [n, v] of saved) {
+        if (v === undefined) delete process.env[n];
+        else process.env[n] = v;
+      }
+    }
+  };
+
+  it('defaults to single mode on the local node, seeding left to the chain', () => {
+    const c = withEnv({}, () => configFromEnv([]));
+    assert.equal(c.mode, 'single');
+    assert.equal(c.rpcUrl, 'http://127.0.0.1:8545');
+    assert.equal(c.l1RpcUrl, undefined);
+    assert.equal(c.indexPeriod, 3_600n);
+    assert.equal(c.reportGrace, 3_600n);
+    assert.equal(c.force, false);
+    assert.equal(c.seed, undefined);
+  });
+
+  it('reads multichain-local and l1 endpoints, flags and the Teleporter default', () => {
+    const local = withEnv({ SEED: 'false', FORCE: '1', INDEX_PERIOD: '900' }, () => configFromEnv(['--mode', 'multichain-local']));
+    assert.deepEqual([local.mode, local.rpcUrl, local.l1RpcUrl, local.seed, local.force, local.indexPeriod], ['multichain-local', 'http://127.0.0.1:8545', 'http://127.0.0.1:8546', false, true, 900n]);
+    const l1 = withEnv({ DEPLOY_MODE: 'l1', CCHAIN_RPC_URL: 'https://c.example/rpc', L1_RPC_URL: 'https://l1.example/rpc' }, () => configFromEnv([]));
+    assert.deepEqual([l1.rpcUrl, l1.l1RpcUrl, l1.teleporterMessenger], ['https://c.example/rpc', 'https://l1.example/rpc', '0x253b2784c75e510dD0fF1da844684a1aC0aa5fcf']);
+  });
+
+  it('rejects incomplete or malformed settings', () => {
+    assert.throws(() => withEnv({ DEPLOY_MODE: 'l1', L1_RPC_URL: 'https://l1.example/rpc' }, () => configFromEnv([])), /CCHAIN_RPC_URL/);
+    assert.throws(() => withEnv({}, () => configFromEnv(['--mode', 'mainnet'])), /unknown mode/);
+    assert.throws(() => withEnv({ INDEX_PERIOD: '0' }, () => configFromEnv([])), /INDEX_PERIOD/);
+    assert.throws(() => withEnv({ SEED: 'maybe' }, () => configFromEnv([])), /SEED must be true or false/);
+    assert.throws(() => withEnv({ RPC_URL: 'localhost:8545' }, () => configFromEnv([])), /RPC_URL must be an http/);
+    assert.throws(() => withEnv({ SETTLEMENT_TOKEN: '0x1234' }, () => configFromEnv([])), /SETTLEMENT_TOKEN/);
   });
 });

@@ -148,6 +148,8 @@ export interface SeedReport {
   readonly index: readonly IndexLine[];
   readonly vault: { readonly totalAssets: bigint; readonly totalLevies: bigint; readonly totalCovered: bigint; readonly lpShares: bigint };
   readonly desk: Readonly<Record<string, number>>;
+  /** l1 modes: how many index keys the C-Chain IndexMirror holds at the L1's newest point. */
+  readonly mirror?: { readonly chainId: number; readonly keys: number; readonly current: number };
   readonly chainTime: bigint;
   readonly wallTime: bigint;
   readonly txs: number;
@@ -901,6 +903,17 @@ class Seeder {
       const label = SLICE_STATE_LABELS[s.state as SliceState];
       deskStates[label] = (deskStates[label] ?? 0) + 1;
     }
+    let mirror: SeedReport['mirror'];
+    if (this.cchain?.has('IndexMirror')) {
+      const m = this.cchain.read('IndexMirror');
+      const keys = await index.read.keys();
+      let current = 0;
+      for (const key of keys) {
+        const [l1, c] = await Promise.all([index.read.latest([key]), m.read.latest([key])]);
+        if (c.period === l1.period && c.publishedAt === l1.publishedAt) current++;
+      }
+      mirror = { chainId: this.cchain.chainId, keys: keys.length, current };
+    }
     const stats = [this.core.ctx.stats, ...(this.cchain ? [this.cchain.ctx.stats] : [])];
     return {
       chainId: this.core.chainId,
@@ -918,6 +931,7 @@ class Seeder {
         lpShares: await vault.read.balanceOf([this.acct(IDX.lp).address]),
       },
       desk: deskStates,
+      ...(mirror ? { mirror } : {}),
       chainTime: now,
       wallTime: BigInt(Math.floor(Date.now() / 1000)),
       txs: stats.reduce((s, x) => s + x.txs, 0),
@@ -960,6 +974,7 @@ export function printSeedReport(r: SeedReport, log: (line: string) => void = (l)
       `LP shares ${formatUnits(r.vault.lpShares, 12)}`,
   );
   log(`  Desk slices: ${Object.entries(r.desk).map(([s, n]) => `${s} ${n}`).join(' · ') || 'none'}`);
+  if (r.mirror) log(`  IndexMirror on chain ${r.mirror.chainId}: ${r.mirror.current} of ${r.mirror.keys} keys hold the T&E L1's newest point`);
   const drift = Number(r.chainTime - r.wallTime);
   log(
     `  Chain time ${iso(r.chainTime)} · wall clock ${iso(r.wallTime)}` +
