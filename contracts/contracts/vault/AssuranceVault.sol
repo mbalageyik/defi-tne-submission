@@ -19,10 +19,23 @@ import {Roles} from "../libraries/Roles.sol";
 ///         defaulting seller's collateral could not meet. Each claim is paid at most once, capped at
 ///         min(capAbsolute, capBps × totalAssets / 1e4) and by the idle balance. Deposits and
 ///         withdrawals are never paused.
+///
+///         Exits are two-step (security review: an LP must not leave between a public, final delivery
+///         report and the settlement that draws the claim, nor redeem, settle and re-deposit in one
+///         transaction to shrink the cap): {requestExit} opens a window [request + exitCooldown,
+///         request + exitCooldown + exitWindow), and withdraw / redeem are possible only inside it
+///         (maxWithdraw and maxRedeem are 0 outside it, so ERC-4626 reverts ERC4626ExceededMaxWithdraw /
+///         ERC4626ExceededMaxRedeem). The window is fixed when it is requested; receiving shares (deposit,
+///         mint or transfer) cancels a pending request of the receiver, so fresh shares always wait a full
+///         cooldown. Shares in cooldown keep bearing cover paid in the meantime. Governance must keep
+///         exitCooldown above the exchange's report grace plus settlement latency (defaults: 1 day for a
+///         1 h testnet grace). Residual: an LP that requested earlier can still leave inside its window.
 /// @dev Uses OpenZeppelin's virtual-offset protection with `_decimalsOffset() = 6` (share decimals =
 ///      asset decimals + 6) against first-depositor inflation. Every path that moves tokens is
 ///      `nonReentrant`. The constructor grants DEFAULT_ADMIN_ROLE and GOVERNOR_ROLE to `admin`;
-///      LEVY_ROLE and COVER_ROLE go to CapacityExchange.
+///      LEVY_ROLE and COVER_ROLE go to CapacityExchange. Trust: DEFAULT_ADMIN_ROLE can grant COVER_ROLE to
+///      any account, which can then draw up to the cover cap per fresh claim id; it is meant to move to a
+///      multisig with a timelock before mainnet (Roles.sol). capAbsolute is bounded by MAX_CAP_ABSOLUTE.
 contract AssuranceVault is IAssuranceVault, ERC4626, AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -39,11 +52,26 @@ contract AssuranceVault is IAssuranceVault, ERC4626, AccessControl, ReentrancyGu
     uint16 public constant DEFAULT_CAP_BPS = 1_500;
     /// @notice Hard ceiling on the relative cap: 50% of the fund per claim.
     uint16 public constant MAX_CAP_BPS = 5_000;
+    /// @notice Hard ceiling on the absolute cap: $10,000,000 per claim.
+    uint256 public constant MAX_CAP_ABSOLUTE = 10_000_000e6;
+    /// @notice Default wait between an exit request and its window: 1 day.
+    uint64 public constant DEFAULT_EXIT_COOLDOWN = 1 days;
+    /// @notice Default length of an exit window: 2 days.
+    uint64 public constant DEFAULT_EXIT_WINDOW = 2 days;
+    /// @notice Governance bounds on the cooldown and the window.
+    uint64 public constant MIN_EXIT_COOLDOWN = 1 hours;
+    uint64 public constant MAX_EXIT_COOLDOWN = 30 days;
+    uint64 public constant MIN_EXIT_WINDOW = 1 hours;
+    uint64 public constant MAX_EXIT_WINDOW = 30 days;
 
     /// @notice Absolute per-claim cap, settlement-token base units.
     uint256 public capAbsolute;
     /// @notice Relative per-claim cap, bps of totalAssets().
     uint16 public capBps;
+    /// @notice Seconds between {requestExit} and the opening of the exit window.
+    uint64 public exitCooldown;
+    /// @notice Seconds an exit window stays open.
+    uint64 public exitWindow;
 
     uint256 private _totalLevies;
     uint256 private _totalCovered;
@@ -53,13 +81,28 @@ contract AssuranceVault is IAssuranceVault, ERC4626, AccessControl, ReentrancyGu
         uint248 amount; // amount paid for it (may be 0 when the fund was empty)
     }
 
+    /// @dev An owner's pending exit window, fixed at request time; all zero when none.
+    struct Exit {
+        uint64 opensAt;
+        uint64 closesAt;
+    }
+
     mapping(bytes32 claimId => Claim) private _claims;
+    mapping(address owner => Exit) private _exits;
+
+    /// @notice `owner` may withdraw or redeem in [opensAt, closesAt).
+    event ExitRequested(address indexed owner, uint64 opensAt, uint64 closesAt);
+    /// @notice `owner` received shares, which cancelled its pending exit request.
+    event ExitCancelled(address indexed owner);
+    event ExitParamsUpdated(uint64 cooldown, uint64 window);
 
     error ZeroAddress();
     /// @notice The claim has already been processed; a claim is paid at most once.
     error ClaimAlreadyCovered(bytes32 claimId);
     /// @notice A deposit or mint that would issue no shares (the assets would be donated to the fund).
     error ZeroShares();
+    /// @notice Exit cooldown or window outside their bounds.
+    error InvalidExitParams(uint64 cooldown, uint64 window);
 
     constructor(address admin, IERC20 asset_)
         ERC20("T&E Delivery Assurance Fund", "tneDAF")
@@ -69,6 +112,34 @@ contract AssuranceVault is IAssuranceVault, ERC4626, AccessControl, ReentrancyGu
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _grantRole(GOVERNOR_ROLE, admin);
         _setCaps(DEFAULT_CAP_ABSOLUTE, DEFAULT_CAP_BPS);
+        _setExitParams(DEFAULT_EXIT_COOLDOWN, DEFAULT_EXIT_WINDOW);
+    }
+
+    // ── Exits (two-step) ────────────────────────────────────────────────────────────────
+
+    /// @notice Starts the caller's exit: withdraw and redeem for its shares open after exitCooldown, for
+    ///         exitWindow. A new request replaces a pending one (and closes an open window).
+    function requestExit() external {
+        uint64 opensAt = uint64(block.timestamp) + exitCooldown;
+        uint64 closesAt = opensAt + exitWindow;
+        _exits[msg.sender] = Exit(opensAt, closesAt);
+        emit ExitRequested(msg.sender, opensAt, closesAt);
+    }
+
+    /// @notice The exit window of `owner` ([opensAt, closesAt)), all zero without a pending request.
+    function exitWindowOf(address owner) external view returns (uint64 opensAt, uint64 closesAt) {
+        Exit memory e = _exits[owner];
+        return (e.opensAt, e.closesAt);
+    }
+
+    /// @notice 0 outside the owner's exit window, else the ERC-4626 maximum.
+    function maxWithdraw(address owner) public view override returns (uint256) {
+        return _exitOpen(owner) ? super.maxWithdraw(owner) : 0;
+    }
+
+    /// @notice 0 outside the owner's exit window, else the ERC-4626 maximum.
+    function maxRedeem(address owner) public view override returns (uint256) {
+        return _exitOpen(owner) ? super.maxRedeem(owner) : 0;
     }
 
     // ── Inflows / outflows ──────────────────────────────────────────────────────────────
@@ -107,8 +178,15 @@ contract AssuranceVault is IAssuranceVault, ERC4626, AccessControl, ReentrancyGu
     // ── Governance ──────────────────────────────────────────────────────────────────────
 
     /// @inheritdoc IAssuranceVault
+    /// @dev Also reverts InvalidCaps for capAbsolute above MAX_CAP_ABSOLUTE.
     function setCaps(uint256 capAbsolute_, uint16 capBps_) external onlyRole(GOVERNOR_ROLE) {
         _setCaps(capAbsolute_, capBps_);
+    }
+
+    /// @notice GOVERNOR_ROLE. Exit cooldown and window for later requests (pending windows keep theirs).
+    ///         MIN_EXIT_COOLDOWN ≤ cooldown ≤ MAX_EXIT_COOLDOWN, MIN_EXIT_WINDOW ≤ window ≤ MAX_EXIT_WINDOW.
+    function setExitParams(uint64 cooldown, uint64 window) external onlyRole(GOVERNOR_ROLE) {
+        _setExitParams(cooldown, window);
     }
 
     // ── Views ───────────────────────────────────────────────────────────────────────────
@@ -160,10 +238,34 @@ contract AssuranceVault is IAssuranceVault, ERC4626, AccessControl, ReentrancyGu
         super._withdraw(caller, receiver, owner, assets, shares);
     }
 
+    /// @dev Every share movement: shares arriving at an account cancel its pending exit request.
+    function _update(address from, address to, uint256 value) internal override {
+        if (to != address(0) && value != 0 && _exits[to].closesAt != 0) {
+            delete _exits[to];
+            emit ExitCancelled(to);
+        }
+        super._update(from, to, value);
+    }
+
+    function _exitOpen(address owner) private view returns (bool) {
+        Exit memory e = _exits[owner];
+        return block.timestamp >= e.opensAt && block.timestamp < e.closesAt;
+    }
+
     function _setCaps(uint256 capAbsolute_, uint16 capBps_) private {
-        if (capBps_ > MAX_CAP_BPS) revert InvalidCaps();
+        if (capBps_ > MAX_CAP_BPS || capAbsolute_ > MAX_CAP_ABSOLUTE) revert InvalidCaps();
         capAbsolute = capAbsolute_;
         capBps = capBps_;
         emit CapsUpdated(capAbsolute_, capBps_);
+    }
+
+    function _setExitParams(uint64 cooldown, uint64 window) private {
+        if (
+            cooldown < MIN_EXIT_COOLDOWN || cooldown > MAX_EXIT_COOLDOWN || window < MIN_EXIT_WINDOW
+                || window > MAX_EXIT_WINDOW
+        ) revert InvalidExitParams(cooldown, window);
+        exitCooldown = cooldown;
+        exitWindow = window;
+        emit ExitParamsUpdated(cooldown, window);
     }
 }

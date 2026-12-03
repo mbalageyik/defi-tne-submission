@@ -285,8 +285,9 @@ contract AssuranceVaultTest is Fixtures {
         assertEq(uint256(vault.capBps()), 5_000, "bps");
         assertEq(vault.coverCap(), 100_000e6, "min(100k, 500k)");
 
+        uint256 maxAbs = vault.MAX_CAP_ABSOLUTE();
         vm.prank(admin);
-        vault.setCaps(type(uint256).max, 0); // relative cap 0 switches cover off
+        vault.setCaps(maxAbs, 0); // relative cap 0 switches cover off
         assertEq(vault.coverCap(), 0, "cover off");
         vm.prank(coverer);
         assertEq(vault.cover(CLAIM, claimant, 1e6), 0, "pays nothing");
@@ -296,6 +297,16 @@ contract AssuranceVaultTest is Fixtures {
         vm.expectRevert(IAssuranceVault.InvalidCaps.selector);
         vm.prank(admin);
         vault.setCaps(250_000e6, 5_001);
+    }
+
+    function test_setCaps_revertsAboveMaxAbsolute() public {
+        uint256 max = vault.MAX_CAP_ABSOLUTE();
+        vm.expectRevert(IAssuranceVault.InvalidCaps.selector);
+        vm.prank(admin);
+        vault.setCaps(max + 1, 1_500);
+        vm.prank(admin);
+        vault.setCaps(max, 1_500);
+        assertEq(vault.capAbsolute(), max, "the bound itself is accepted");
     }
 
     function test_setCaps_revertsForNonGovernor() public {
@@ -308,6 +319,7 @@ contract AssuranceVaultTest is Fixtures {
 
     function testFuzz_coverCap_formula(uint256 assets, uint256 capAbs, uint16 capBps) public {
         assets = bound(assets, 0, 1e18);
+        capAbs = bound(capAbs, 0, vault.MAX_CAP_ABSOLUTE());
         capBps = uint16(bound(capBps, 0, 5_000));
         vm.prank(admin);
         vault.setCaps(capAbs, capBps);
@@ -330,6 +342,7 @@ contract AssuranceVaultTest is Fixtures {
         uint256 shares = vault.deposit(1_000e6, lp1);
         assertEq(shares, expectedShares, "shares");
 
+        _openExit(lp1);
         vm.expectEmit(true, true, true, true, address(vault));
         emit IERC4626.Withdraw(lp1, lp2, lp1, 1_000e6, shares);
         vm.prank(lp1);
@@ -346,7 +359,10 @@ contract AssuranceVaultTest is Fixtures {
         vm.prank(lp1);
         uint256 paidIn = vault.mint(2_000e12, lp1);
         assertEq(paidIn, 2_000e6, "mint 2,000 shares-units costs $2,000");
+        assertEq(vault.maxWithdraw(lp1), 0, "nothing withdrawable before an exit window");
+        _openExit(lp1);
         uint256 maxOut = vault.maxWithdraw(lp1);
+        assertGt(maxOut, 0, "withdrawable inside the window");
         vm.prank(lp1);
         uint256 burned = vault.withdraw(maxOut, lp1, lp1);
         assertLe(burned, 2_000e12, "never burns more than held");
@@ -356,6 +372,7 @@ contract AssuranceVaultTest is Fixtures {
 
     function test_redeemOnBehalfNeedsAllowance() public {
         uint256 shares = _deposit(lp1, 100e6);
+        _openExit(lp1); // the owner's window governs, whoever calls
         vm.expectRevert(
             abi.encodeWithSelector(IERC20Errors.ERC20InsufficientAllowance.selector, stranger, 0, shares)
         );
@@ -445,6 +462,9 @@ contract AssuranceVaultTest is Fixtures {
         vm.prank(lp1);
         uint256 shares = v.deposit(100e6, lp1);
         assertGt(shares, 0, "control deposit");
+        vm.prank(lp1);
+        v.requestExit();
+        vm.warp(block.timestamp + v.exitCooldown());
 
         // depositLevy → transferFrom hook → deposit
         hook.arm(address(v), abi.encodeCall(IERC4626.deposit, (1e6, address(hook))));
@@ -506,7 +526,7 @@ contract AssuranceVaultTest is Fixtures {
     ) public {
         fundSize = bound(fundSize, 0, 1e16);
         donation = bound(donation, 0, 1e16);
-        capAbs = bound(capAbs, 0, 1e17);
+        capAbs = bound(capAbs, 0, vault.MAX_CAP_ABSOLUTE());
         capBps = uint16(bound(capBps, 0, 5_000));
         vm.prank(admin);
         vault.setCaps(capAbs, capBps);
@@ -560,6 +580,7 @@ contract AssuranceVaultTest is Fixtures {
 
         uint256 lp1Before = vault.previewRedeem(vault.balanceOf(lp1));
         uint256 shares = _deposit(lp2, amount);
+        _openExit(lp2);
         vm.prank(lp2);
         uint256 out = vault.redeem(shares, lp2, lp2);
 
@@ -581,6 +602,8 @@ contract AssuranceVaultTest is Fixtures {
         vm.startPrank(lp2);
         usdc.approve(address(vault), cost);
         uint256 paidIn = vault.mint(shares, lp2);
+        vault.requestExit();
+        vm.warp(block.timestamp + vault.exitCooldown());
         uint256 maxOut = vault.maxWithdraw(lp2);
         vault.withdraw(maxOut, lp2, lp2);
         vm.stopPrank();
@@ -616,6 +639,7 @@ contract AssuranceVaultTest is Fixtures {
             } else {
                 uint256 bal = vault.balanceOf(who);
                 if (bal == 0) continue;
+                _openExit(who);
                 vm.prank(who);
                 withdrawn += vault.redeem(bal % 2 == 0 ? bal : bal / 2 + 1, who, who);
             }
@@ -638,6 +662,13 @@ contract AssuranceVaultTest is Fixtures {
         usdc.approve(address(vault), amount);
         shares = vault.deposit(amount, lp);
         vm.stopPrank();
+    }
+
+    /// @dev Requests an exit for `lp` and waits out the cooldown (withdrawals are two-step).
+    function _openExit(address lp) internal {
+        vm.prank(lp);
+        vault.requestExit();
+        vm.warp(block.timestamp + vault.exitCooldown());
     }
 
     function _levy(uint256 amount) internal {
