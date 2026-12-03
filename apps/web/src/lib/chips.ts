@@ -5,6 +5,8 @@
 import {
   decodeIndexFlags,
   INDEX_FLAG_INFO,
+  INDEX_THRESHOLDS,
+  IndexFlag,
   PROVIDER_STATUS_LABELS,
   SLICE_STATE_LABELS,
   SOURCE_LABELS,
@@ -80,17 +82,39 @@ const FLAG_CHIPS: Readonly<Record<IndexFlagName, ChipSpec>> = {
   RELEASED: { tone: 'accent', variant: 'outline' },
 };
 
-/** IndexFlags bitmask → chips, in bit order; the description is each chip's title. */
-export function indexFlagChips(flags: number): readonly Chip[] {
-  return decodeIndexFlags(flags).map((f) => ({ ...FLAG_CHIPS[f.name], label: f.label, title: f.description }));
+/** The drift hold's chip: the same OUTLIER_HOLD bit, raised by the drift test (review C16). */
+export const DRIFT_HOLD_CHIP: Chip = {
+  ...FLAG_CHIPS.OUTLIER_HOLD,
+  label: 'Drift hold',
+  title: 'VWAP within 30% of the official value but more than 50% from the value 24 periods back (or the last release); held for administrator review',
+};
+
+/**
+ * Which test held a point: the outlier band (more than 30% from the official value it carries) or, inside
+ * the band, the drift test (more than 50% from the value 24 periods back). Both set OUTLIER_HOLD; a held
+ * point carries the official value of its time, so the distance to its own VWAP tells them apart. Null
+ * when the point is not held or the values are not known.
+ */
+export function holdKind(flags: number, point: { readonly value: bigint; readonly vwap: bigint } | undefined, outlierBandBps: number = INDEX_THRESHOLDS.outlierBandBps): 'outlier' | 'drift' | null {
+  if ((flags & IndexFlag.OUTLIER_HOLD) === 0 || !point || point.value === 0n || point.vwap === 0n) return null;
+  const diff = point.vwap > point.value ? point.vwap - point.value : point.value - point.vwap;
+  return diff * 10_000n > point.value * BigInt(outlierBandBps) ? 'outlier' : 'drift';
 }
 
-/** Every flag chip (methodology legends). */
-export const ALL_INDEX_FLAG_CHIPS: readonly Chip[] = INDEX_FLAG_INFO.map((f) => ({
-  ...FLAG_CHIPS[f.name],
-  label: f.label,
-  title: f.description,
-}));
+/**
+ * IndexFlags bitmask → chips, in bit order; the description is each chip's title. With the point's value
+ * and VWAP, a hold the drift test raised reads Drift hold.
+ */
+export function indexFlagChips(flags: number, point?: { readonly value: bigint; readonly vwap: bigint }, outlierBandBps?: number): readonly Chip[] {
+  const drift = holdKind(flags, point, outlierBandBps) === 'drift';
+  return decodeIndexFlags(flags).map((f) => (drift && f.name === 'OUTLIER_HOLD' ? DRIFT_HOLD_CHIP : { ...FLAG_CHIPS[f.name], label: f.label, title: f.description }));
+}
+
+/** Every flag chip (methodology legends), the drift hold beside the outlier hold. */
+export const ALL_INDEX_FLAG_CHIPS: readonly Chip[] = INDEX_FLAG_INFO.flatMap((f) => {
+  const chip = { ...FLAG_CHIPS[f.name], label: f.label, title: f.description };
+  return f.name === 'OUTLIER_HOLD' ? [chip, DRIFT_HOLD_CHIP] : [chip];
+});
 
 export type TxChipState = 'pending' | 'confirmed' | 'failed';
 

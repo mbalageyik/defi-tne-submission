@@ -190,7 +190,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
     { key: 'n', header: 'n', align: 'right', render: (r) => countText(pointOf(r).n) },
     { key: 'pairs', header: 'Pairs', align: 'right', render: (r) => countText(pointOf(r).pairs) },
     { key: 'volume', header: 'Volume', align: 'right', hidePhone: true, render: (r) => indexVolumeText(d.kind, pointOf(r).volume) },
-    { key: 'flags', header: 'Flags', block: true, render: (r) => <ChipList chips={indexFlagChips(pointOf(r).flags)} /> },
+    { key: 'flags', header: 'Flags', block: true, render: (r) => <ChipList chips={indexFlagChips(pointOf(r).flags, pointOf(r))} /> },
     { key: 'published', header: 'Published (UTC)', label: 'Published', align: 'right', hidePhone: true, render: (r) => timeCell(pointOf(r).publishedAt) },
   ];
 
@@ -235,7 +235,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           missing="no period published yet"
           at={latest?.publishedAt}
           n={latest ? [latest.n, latest.n === 1 ? 'print' : 'prints'] : undefined}
-          note={h.latest ? <ChipList chips={indexFlagChips(h.latest.flags)} /> : undefined}
+          note={h.latest ? <ChipList chips={indexFlagChips(h.latest.flags, h.latest)} /> : undefined}
         />
         <Stat
           label="This period so far"
@@ -302,7 +302,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           <dd>{d.provisional.vwap > 0n ? `${fmt(d.provisional.vwap)} ${suffix}` : <Missing why="no arm's-length print this period" />}</dd>
           <dt>Flags if published now</dt>
           <dd>
-            <ChipList chips={indexFlagChips(d.provisional.flags)} />
+            <ChipList chips={indexFlagChips(d.provisional.flags, d.official ? { value: d.official.value, vwap: d.provisional.vwap } : undefined)} />
           </dd>
         </dl>
       </section>

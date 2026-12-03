@@ -71,14 +71,18 @@ describe('methodology', () => {
     const rules = methodologyRules({ ...SDK_THRESHOLDS, minTransactions: 7 }, 86_400n);
     assert.deepEqual(
       rules.map((r) => r.title),
-      ['Prints', 'Related entities', 'Sufficiency', 'Carry-forward', 'Outlier hold', 'Publication', 'Disclosure'],
+      ['Prints', 'Related entities', 'Sufficiency', 'Carry-forward', 'Outlier hold', 'Drift hold', 'Release', 'Publication', 'Disclosure'],
     );
+    assert.equal(rules.find((r) => r.title === 'Release')?.text.includes('ReleaseTooSoon'), true);
+    // an index without the drift hold (before the security review) states no drift rule
+    assert.ok(!methodologyRules({ ...SDK_THRESHOLDS, driftBandBps: undefined, driftLookbackPeriods: undefined }, 86_400n).some((r) => r.title === 'Drift hold'));
     const text = (title: string): string => rules.find((r) => r.title === title)?.text ?? '';
     assert.match(text('Sufficiency'), /at least 7 arm's-length transactions and 3 distinct unrelated buyer–seller pairs, no pair above 40% of volume, no seller entity above 30% and no buyer entity above 20%/);
     assert.match(text('Outlier hold'), /more than 30% away from the last official value is held/);
     assert.match(text('Related entities'), /PrintExcluded/);
     assert.match(text('Carry-forward'), /last official value, flagged Carried/);
     assert.match(text('Publication'), /Periods are 1 d long/);
+    assert.match(text('Drift hold'), /more than 50% away from the value published 24 periods earlier \(or from the last release, if later\)/);
   });
 });
 
@@ -149,6 +153,8 @@ describe('loadIndexKeys', () => {
           MAX_SELLER_SHARE_BPS: 3_000,
           MAX_BUYER_SHARE_BPS: 2_000,
           OUTLIER_BAND_BPS: 2_500,
+          DRIFT_BAND_BPS: 5_000,
+          DRIFT_LOOKBACK_PERIODS: 24,
           label: ([key]: readonly unknown[]) => (key === G2 ? 'DGT.G2.EUW.D2' : key === CUSTOM ? 'GPU.H100' : ''),
           keyInfo: ([key]: readonly unknown[]) => ({
             known: true,
@@ -174,7 +180,16 @@ describe('loadIndexKeys', () => {
     });
     const v = await loadIndexKeys(client, P);
     assert.deepEqual([v.periodLength, v.currentPeriod, v.index], [3_600n, PERIOD, CONTRACTS.ComputePriceIndex]);
-    assert.deepEqual(v.thresholds, { minTransactions: 7, minPairs: 3, maxPairShareBps: 4_000, maxSellerShareBps: 3_000, maxBuyerShareBps: 2_000, outlierBandBps: 2_500 });
+    assert.deepEqual(v.thresholds, {
+      minTransactions: 7,
+      minPairs: 3,
+      maxPairShareBps: 4_000,
+      maxSellerShareBps: 3_000,
+      maxBuyerShareBps: 2_000,
+      outlierBandBps: 2_500,
+      driftBandBps: 5_000,
+      driftLookbackPeriods: 24,
+    });
     assert.deepEqual(
       v.rows.map((r) => [r.label, r.kind, r.publishedCount, r.latest?.value ?? null, r.periodEnd]),
       [

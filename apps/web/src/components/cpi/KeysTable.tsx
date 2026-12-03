@@ -72,7 +72,7 @@ export function KeysTable({ protocol, view }: { readonly protocol: DeployedProto
         r.headline.latest ? (
           <span className="keys-latest">
             <span className="faint">{r.headline.latest.isOfficial ? 'official' : r.headline.latest.period.text.replace(/ UTC$/, '')}</span>
-            <ChipList chips={indexFlagChips(r.headline.latest.flags)} />
+            <ChipList chips={indexFlagChips(r.headline.latest.flags, r.headline.latest)} />
           </span>
         ) : (
           <Missing why="no published point yet" />
@@ -111,7 +111,7 @@ export function ProvisionalTable({ protocol, view }: { readonly protocol: Deploy
       align: 'right',
       render: (r) => (r.provisional.vwap > 0n ? <span className="num tone-transacted">{indexValueText(r.kind, r.provisional.vwap)}</span> : <Missing why="no arm's-length print this period" />),
     },
-    { key: 'flags', header: 'Flags if published now', label: 'Flags now', block: true, render: (r) => <ChipList chips={indexFlagChips(r.provisional.flags)} /> },
+    { key: 'flags', header: 'Flags if published now', label: 'Flags now', block: true, render: (r) => <ChipList chips={indexFlagChips(r.provisional.flags, r.official ? { value: r.official.value, vwap: r.provisional.vwap } : undefined)} /> },
     {
       key: 'last',
       header: 'Last print (UTC)',

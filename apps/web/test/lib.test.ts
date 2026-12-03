@@ -8,7 +8,7 @@ import { ContractFunctionRevertedError, encodeErrorResult, HttpRequestError, Use
 import { capacityExchangeAbi, IndexFlag, ProviderStatus, Side, SliceState, Source } from '@tne/sdk';
 import { asksForDisplay, buildBook, toBookOrder } from '../src/lib/book.js';
 import { appChains, networkInfo } from '../src/lib/chains.js';
-import { ALL_INDEX_FLAG_CHIPS, indexFlagChips, providerStatusChip, sliceStateChip, sourceChip, txChip } from '../src/lib/chips.js';
+import { ALL_INDEX_FLAG_CHIPS, DRIFT_HOLD_CHIP, holdKind, indexFlagChips, providerStatusChip, sliceStateChip, sourceChip, txChip } from '../src/lib/chips.js';
 import { DEFAULT_GATEWAY_URL, DEFAULT_KEEPER_URL, gatewayUrlFor, readEnv } from '../src/lib/env.js';
 import { explainError } from '../src/lib/errors.js';
 import {
@@ -257,8 +257,22 @@ describe('chips', () => {
       ['Carried', 'No trades'],
     );
     assert.ok(chips.every((c) => typeof c.title === 'string' && c.title.length > 0));
-    assert.equal(ALL_INDEX_FLAG_CHIPS.length, 10);
+    assert.equal(ALL_INDEX_FLAG_CHIPS.length, 11, 'the ten flags and the drift hold beside the outlier hold');
+    assert.equal(ALL_INDEX_FLAG_CHIPS[7]?.label, 'Drift hold');
     assert.deepEqual(indexFlagChips(0), []);
+  });
+
+  it('tells a drift hold from an outlier hold by the distance of the VWAP to the value the point carries', () => {
+    const held = IndexFlag.OUTLIER_HOLD | IndexFlag.CARRIED;
+    // carries $2.000; a VWAP of $2.500 is 25% away (inside the 30% band): the drift test held it
+    assert.equal(holdKind(held, { value: 2_000_000n, vwap: 2_500_000n }), 'drift');
+    assert.deepEqual(indexFlagChips(held, { value: 2_000_000n, vwap: 2_500_000n }).map((c) => c.label), ['Drift hold', 'Carried']);
+    // a VWAP of $2.700 is 35% away: the outlier band held it
+    assert.equal(holdKind(held, { value: 2_000_000n, vwap: 2_700_000n }), 'outlier');
+    assert.deepEqual(indexFlagChips(held, { value: 2_000_000n, vwap: 2_700_000n }).map((c) => c.label), ['Outlier hold', 'Carried']);
+    assert.equal(holdKind(IndexFlag.SUFFICIENT, { value: 2_000_000n, vwap: 2_500_000n }), null, 'not held');
+    assert.deepEqual(indexFlagChips(held).map((c) => c.label), ['Outlier hold', 'Carried'], 'without the values');
+    assert.match(DRIFT_HOLD_CHIP.title ?? '', /more than 50% from the value 24 periods back/);
   });
 
   it('maps sources and transaction states', () => {

@@ -37,6 +37,9 @@ export interface OfficialHeadline {
 export interface LatestPeriod {
   readonly period: PeriodRef;
   readonly flags: number;
+  /** The published value and raw VWAP (they tell an outlier hold from a drift hold). */
+  readonly value: bigint;
+  readonly vwap: bigint;
   readonly n: number;
   /** The latest period is the one that set the official value. */
   readonly isOfficial: boolean;
@@ -61,7 +64,7 @@ export interface HeadlineInput {
 
 export function indexHeadline({ official, latest, publishedCount, periodLength, now }: HeadlineInput): IndexHeadline {
   const latestPeriod: LatestPeriod | null = latest
-    ? { period: periodRef(latest.period, periodLength), flags: latest.flags, n: latest.n, isOfficial: official !== null && official.period === latest.period }
+    ? { period: periodRef(latest.period, periodLength), flags: latest.flags, value: latest.value, vwap: latest.vwap, n: latest.n, isOfficial: official !== null && official.period === latest.period }
     : null;
   if (official) {
     const period = periodRef(official.period, periodLength);

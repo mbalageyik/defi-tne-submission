@@ -151,7 +151,7 @@ export function Tile({ tile, periodLength, now }: { readonly tile: IndexTile; re
       {h.latest ? (
         <div className="tile__latest">
           <span className="caption">{h.latest.isOfficial ? 'latest period, official' : `latest ${h.latest.period.text}`}</span>
-          <ChipList chips={indexFlagChips(h.latest.flags)} />
+          <ChipList chips={indexFlagChips(h.latest.flags, h.latest)} />
         </div>
       ) : null}
     </div>

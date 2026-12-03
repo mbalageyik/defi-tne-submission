@@ -23,6 +23,7 @@ import { bytes32Text } from './bytes.js';
 import { KNOWN_INSTRUMENTS } from './desk.js';
 import { bpsText, durationText, moneyText, priceText, sliceValueText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
+import { optionalRead } from './chainReads.js';
 import { readHead, readOfficial, toPoint, type ChainHead, type IndexPointData, type OfficialValue } from './market.js';
 import type { DeployedProtocol } from './protocol.js';
 
@@ -80,10 +81,13 @@ export interface IndexThresholds {
   readonly maxSellerShareBps: number;
   readonly maxBuyerShareBps: number;
   readonly outlierBandBps: number;
+  /** The drift hold (review C16): band (bps) and lookback (periods); undefined on an index without it. */
+  readonly driftBandBps?: number | undefined;
+  readonly driftLookbackPeriods?: number | undefined;
 }
 
-/** The thresholds of SPEC §4.4 as @tne/sdk states them (shown until the contract's own are read). */
-export const SDK_THRESHOLDS: IndexThresholds = { ...INDEX_THRESHOLDS };
+/** The thresholds of SPEC §4.4 as @tne/sdk states them, with the drift hold (shown until the contract's own are read). */
+export const SDK_THRESHOLDS: IndexThresholds = { ...INDEX_THRESHOLDS, driftBandBps: 5_000, driftLookbackPeriods: 24 };
 
 const pct = (b: number): string => bpsText(b).replace(/\.00%$/, '%');
 
@@ -124,6 +128,20 @@ export function methodologyRules(t: IndexThresholds, periodLength: bigint): Meth
         t.outlierBandBps,
       )} away from the last official value is held: the official value stays, flagged Outlier hold, until the index administrator releases it (Released). A key's first sufficient point has no outlier test.`,
     },
+    ...(t.driftBandBps !== undefined && t.driftLookbackPeriods !== undefined
+      ? [
+          {
+            title: 'Drift hold',
+            text: `A sufficient VWAP inside that band is also held when it is more than ${pct(t.driftBandBps)} away from the value published ${
+              t.driftLookbackPeriods
+            } periods earlier (or from the last release, if later), so a value cannot be walked a little each period; it carries the same flag, shown as Drift hold. A release confirms the new level and moves that reference.`,
+          },
+        ]
+      : []),
+    {
+      title: 'Release',
+      text: 'The index administrator releases a held point: its VWAP becomes its value, flagged Released, with a new publication time. A release in the same second the point was published is refused (ReleaseTooSoon), so every released version is newer than the one it replaces and mirrors on other chains pick it up.',
+    },
     {
       title: 'Publication',
       text: `Periods are ${durationText(periodLength)} long (period = floor(time / length)). Anyone may publish a period once it has ended, even one without prints (No trades); the keeper publishes each key as its period closes.`,
@@ -136,17 +154,20 @@ export function methodologyRules(t: IndexThresholds, periodLength: bigint): Meth
 }
 
 async function readThresholds(client: PublicClient, index: Address): Promise<IndexThresholds> {
-  const read = (functionName: 'MIN_TRANSACTIONS' | 'MIN_PAIRS' | 'MAX_PAIR_SHARE_BPS' | 'MAX_SELLER_SHARE_BPS' | 'MAX_BUYER_SHARE_BPS' | 'OUTLIER_BAND_BPS') =>
+  const read = (functionName: 'MIN_TRANSACTIONS' | 'MIN_PAIRS' | 'MAX_PAIR_SHARE_BPS' | 'MAX_SELLER_SHARE_BPS' | 'MAX_BUYER_SHARE_BPS' | 'OUTLIER_BAND_BPS' | 'DRIFT_BAND_BPS' | 'DRIFT_LOOKBACK_PERIODS') =>
     client.readContract({ address: index, abi: computePriceIndexAbi, functionName }).then(Number);
-  const [minTransactions, minPairs, maxPairShareBps, maxSellerShareBps, maxBuyerShareBps, outlierBandBps] = await Promise.all([
+  const [minTransactions, minPairs, maxPairShareBps, maxSellerShareBps, maxBuyerShareBps, outlierBandBps, driftBandBps, driftLookbackPeriods] = await Promise.all([
     read('MIN_TRANSACTIONS'),
     read('MIN_PAIRS'),
     read('MAX_PAIR_SHARE_BPS'),
     read('MAX_SELLER_SHARE_BPS'),
     read('MAX_BUYER_SHARE_BPS'),
     read('OUTLIER_BAND_BPS'),
+    // the drift hold came with the security review: an older index has neither constant
+    optionalRead(read('DRIFT_BAND_BPS')),
+    optionalRead(read('DRIFT_LOOKBACK_PERIODS')),
   ]);
-  return { minTransactions, minPairs, maxPairShareBps, maxSellerShareBps, maxBuyerShareBps, outlierBandBps };
+  return { minTransactions, minPairs, maxPairShareBps, maxSellerShareBps, maxBuyerShareBps, outlierBandBps, driftBandBps, driftLookbackPeriods };
 }
 
 // ── Keys ──────────────────────────────────────────────────────────────────────────────────
