@@ -1,0 +1,24 @@
+{
+  "name": "@tne/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@tne/sdk": "workspace:*",
+    "viem": "^2.58.8",
+    "hono": "^4.13.23",
+    "@hono/node-server": "^2.1.11",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "@types/node": "^22.20.7",
+    "@types/ws": "^8.18.2"
+  }
+}

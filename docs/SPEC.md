@@ -1,0 +1,349 @@
+# Exchange of AI on Avalanche — Build Specification (v1, 3 Dec 2026)
+
+> Source of truth for every team (contracts, services, web, L1, docs, QA). Solidity interfaces in
+> `contracts/contracts/interfaces/*.sol` and the math in `contracts/contracts/libraries/DGT.sol`
+> are normative: implementations MUST conform to them (`contract X is IX`). If this document and an
+> interface disagree, the interface wins; record the discrepancy in your report.
+
+## 0. One paragraph
+
+**Exchange of AI matches, Avalanche settles.** Exchange of AI (T&E — "Token and Exchange", *we build
+the price of compute*) is a non-custodial market for AI inference capacity. Providers — a person with
+a GPU or a Mac running open-weight models, or a data center running a cluster — sell **standardized,
+graded throughput** (DGT lots) as ERC-1155 tokens against posted collateral. Buyers pay USDC into a
+contract escrow in the same transaction that mints their units (delivery-versus-payment). A metering
+gateway routes buyers' OpenAI-compatible requests to the sellers' nodes, measures delivery, and an
+attestor committee signs the outcome; the contract then pays sellers for what they delivered and pays
+buyers back for what they did not, plus an **imbalance payment** funded by the seller's collateral and,
+beyond it, by an ERC-4626 **Delivery Assurance Fund**. Corporations can assign unused AI commitments
+(reserved throughput under enterprise agreements) through a consent-gated **Commitment Desk** with
+escrowed settlement. Every arm's-length trade becomes a **print** in an on-chain **Compute Price
+Index** with IOSCO-style sufficiency flags, readable by any protocol through a Chainlink-compatible
+feed and broadcast from the T&E L1 to C-Chain over Avalanche Interchain Messaging (ICM).
+
+## 1. Who it is for (target users)
+
+| User | Need | What they do here |
+|---|---|---|
+| Personal / local provider | Earn from an idle GPU or Mac without a sales team | Run `tne-node` next to Ollama / llama.cpp / vLLM, register, post small collateral ($25 min), sell hourly or daily lots |
+| Data-center provider (neocloud, colo, enterprise cluster) | Sell reserved capacity forward with a credible counterparty | Register, qualify at G1–G2, post 10% collateral ($5,000 min), sell D/W/M lots |
+| Buyer (startup, enterprise team, researcher, personal developer) | Reserved, graded, region- and data-class-specific throughput at a known price, with recourse if it is not delivered | Buy lots, generate an API key by signing, call an OpenAI-compatible endpoint, get refunds + imbalance automatically |
+| Corporate holder of an unused AI commitment | Recover value from a commitment it will not consume | Intake a slice on the Commitment Desk; escrowed sale with provider consent |
+| Liquidity provider | Underwrite delivery risk for the levy | Deposit USDC into the Delivery Assurance Fund (ERC-4626) |
+| DeFi protocols / risk teams | A reference price for compute | Read `IndexFeed` (AggregatorV3Interface) on C-Chain or on the L1 |
+
+## 2. Architecture
+
+```
+                       ┌────────────────────────────── T&E Compute L1 (Avalanche L1, subnet-evm) ─┐
+ Provider node         │  ProviderRegistry   CapacityToken (ERC-1155)   CapacityExchange           │
+ (tne-node: Ollama/    │  DeliveryOracle (M-of-N EIP-712)   ComputePriceIndex   AssuranceVault     │
+  vLLM/llama.cpp) ─ws─►│  CommitmentDesk (ERC-721)   SettlementKeeper (Chainlink Automation API)   │
+        ▲              │  IndexBroadcaster ──ICM──┐   SettlementTokenRemote (USDC bridged via ICM)  │
+        │ jobs         └──────────────────────────┼────────────────────────────────────────────────┘
+ ┌──────┴──────┐  reports (EIP-712)               │ ICM (Teleporter)
+ │ T&E Gateway │──────────────────────────────►   ▼
+ │ OpenAI API  │                     ┌──────────── Avalanche C-Chain (Fuji / Mainnet) ──────────────┐
+ │ metering    │◄── buyers (API key  │  USDC   SettlementTokenHome (lock/release)                   │
+ │ attestor    │    signed by wallet)│  IndexMirror ── IndexFeed (AggregatorV3Interface) per key    │
+ └─────────────┘                     └──────────────────────────────────────────────────────────────┘
+ Keeper: lists rolling series, publishes index periods, settles sellers, relays ICM (local dev).
+ Web dApp (Vite + React + wagmi/viem): markets, provider console, buyer console, desk, index, fund, network.
+```
+
+**Deployment modes** (one codebase, `contracts/scripts/deploy.ts --mode`):
+- `single`: everything on one chain (local Hardhat node 31337, or Fuji C-Chain 43113). Settlement token =
+  `MockUSDC` ("Test USDC", symbol `tUSDC`, 6 dp, public faucet) on test networks, or an existing USDC.
+- `l1`: core on the T&E L1 (chainId **202612**), settlement token = `SettlementTokenRemote` (USDC bridged
+  from C-Chain over ICM); on C-Chain: USDC, `SettlementTokenHome`, `IndexMirror`, `IndexFeed`s.
+- `multichain-local`: two local Hardhat nodes (31337 = "C-Chain", 202612 = "T&E L1") with
+  `MockTeleporterMessenger` on each and the keeper acting as the ICM relayer.
+
+## 3. Units and rulebook (normative; see `DGT.sol`)
+
+- Settlement token: 6 decimals. `$1 = 1_000_000`.
+- **Price**: token base units per **1,000,000 dTok** (`$/M dTok`). `3_000_000` = $3.00/M dTok.
+- **Lot**: 10,000 dTPM sustained over the whole window ⇒ `lotDTok = 10,000 × minutes(end − start)`.
+- **Notional** = `price × lots × lotDTok / 1e6`. H lot at $3.00 = **$1.80**; D lot = $43.20; M (30 d) = $1,296.
+- **Windows**: H = 1 h, D = 1 d, W = 7 d, M = 28–31 d, Q = 89–92 d. **Min order**: D 10 lots, W 5, else 1.
+- **Tick**: G1–G2 $0.005/M dTok (`5_000`), G3–G4 $0.001/M dTok (`1_000`). Prices must be multiples.
+- **Grades** (doc 04 §2.2): dCI floors G1 55 · G2 42 · G3 28 · G4 15; speed floors 40 / 60 / 150 / 400 tok/s
+  (G1 slowest-allowed because frontier). Higher grade delivers at par (a G2 endpoint can sell G2–G4).
+- **Data classes**: D0 Open · D1 No-Train · D2 ZDR · D3 ZDR + resident + certified; higher class delivers lower.
+- **Hubs**: USE, EUW, TRC (TRC is a segregated book; production settles in a TRY token — same contracts,
+  separate deployment). No unilateral region substitution.
+- **dTok normalization** (doc 04 §2.1, implemented in `@tne/sdk/dtok`): uncached input ×1.0; cache read
+  ×0.10; cache write ×1.25 (5-min) / ×2.00 (1-h); output ×R_out (5.0 G1/G2, 4.0 G3, 3.0 G4); reasoning tokens
+  count as output but capped at ρ = 4.0 × visible output; batch ×0.5; requests with > 200k context ×2.
+- **Ticker**: `DGT.<G>.<R>.<D>.<W>.<label>`; label: H `YYYY-MM-DDTHH` · D `YYYY-MM-DD` · W `YYYY-Www` ·
+  M `YYYY-MM` · Q `YYYYQn` (UTC, from `start`). Index key label: `DGT.<G>.<R>.<D>`.
+
+### Fees, collateral, assurance (defaults; governance-bounded)
+
+| Item | Default | Notes |
+|---|---|---|
+| Primary buyer fee | 600 bps of notional, at trade | of which **40 bps levy → AssuranceVault**, rest → treasury |
+| Primary seller fee | 300 bps of **delivered** notional, at settlement | success-only; of which 40 bps levy → vault |
+| Resale fee | 50 bps each side | of which 40 bps each side levy → vault |
+| Seller collateral | Local 20% / DataCenter 10% of open notional | minimum $25 (Local) / $5,000 (DataCenter) once any notional is open |
+| Imbalance adder | A = max(15% × P_spot, $0.25/M dTok) | IP = max(0, P_spot − P_k) + A ; Pay = S/1e6 × IP |
+| Assurance cover cap | min($250,000, 15% of fund) per claim | claim = one seller-series settlement |
+| Report grace | 1 h (testnet/local) · 3 d (mainnet) | after it, a seller without a report settles as full delivery |
+| Desk fees | Desk 10% seller · RFQ 8% seller · Posted 8% seller + 2% buyer | success-only; nothing on refused / expired / failed |
+| Desk listing bond | $250 | paid to the buyer as documented costs if the seller withdraws after match |
+| Desk execution window | 14 days after consent | then anyone can mark failed_execution → refund |
+| Index period | 1 h (testnet/local) · 1 d (mainnet) | |
+
+## 4. Contracts (Solidity 0.8.28, OpenZeppelin 5.6.1, evm cancun, optimizer 200)
+
+Directory: `contracts/contracts/<area>/<Name>.sol`; tests `contracts/test/<Name>.t.sol` (Solidity, Hardhat 3
+runner with Foundry-style cheatcodes via `contracts/test/utils/Test.sol` — **forge-std is not available**)
+and `contracts/test/*.test.ts` (viem + `node:test`, for multi-contract flows). Every state-changing public
+function: custom errors, events, `nonReentrant` where tokens move, checks-effects-interactions, `SafeERC20`.
+`Pausable` blocks only new risk (orders, fills, matches, intakes); **never** cancels, withdrawals of free
+collateral, settlement, redemption, refunds or expiries (users can always exit).
+
+| Area / file | Contract | Constructor | Notes |
+|---|---|---|---|
+| `mocks/MockUSDC.sol` | MockUSDC | `()` | ERC20 + ERC20Permit, name "Test USDC", symbol "tUSDC", 6 dp; `faucet(uint256 amount)` mints ≤ 10,000e6 per call to caller; `mint(to, amt)` for MINTER (deployer). |
+| `registry/ProviderRegistry.sol` | ProviderRegistry | `(address admin)` | implements IProviderRegistry; AccessControl. |
+| `exchange/CapacityToken.sol` | CapacityToken | `(address admin, string baseURI)` | ERC1155 + ERC1155Supply + AccessControl; `uri(id)` = baseURI + id; `setBaseURI` (GOVERNOR). |
+| `oracle/DeliveryOracle.sol` | DeliveryOracle | `(address admin, ICapacityToken token, address[] attestors, uint8 threshold)` | EIP712 ("TNE Delivery Oracle","1"). |
+| `index/ComputePriceIndex.sol` | ComputePriceIndex | `(address admin, IProviderRegistry registry, uint64 periodLength)` | incremental aggregates; see §4.4. |
+| `index/IndexFeed.sol` | IndexFeed | `(IIndexSource source, bytes32 key, string description)` | AggregatorV3Interface; decimals 6; roundId = period; answer = value; reverts `NoData()` when value == 0. |
+| `vault/AssuranceVault.sol` | AssuranceVault | `(address admin, IERC20 asset)` | ERC4626 ("T&E Delivery Assurance Fund", "tneDAF"), `_decimalsOffset() = 6`. |
+| `exchange/CapacityExchange.sol` | CapacityExchange | `(address admin, IERC20 usdc, ICapacityToken token, IProviderRegistry registry, IDeliveryOracle oracle, IComputePriceIndex index, IAssuranceVault vault, address treasury, ExchangeParams p)` | must stay < 24,576 bytes deployed; move pure helpers to libraries if needed. ERC1155Holder. |
+| `keeper/SettlementKeeper.sol` | SettlementKeeper | `(ICapacityExchange exchange, ICapacityToken token)` | AutomationCompatibleInterface. `checkData = abi.encode(uint256 fromSeriesId, uint256 toSeriesId, uint256 maxItems)`; `performData = abi.encode(uint256[] seriesIds, address[] sellers)`; perform settles each with try/catch and emits `UpkeepPerformed(settled, failed)`. |
+| `desk/CommitmentDesk.sol` | CommitmentDesk | `(address admin, IERC20 usdc, IComputePriceIndex index, address treasury)` | ERC721 ("T&E Commitment Slice", "TNE-SLICE"); transfers only by the desk. |
+| `icm/MockTeleporterMessenger.sol` | MockTeleporterMessenger | `(bytes32 blockchainID)` | dev/test only; see §4.7. |
+| `icm/IndexBroadcaster.sol` | IndexBroadcaster | `(address admin, ITeleporterMessenger messenger, IIndexSource index, bytes32 destinationBlockchainID, address mirror)` | |
+| `icm/IndexMirror.sol` | IndexMirror | `(address admin, address messenger, bytes32 sourceBlockchainID, address broadcaster)` | ITeleporterReceiver + IIndexSource. |
+| `icm/SettlementTokenHome.sol` | SettlementTokenHome | `(address admin, address messenger, IERC20 token)` | lock & release; `setRemote(bytes32 chainId, address remote)`. |
+| `icm/SettlementTokenRemote.sol` | SettlementTokenRemote | `(address admin, address messenger, bytes32 homeBlockchainID, address home)` | ERC20 "USDC (bridged via ICM)", "USDC.e", 6 dp. |
+
+### 4.1 ProviderRegistry
+Behaviour per interface NatSpec. `entityOf(a)` returns the provider's entityId if registered, else
+`bytes32(uint256(uint160(a)))`. `providerAt(i)` enumerates registration order.
+
+### 4.2 CapacityToken
+`createSeries` (LISTER_ROLE): `DGT.validateTerms`, `DGT.checkWindowLength`, `start > block.timestamp`; stores
+`Series{…, lotDTPM: 10_000, minLots: DGT.minLots(window), tick: DGT.tick(grade), lotDTok: DGT.lotDTok(start,end),
+indexKey: DGT.indexKey(grade,region,dataClass)}`. `mint`/`burn` MINTER_ROLE only.
+
+### 4.3 CapacityExchange — exact semantics
+Storage: orders (sequential ids from 1), per-series active order id set (swap-remove), per-series seller list,
+positions, `SeriesBook`, collateral `deposited[seller]`, `openNotional[seller]`, bid locks.
+
+- **placeAsk(Primary)**: series exists, `now < start`, price > 0 and `price % tick == 0`, `lots ≥ minLots`,
+  `registry.isEligible(maker, grade, region, dataClass)`; `openNotional += notional(price, lots)`; require
+  `deposited ≥ required`. **placeAsk(Resale)**: `now < end`; transfer `lots` units maker → exchange.
+- **placeBid**: `now < end`; lock `notional + primaryBuyerFee` (transferFrom).
+- **buy(askId, lots)**: taker ≠ maker; `lots ≤ remaining`; Primary requires `now < start` and seller still
+  eligible; Resale requires `now < end`. Cost = notional + fee; `cost ≤ maxCost`. Primary: notional →
+  escrow (`book.escrow`), fee split levy/treasury, `token.mint(buyer)`, position += (lots, notional), add
+  seller to `sellersOf` on first fill (`sellerCount++`), `book.primaryLots += lots`, record print to index
+  (`series.indexKey, price, lots × lotDTok, buyer, seller`). The ask's reserve becomes position notional
+  (openNotional unchanged). Resale: seller gets notional − resale fee, buyer pays notional + resale fee,
+  levies to vault, units exchange → buyer. No print for resale.
+- **sell(bidId, lots, source)**: taker ≠ maker. Primary: `now < start`, eligibility, `openNotional += notional`,
+  collateral check, mint to bidder, same accounting as primary buy, print. Resale: `now < end`, units
+  taker → bidder (requires approval), seller gets notional − resale fee, bidder's lock pays notional +
+  resale fee, surplus of the lock for those lots refunded to the bidder immediately.
+- **cancel**: maker only, any time; Primary ask releases reserve; Resale ask returns units; Bid refunds lock.
+- **settleSeller**: `now ≥ end`; position exists and unsettled. Report present ⇒ use `deliveredBps`,
+  `spotPrice`; else require `now ≥ end + reportGrace` ⇒ `deliveredBps = 10_000`, `spot = vwap`, `defaulted`.
+  `delivered = notional × d / 1e4`; `refund = notional − delivered`; `sellerFee = bps(delivered,
+  primarySellerFeeBps)`; `levy = bps(delivered, levyBps)`; `shortfall = lots × lotDTok × (1e4 − d) / 1e4`;
+  `(imb,,) = DGT.imbalance(shortfall, vwap(notional,lots,lotDTok), spot, alpha, floor)`;
+  `slash = min(imb, deposited[seller])`; `covered = vault.cover(keccak256(seriesId, seller), this, imb − slash)`
+  if `imb > slash`; `uncovered = imb − slash − covered`; `buyerPool += refund + slash + covered`;
+  `escrow −= notional`; pay seller `delivered − sellerFee`; levy → vault; `sellerFee − levy` → treasury;
+  `openNotional −= notional`; mark settled; when `settledSellers == sellerCount` ⇒ `finalized` + event.
+- **redeem(seriesId, lots)**: finalized; burns caller's units; `payout = buyerPool × lots / primaryLots`
+  (floor); transfers; tracks `redeemedLots`, `redeemedAmount`.
+- **Invariants (tested, incl. invariant/fuzz)**: token balance of exchange ≥ Σ escrow + Σ unredeemed pool +
+  Σ deposited collateral + Σ bid locks; `totalSupply(series) + redeemedLots == primaryLots`; a settled seller
+  never receives more than its notional; a buyer pool never exceeds escrowed notional + imbalance funded;
+  no path lets a non-maker cancel or move another account's funds.
+
+### 4.4 ComputePriceIndex
+`period = block.timestamp / periodLength`. Per (key, period): `n, volume, notional (Σ price×volume)`,
+per-pair volume (pair = keccak(buyerEntity, sellerEntity)), distinct pair count, max pair volume, per
+seller-entity and buyer-entity volume and their maxima — all updated in `recordPrint` (O(1)). VWAP =
+Σ price × volume / Σ volume. Related prints (same entity) are excluded (`PrintExcluded`, reason
+`"RELATED"`). `publish` after the period ends computes flags (thresholds: n ≥ 5, pairs ≥ 3, pair ≤ 40%,
+seller ≤ 30%, buyer ≤ 20%, outlier band 30%) per the interface NatSpec, appends to `publishedPeriods`,
+updates `latest` (newest published point, whatever its flags) and `lastOfficial` (value used for
+carry/outlier). Keys become known on first print or `setLabel`.
+
+### 4.5 AssuranceVault
+ERC4626 with OZ virtual-offset protection. `depositLevy` pulls tokens; `totalLevies` increments. `cover`
+pays `min(requested, coverCap(), asset.balanceOf(this))`, `totalCovered` increments, emits `Covered`.
+Defaults `capAbsolute = 250_000e6`, `capBps = 1_500`.
+
+### 4.6 CommitmentDesk
+Exactly the lifecycle in `ICommitmentDesk.sol`. Every transition emits `SliceTransition(id, from, to,
+actor, note)`. On-chain deviation from the fiat rulebook, deliberate: buyer funds are escrowed by the
+contract **at match** (not at consent) so a provider's consent is never spent on an unfunded buyer;
+the contract, not T&E, holds them, and every exit refunds them in full. Price print on settlement:
+key `DGT.sliceIndexKey(instrument)`, price `ask × 1e6 / faceValue`, volume `faceValue`, buyer/seller.
+
+### 4.7 ICM contracts
+- **MockTeleporterMessenger**: `sendCrossChainMessage` stores the message, returns
+  `messageID = keccak256(blockchainID, nonce)`, emits
+  `MessageSent(bytes32 indexed messageID, bytes32 indexed destinationBlockchainID, address indexed destinationAddress, address originSender, bytes message)`.
+  `deliver(bytes32 sourceBlockchainID, bytes32 messageID, address originSender, address destination, bytes message)`
+  (RELAYER_ROLE; idempotent per messageID) calls `ITeleporterReceiver(destination).receiveTeleporterMessage`.
+- **IndexBroadcaster.broadcast(bytes32 key)**: reads `latest(key)`, sends
+  `abi.encode(uint8(1) /*INDEX_POINT*/, key, IndexPoint)` to the mirror (requiredGasLimit 300,000).
+- **IndexMirror**: accepts only from the messenger, the configured source chain and broadcaster address;
+  stores points (monotonic by period) and serves `IIndexSource`.
+- **SettlementTokenHome/Remote**: `send(address recipient, uint256 amount)` locks (home) or burns (remote)
+  and sends `abi.encode(uint8(2) /*TRANSFER*/, recipient, amount)`; the receiver mints (remote) / releases
+  (home). Only messenger + configured peer. Remote total supply ≤ amount locked at home (tested).
+
+## 5. Off-chain services (Node 22, TypeScript, run with `tsx`; tests with `node:test`)
+
+Shared code lives in `@tne/sdk` (`packages/sdk/src`): `abis.ts` (generated, `as const`), `deployments.ts`
+(reads `packages/sdk/deployments/<chainId>.json`), `chains.ts` (localhost 31337, avalancheFuji 43113,
+tneL1Local 202612), `dgt.ts` (constants, ticker/labels, lot math mirroring DGT.sol), `dtok.ts`
+(normalization), `eip712.ts` (DeliveryReport, Consent, Execution typed data), `apiKey.ts`, `format.ts`.
+
+**Deployments file** `packages/sdk/deployments/<chainId>.json`:
+```json
+{ "chainId": 31337, "network": "localhost", "mode": "single", "deployedAt": "ISO-8601", "blockNumber": 1,
+  "deployer": "0x…", "explorer": null,
+  "contracts": { "USDC": "0x…", "ProviderRegistry": "0x…", "CapacityToken": "0x…", "DeliveryOracle": "0x…",
+    "ComputePriceIndex": "0x…", "AssuranceVault": "0x…", "CapacityExchange": "0x…", "CommitmentDesk": "0x…",
+    "SettlementKeeper": "0x…" },
+  "feeds": { "DGT.G2.EUW.D2": "0x…" },
+  "icm": { "messenger": "0x…", "blockchainID": "0x…", "peer": { "chainId": 202612, "...": "..." } },
+  "accounts": { "treasury": "0x…", "attestors": ["0x…"], "consentAuthority": "0x…", "ops": "0x…" },
+  "params": { "indexPeriod": 3600, "reportGrace": 3600 } }
+```
+
+### 5.1 Gateway (`services/gateway`, default `:8787`)
+- `GET /health` · `GET /v1/models` (OpenAI list format, models served by connected nodes, with `tne` metadata)
+- `POST /v1/chat/completions` (OpenAI-compatible, `stream` SSE supported). Auth `Authorization: Bearer <key>`
+  where the key = `tne_` + base64url(JSON `{v:1,buyer,exp,nonce}`) + `.` + signature (EIP-191 personal_sign
+  of the canonical message built by `@tne/sdk/apiKey`). Gateway verifies the signature and that the buyer
+  holds units of a series whose window is active (header `X-TNE-Series` selects one; else the largest
+  balance). Rate limit: token bucket of `lots × 10,000` dTok per minute per (buyer, series). Routes to a
+  connected seller of that series (weighted by lots, filtered by requested model unless `model` is `auto`).
+  Response = OpenAI shape + `tne: {seriesId, provider, dTok, receiptId}`. Every request writes a usage
+  receipt (JSONL under `.tne/gateway/receipts/`).
+- `GET /v1/usage` (buyer, authed) · `GET /v1/providers` (connected nodes + measured tok/s, availability,
+  probes) · `GET /v1/series/:id/delivery` (per-seller contracted dTok, availability, traffic shortfall,
+  provisional deliveredBps) · `GET /v1/evidence/:seriesId/:seller`.
+- Node WebSocket `GET /v1/nodes/connect`: `challenge{nonce}` → `hello{provider, signature, models[{id,
+  digest}], backend, version}` (personal_sign of `"Exchange of AI node login\nnonce: <nonce>"`) → `welcome`;
+  `job{jobId, request, probe?}` → `chunk{jobId, delta}`* → `done{jobId, usage{prompt_tokens,
+  completion_tokens, reasoning_tokens?}, finish_reason}` | `error{jobId, message}`; ping/pong.
+- Measurement: probes every `PROBE_INTERVAL` (10 s local, 60 s testnet) per seller with an open position in
+  an active series; a probe passes if it completes and measured tok/s ≥ the grade's speed floor
+  (mock backends report their configured speed). `S_avail = (1 − availability) × contracted`,
+  `S_traffic` = dTok of failed buyer requests routed to the seller (≤ contracted), `S = max`,
+  `deliveredBps = floor(1e4 × (1 − S / contracted))`.
+- Attestor: after a series ends, for each seller signs the EIP-712 `DeliveryReport` with `ATTESTOR_KEY`
+  (spot = index `latest(key).value`, else last print, else seller VWAP), writes the evidence JSON, uses
+  its keccak256 as `evidenceHash`, and submits when the gateway holds `threshold` keys (demo: 1).
+
+### 5.2 Node agent (`services/node`, CLI `tne-node`)
+Commands: `init` (create `.tne/node/key.json` or use `TNE_PROVIDER_KEY`), `register --kind local|datacenter
+--region USE|EUW|TRC --name <n> --model <m>`, `collateral deposit|withdraw <usd>`, `ask --series <id>
+--price <usd per M dTok> --lots <n>`, `status`, `serve --gateway ws://… --backend ollama|openai|mock`.
+Backends: **ollama** (`/api/chat` streaming; weights digest from `/api/tags`), **openai** (any
+OpenAI-compatible server: vLLM, llama.cpp `server`, LM Studio), **mock** (deterministic text at a
+configurable tok/s, for CI and demos). Reconnects with backoff; answers probes like jobs.
+
+### 5.3 Keeper (`services/keeper`)
+Loop: (1) keep the next N H-series listed for configured keys (LISTER key, optional); (2) publish every
+ended, unpublished index period for known keys; (3) settle sellers of ended series (direct
+`settleSeller`, or via `SettlementKeeper.checkUpkeep/performUpkeep`); (4) `multichain-local`: relay
+`MessageSent` events between the two mock messengers and call `IndexBroadcaster.broadcast` after publish.
+Local-only `--time-travel` HTTP endpoint (`POST /dev/advance {seconds}` → `evm_increaseTime` + mine)
+used by the web "Fast-forward" button and the demo script.
+
+## 6. Web app (`apps/web`: Vite 7 + React 19 + TypeScript + wagmi 2 + viem + react-router HashRouter)
+Static build (GitHub Pages compatible, `base: './'`). Networks: Local devnet, Fuji, T&E L1 (local).
+Wallets: injected (Core, MetaMask); on the local devnet a **demo-account switcher** (wagmi `mock`
+connector over the Hardhat node's unlocked accounts: Ops, Attestor, providers, buyers, LP) so the full
+flow runs without a browser wallet. Pages: Overview · Markets (series list) · Series (book, ticket,
+prints, settlement) · Provide (register, collateral, asks, positions, node setup) · Use (holdings, API
+key, quickstart, usage, redeem) · Desk (slices, lifecycle timeline, corridor, role actions) · Index
+(keys, points, history, flags, methodology, feeds) · Assurance (fund, deposit/withdraw, cover log) ·
+Network (chain, contracts + explorer links, L1 + ICM). Faucet button for tUSDC on test networks.
+Local devnet: "Fast-forward" control (keeper time-travel) and live gateway measurements.
+
+**Brand (non-negotiable, from `previous/TnE/BUILD.md`)**: benchmark-administrator look — dense tables,
+rules not cards, IBM Plex Sans/Mono + Martian display (fonts in `previous/TnE/website/public/fonts`),
+2px radius, no gradients, no neon, no glassmorphism, no emoji. Tokens: accent `#1B4D6B`, signal `#8A5A00`
+(only for transacted prices), critical `#9E1B2A`, ok `#1F5F44`. **Every number carries unit + timestamp +
+n** where applicable. Copy rules: no "returns", "ROI", "investment", "yield", "APY", "guaranteed savings",
+"democratise", "seamless", "revolutionary", "unlock"; claims are "we are building", never "we operate"
+for things not live. Logos: `previous/TnE/exchange-of-ai-logo/*.svg`.
+
+## 7. Avalanche L1 (`l1/`)
+`genesis.json` (subnet-evm, chainId 202612, gas token **TNEG** for gas only), precompiles:
+`txAllowListConfig` (KYB'd participants only — institutional mode), `contractDeployerAllowListConfig`,
+`feeManagerConfig`, `contractNativeMinterConfig` (gas allocation to participants), `warpConfig`
+(quorumNumerator 67) for ICM. `l1/README.md`: Builder Console path (no infra) and `avalanche-cli` path
+(local and Fuji), ICM/Teleporter + relayer setup, PoA validator set (T&E + data-center providers).
+
+## 8. Repository conventions
+- Never commit secrets or private keys (the Hardhat default test mnemonic is public and acceptable for
+  local dev only). Config via env (`.env.example` documents every variable).
+- No AI model identifiers of the assistant in code/comments/docs.
+- Numbers on screens and in docs: unit + timestamp + n. Claims rule applies to all prose.
+- Tests: `pnpm --filter @tne/contracts test` (Solidity + TS), `pnpm --filter @tne/sdk test`,
+  `pnpm --filter './services/*' test`, `pnpm e2e` (full local stack + Playwright).
+
+## 9. Demo seed (deterministic; `contracts/scripts/seed.ts`)
+Local accounts = Hardhat default mnemonic indices (public test mnemonic). On Fuji the deploy workflow derives
+child keys from `FUJI_DEPLOYER_KEY` (`keccak256(deployerKey, index)`) and funds each with a little AVAX.
+All names are fictional.
+
+| # | Role | Name | Registry |
+|---|---|---|---|
+| 0 | Ops (admin, lister, KYB, operator, pauser) | T&E Ops | — |
+| 1 | Attestor (oracle key, registry attestor, desk attestor) | Attestor 1 | — |
+| 2 | Consent authority — **simulated** in the demo | Provider consent desk (simulated) | — |
+| 3 | Treasury | T&E Treasury | — |
+| 4 | Provider | Halden Compute | DataCenter · USE · G1 · D2 · Surveilled |
+| 5 | Provider | Brightwater DC | DataCenter · EUW · G2 · D3 · Attested |
+| 6 | Provider | Kestrel Labs | DataCenter · EUW · G2 · D2 · Attested |
+| 7 | Provider | Nordlys AI | DataCenter · EUW · G1 · D3 · Attested |
+| 8 | Provider | Calder Cloud | DataCenter · EUW · G2 · D2 · Surveilled |
+| 9 | Provider (local) | Lisbon Homelab (RTX 4090) | Local · EUW · G4 · D0 · Attested |
+| 10 | Provider (local) | Ostrava GPU Co-op (2× Mac Studio) | Local · EUW · G3 · D1 · Attested |
+| 11–15 | Buyers | Atlas Robotics · Meridian Bank AI team · Indie developer · Kuzey Research Lab · Fjord Health | — |
+| 16 | Liquidity provider | Assurance LP | — |
+| 17 | Corporate seller | Corporate holder of an unused commitment | — |
+
+Seed content (local, using time travel to build history; Fuji: steps marked † only):
+1. † Deploy, wire roles, labels for keys `DGT.G1.USE.D2`, `DGT.G2.EUW.D2`, `DGT.G3.EUW.D1`, `DGT.G4.EUW.D0`,
+   `SLICE.PTU.AZURE-OPENAI`; faucet tUSDC to every account; LP deposits 50,000 into the fund; providers register,
+   attestor qualifies them, providers post collateral (DataCenter 6,000–10,000; Local 60–100).
+2. History: 8 consecutive hourly periods. Each period: list H series for G2.EUW.D2 and G4.EUW.D0, 6–8 primary
+   trades spread over ≥5 buyers and ≥4 sellers (so points are SUFFICIENT) on a gentle price path around
+   $2.45 (G2) and $0.62 (G4); one period deliberately thin (2 trades → CARRIED flag); one period with a 35%
+   jump (→ OUTLIER_HOLD, then released by ops). Advance time; publish each period.
+3. A completed series with mixed delivery: sellers at 100%, 82% (imbalance paid from collateral) and a local
+   seller at 40% (collateral exhausted → AssuranceVault cover); reports signed by the attestor; all sellers
+   settled; two buyers redeem.
+4. † Open market: H series for the next 3 hours and a D series for tomorrow for each key, resting primary asks
+   from eligible providers, resting bids from buyers, a few fills, one resale ask.
+5. † Desk: slices in states Printed (full path incl. consent + execution signatures), Listed, ConsentRequested,
+   Refused (refunded) and Intake; instrument `PTU.AZURE-OPENAI` (an instrument family label; the consent
+   authority is a simulated demo key and the UI says so).
+
+## 10. Definition of done (acceptance)
+- `pnpm install && pnpm build && pnpm test` green from a clean clone; `pnpm dev` brings up node + contracts +
+  seed + gateway + one mock node + keeper + web in one command; `pnpm e2e` drives buy → use API → fast-forward
+  → report → settle → redeem and a desk slice to Printed, headless, and passes.
+- Contracts: every interface function implemented and tested; invariants in §4.3 tested; no high/critical
+  finding open from the security review.
+- Web: every page renders against local devnet with seeded data and against an empty network without errors;
+  no console errors; brand rules hold; works at 1440 px and 390 px.
+- Docs: README with problem / solution / target users, quickstart, architecture, deployments table, demo
+  link, video script; business plan; L1 guide; threat model; submission checklist.

@@ -1,0 +1,21 @@
+{
+  "name": "exchange-of-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Exchange of AI on Avalanche: a non-custodial market for AI compute capacity (local and data-center), with collateralized delivery, imbalance settlement and an on-chain compute price index.",
+  "license": "MIT",
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "pnpm --filter @tne/contracts build && pnpm --filter @tne/sdk gen && pnpm --filter @tne/web build",
+    "test": "pnpm --filter @tne/contracts test && pnpm --filter @tne/sdk test && pnpm --filter './services/*' test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "dev": "tsx scripts/dev.ts",
+    "e2e": "tsx scripts/e2e.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}
