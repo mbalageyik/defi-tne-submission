@@ -68,27 +68,35 @@ export function parseE2eArgs(argv: readonly string[]): E2eArgs {
   return { only, sim, help };
 }
 
+/** How findPlaywright looks (injected in tests). */
+export interface PlaywrightLookup {
+  /** Resolves `playwright` as Node does from the file `from` (NODE_PATH included); undefined when it cannot. */
+  readonly resolveFrom?: (from: string) => string | undefined;
+  /** The global npm package directory. */
+  readonly globalRoot?: () => string | undefined;
+}
+
+const resolveWithNode = (from: string): string | undefined => {
+  try {
+    return createRequire(from).resolve('playwright');
+  } catch {
+    return undefined;
+  }
+};
+
 /**
- * The entry file of the Playwright library: from the workspace, NODE_PATH, or the global npm
- * installation; undefined when it is nowhere.
+ * The entry file of the Playwright library: from the workspace (or NODE_PATH), else from the global
+ * npm installation; undefined when it is nowhere.
  */
-export function findPlaywright(repoRoot: string, globalRoot: () => string | undefined = npmGlobalRoot): string | undefined {
+export function findPlaywright(repoRoot: string, lookup: PlaywrightLookup = {}): string | undefined {
+  const resolveFrom = lookup.resolveFrom ?? resolveWithNode;
   for (const from of [join(repoRoot, 'apps', 'web', 'package.json'), join(repoRoot, 'package.json')]) {
-    try {
-      return createRequire(from).resolve('playwright');
-    } catch {
-      // not there: look further
-    }
+    const found = resolveFrom(from);
+    if (found) return found;
   }
-  const root = globalRoot();
-  if (root && existsSync(join(root, 'playwright', 'package.json'))) {
-    try {
-      return createRequire(join(root, 'noop.js')).resolve('playwright');
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
+  const root = (lookup.globalRoot ?? npmGlobalRoot)();
+  if (!root || !existsSync(join(root, 'playwright', 'package.json'))) return undefined;
+  return resolveFrom(join(root, 'noop.js'));
 }
 
 function npmGlobalRoot(): string | undefined {

@@ -29,9 +29,10 @@ async function pickSeries(): Promise<{ readonly series: SeriesView; readonly ask
 }
 
 describe('buyer', () => {
-  it('buys a lot, calls the API through the gateway, and redeems after settlement', async () => {
+  it('buys a lot, calls the API through the gateway, and redeems after settlement', async (t) => {
     const buyer = persona('Indie developer');
     const { series, ask } = await pickSeries();
+    t.diagnostic(`series #${series.id} ${series.ticker}, ask #${ask.id} by ${ask.maker} at ${ask.price} per M dTok`);
     const [, , quoted] = await client().readContract({ address: address('CapacityExchange'), abi: capacityExchangeAbi, functionName: 'quoteBuy', args: [ask.id, 1n] });
     const units0 = await unitsOf(buyer.address, series.id);
     const usdc0 = await usdcOf(buyer.address);
@@ -79,6 +80,7 @@ describe('buyer', () => {
         await send.click();
         await session.page.getByText(/served by/).first().waitFor({ state: 'visible', timeout: 60_000 });
         await session.page.getByText(/metered/).first().waitFor({ state: 'visible', timeout: 10_000 });
+        t.diagnostic(`Try it: ${(await session.page.getByText(/served by/).first().innerText()).replace(/\s+/g, ' ')}`);
       });
       const usage = (await (await fetch(`${stack().gateway}/v1/usage`, { headers: { authorization: `Bearer ${apiKey}` } })).json()) as {
         series: { seriesId: string | number; requests: number }[];
@@ -101,6 +103,8 @@ describe('buyer', () => {
       });
 
       const final = await book(series.id);
+      const seller = await client().readContract({ address: address('CapacityExchange'), abi: capacityExchangeAbi, functionName: 'positionOf', args: [series.id, ask.maker] });
+      t.diagnostic(`settled: seller delivered ${seller.deliveredBps} bps${seller.defaulted ? ' (no report: grace)' : ''}; buyer pool ${final.buyerPool}`);
       const units = await unitsOf(buyer.address, series.id);
       const payout = final.primaryLots > final.redeemedLots ? (final.buyerPool * units) / (BigInt(final.primaryLots) - BigInt(final.redeemedLots)) : 0n;
       await session.step(payout > 0n ? 'redeem' : 'nothing to redeem after full delivery', async () => {

@@ -34,8 +34,9 @@ const collateral = async (who: `0x${string}`): Promise<bigint> =>
   (await client().readContract({ address: address('CapacityExchange'), abi: capacityExchangeAbi, functionName: 'collateralOf', args: [who] }))[0];
 
 describe('provider', () => {
-  it('a new local provider registers, posts collateral, is qualified and places an ask', async () => {
+  it('a new local provider registers, posts collateral, is qualified and places an ask', async (t) => {
     const me = privateKeyToAccount(generatePrivateKey()).address;
+    t.diagnostic(`new provider ${me}`);
     await rpc('hardhat_impersonateAccount', [me]);
     await rpc('hardhat_setBalance', [me, '0x56bc75e2d63100000']); // 100 of the gas token
     const session = await Session.open({ label: 'provider', wallet: { address: me, chainId: stack().chainId } });
@@ -83,6 +84,7 @@ describe('provider', () => {
         .filter((s) => s.grade === Grade.G4 && s.region === Region.EUW && s.dataClass === DataClass.D0 && s.start > now + 300n)
         .sort((a, b) => Number(a.start - b.start))[0];
       assert.ok(target, 'an upcoming DGT.G4.EUW.D0 series is listed');
+      t.diagnostic(`ask on series #${target.id} ${target.ticker}`);
 
       await session.step(`place an ask on series ${target.id}`, async () => {
         await session.go(`/series/${target.id}`);

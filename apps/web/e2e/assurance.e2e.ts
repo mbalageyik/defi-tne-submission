@@ -15,7 +15,7 @@ const shares = async (owner: `0x${string}`): Promise<bigint> =>
   client().readContract({ address: address('AssuranceVault'), abi: assuranceVaultAbi, functionName: 'balanceOf', args: [owner] });
 
 describe('assurance', () => {
-  it('the Assurance LP deposits 100 into the fund, then withdraws 100', async () => {
+  it('the Assurance LP deposits 100 into the fund, then withdraws 100', async (t) => {
     const lp = persona('Assurance LP');
     const session = await Session.open({ label: 'assurance' });
     try {
@@ -34,6 +34,7 @@ describe('assurance', () => {
         await eventually('the deposit to land', async () => ((await shares(lp.address)) > shares0 ? true : undefined), 60_000);
       });
       const shares1 = await shares(lp.address);
+      t.diagnostic(`100 tUSDC minted ${shares1 - shares0} shares`);
       assert.equal(await usdcOf(lp.address), usdc0 - 100_000_000n, 'exactly 100 tUSDC left the LP');
 
       await session.step('withdraw', async () => {

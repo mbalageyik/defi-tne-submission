@@ -16,10 +16,11 @@ const reach = (id: bigint, state: number, what: string): Promise<true> =>
   eventually(`slice ${id} to reach ${what}`, async () => ((await stateOf(id)) === state ? true : undefined), 60_000);
 
 describe('desk', () => {
-  it('takes a slice from consent requested to printed with the simulated consent authority', async () => {
+  it('takes a slice from consent requested to printed with the simulated consent authority', async (t) => {
     const waiting = [...(await sliceStates())].find(([, s]) => s === SliceState.ConsentRequested);
     assert.ok(waiting, 'the seed leaves a slice waiting for consent');
     const [id] = waiting;
+    t.diagnostic(`slice #${id}`);
     const session = await Session.open({ label: 'desk' });
     try {
       await session.step('open the slice as Ops, who relays', async () => {
