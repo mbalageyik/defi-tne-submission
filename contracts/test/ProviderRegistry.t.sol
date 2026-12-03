@@ -71,8 +71,13 @@ contract ProviderRegistryTest is Fixtures {
         assertEq(p.modelDigest, DIGEST, "digest");
         assertEq(p.teeQuoteHash, bytes32(0), "tee");
         assertEq(p.metadataURI, URI, "uri");
-        assertEq(registry.entityOf(alice), ENTITY, "entityOf");
+        // the declared entity counts once an attestor confirms it (qualification does)
+        assertEq(registry.entityOf(alice), bytes32(uint256(uint160(alice))), "own address entity until qualified");
+        assertFalse(registry.entityConfirmed(alice), "not confirmed yet");
         assertFalse(registry.isEligible(alice, DGT.G4, DGT.EUW, DGT.D0), "provisional is not eligible");
+        vm.prank(attestor1);
+        registry.qualify(alice, DGT.G2, DGT.D2, VerificationTrack.Attested, DIGEST, bytes32(0));
+        assertEq(registry.entityOf(alice), ENTITY, "entityOf once qualified");
     }
 
     function test_register_enumeratesInRegistrationOrder() public {
@@ -90,6 +95,11 @@ contract ProviderRegistryTest is Fixtures {
         registry.register(ProviderKind.DataCenter, DGT.EUW, ENTITY, DIGEST, URI);
         vm.prank(bob);
         registry.register(ProviderKind.DataCenter, DGT.USE, ENTITY, DIGEST, URI);
+        assertTrue(registry.entityOf(alice) != registry.entityOf(bob), "unconfirmed: each its own entity");
+        vm.startPrank(attestor1);
+        registry.qualify(alice, DGT.G2, DGT.D2, VerificationTrack.Attested, DIGEST, bytes32(0));
+        registry.qualify(bob, DGT.G2, DGT.D2, VerificationTrack.Attested, DIGEST, bytes32(0));
+        vm.stopPrank();
         assertEq(registry.entityOf(alice), registry.entityOf(bob), "same operator entity");
     }
 

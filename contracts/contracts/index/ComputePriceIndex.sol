@@ -46,9 +46,17 @@ import {Roles} from "../libraries/Roles.sol";
 ///           becomes the official value.
 ///         - Outlier hold. A sufficient point outside the band is published with OUTLIER_HOLD | CARRIED and
 ///           value = the last official value; the official value does not change.
+///         - Drift hold (security review finding 16: the band alone bounds only the step per period, so the
+///           official value could be walked 29% per period without limit). A sufficient point inside the
+///           band is also held when its VWAP is more than DRIFT_BAND_BPS away from the drift reference: the
+///           value of the published point DRIFT_LOOKBACK_PERIODS periods earlier, or of the drift anchor if
+///           that is later. The anchor is the period of the key's first official value, moved forward by
+///           every release (the administrator confirmed that level).
 ///         - Release. releaseHold (GOVERNOR_ROLE) turns a held point into value = VWAP, flags =
 ///           SUFFICIENT | RELEASED (OUTLIER_HOLD and CARRIED cleared), publishedAt = the release time. The
-///           released VWAP becomes the official value only if no later period has set one already.
+///           released VWAP becomes the official value only if no later period has set one already. A release
+///           in the same second as the publication of the held point reverts ReleaseTooSoon, so the released
+///           version always carries a strictly newer publishedAt (broadcasters and mirrors key versions on it).
 ///         - Carry after a hold. While a hold is pending, later periods carry, and are outlier-tested
 ///           against, the official value from before the hold. Points published before a release keep the
 ///           value they were published with; the released value is carried from the next published point.
@@ -84,6 +92,10 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
     uint256 public constant MAX_BUYER_SHARE_BPS = 2_000;
     /// @notice A sufficient VWAP further than this from the official value (bps of it) is held.
     uint256 public constant OUTLIER_BAND_BPS = 3_000;
+    /// @notice A sufficient VWAP further than this from the drift reference (bps of it) is held.
+    uint256 public constant DRIFT_BAND_BPS = 5_000;
+    /// @notice The drift reference is the point this many periods back (or the drift anchor, if later).
+    uint64 public constant DRIFT_LOOKBACK_PERIODS = 24;
     /// @notice Longest label accepted by {setLabel}, in bytes.
     uint256 public constant MAX_LABEL_LENGTH = 64;
     /// @notice PrintExcluded reason for prints between related entities.
@@ -113,6 +125,7 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
         uint64 officialPeriod;
         uint64 lastPrintPrice;
         uint64 lastPrintTime;
+        uint64 driftAnchorPeriod; // first official period, moved forward by releases
     }
 
     struct PeriodAggregate {
@@ -147,6 +160,8 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
     error PeriodOutOfSequence(bytes32 key, uint64 period, uint64 expected);
     /// @notice An empty label, or one longer than {MAX_LABEL_LENGTH} bytes.
     error InvalidLabel();
+    /// @notice releaseHold in the same second the held point was published (the version would not change).
+    error ReleaseTooSoon(bytes32 key, uint64 period);
 
     constructor(address admin, IProviderRegistry registry_, uint64 periodLength_) {
         if (admin == address(0) || address(registry_) == address(0)) revert ZeroAddress();
@@ -204,8 +219,9 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
         if (period >= currentPeriod()) revert PeriodNotEnded(period);
 
         PeriodAggregate storage a = _aggregates[key][period];
-        (uint64 value, uint64 vwap, uint16 flags) = _evaluate(k, a);
+        (uint64 value, uint64 vwap, uint16 flags) = _evaluate(key, period, k, a);
         if (flags == IndexFlags.SUFFICIENT) {
+            if (k.officialValue == 0) k.driftAnchorPeriod = period;
             k.officialValue = value;
             k.officialPeriod = period;
         }
@@ -227,10 +243,12 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
     }
 
     /// @inheritdoc IComputePriceIndex
-    /// @dev Reverts NotHeld unless the point is published and currently carries OUTLIER_HOLD.
+    /// @dev Reverts NotHeld unless the point is published and currently carries OUTLIER_HOLD, and
+    ///      ReleaseTooSoon in the second it was published. Moves the drift anchor to `period`.
     function releaseHold(bytes32 key, uint64 period) external onlyRole(GOVERNOR_ROLE) {
         IndexPoint storage p = _points[key][period];
         if (p.flags & IndexFlags.OUTLIER_HOLD == 0) revert NotHeld(key, period);
+        if (block.timestamp <= p.publishedAt) revert ReleaseTooSoon(key, period);
 
         uint64 vwap = p.vwap;
         p.value = vwap;
@@ -242,6 +260,7 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
             k.officialValue = vwap;
             k.officialPeriod = period;
         }
+        if (period > k.driftAnchorPeriod) k.driftAnchorPeriod = period;
 
         emit HoldReleased(key, period, vwap);
     }
@@ -294,7 +313,7 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
         volume = a.volume;
         IndexPoint storage p = _points[key][period];
         if (p.publishedAt != 0) return (n, pairs, volume, p.vwap, p.flags);
-        (, vwap, provisionalFlags) = _evaluate(_keyState[key], a);
+        (, vwap, provisionalFlags) = _evaluate(key, period, _keyState[key], a);
     }
 
     /// @inheritdoc IComputePriceIndex
@@ -329,6 +348,12 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
     function lastPrint(bytes32 key) external view returns (uint64 price, uint64 timestamp) {
         KeyState storage k = _keyState[key];
         return (k.lastPrintPrice, k.lastPrintTime);
+    }
+
+    /// @notice Period of the drift anchor of `key` (its first official period, moved forward by releases);
+    ///         0 before the first official value.
+    function driftAnchorPeriod(bytes32 key) external view returns (uint64) {
+        return _keyState[key].driftAnchorPeriod;
     }
 
     /// @notice Publication state of `key`: the keeper publishes `nextPeriod` while it is below
@@ -392,7 +417,7 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
     }
 
     /// @dev Value, VWAP and flags of a period given the key's current official value (see the notice).
-    function _evaluate(KeyState storage k, PeriodAggregate storage a)
+    function _evaluate(bytes32 key, uint64 period, KeyState storage k, PeriodAggregate storage a)
         private
         view
         returns (uint64 value, uint64 vwap, uint16 flags)
@@ -408,7 +433,7 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
                 value = official;
                 flags |= IndexFlags.CARRIED;
             }
-        } else if (official != 0 && _isOutlier(vwap, official)) {
+        } else if (official != 0 && (_isOutlier(vwap, official) || _drifted(key, period, k, vwap))) {
             value = official;
             flags = IndexFlags.OUTLIER_HOLD | IndexFlags.CARRIED;
         } else {
@@ -429,6 +454,16 @@ contract ComputePriceIndex is IComputePriceIndex, AccessControl {
             flags |= IndexFlags.CONTRIBUTOR_CONCENTRATION;
         }
         if (uint256(a.maxBuyerVolume) * BPS > volume * MAX_BUYER_SHARE_BPS) flags |= IndexFlags.BUYER_CONCENTRATION;
+    }
+
+    /// @dev True when `vwap` is more than DRIFT_BAND_BPS away from the value of the drift reference point.
+    function _drifted(bytes32 key, uint64 period, KeyState storage k, uint64 vwap) private view returns (bool) {
+        uint64 ref = period > DRIFT_LOOKBACK_PERIODS ? period - DRIFT_LOOKBACK_PERIODS : 0;
+        if (ref < k.driftAnchorPeriod) ref = k.driftAnchorPeriod;
+        uint64 anchor = _points[key][ref].value;
+        if (anchor == 0) return false;
+        uint256 diff = vwap > anchor ? vwap - anchor : anchor - vwap;
+        return diff * BPS > uint256(anchor) * DRIFT_BAND_BPS;
     }
 
     function _isOutlier(uint64 vwap, uint64 official) private pure returns (bool) {

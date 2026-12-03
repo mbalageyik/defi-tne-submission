@@ -41,7 +41,9 @@ interface IIndexSource {
 ///      Aggregates are maintained incrementally per (key, period) so publish() is O(1).
 ///      Insufficient period ⇒ value = last official value (CARRIED | reason flags), or 0 if none.
 ///      Sufficient but |VWAP − last official| > 30% ⇒ OUTLIER_HOLD, value = last official, until
-///      releaseHold(). First sufficient point has no outlier test.
+///      releaseHold(); also held when |VWAP − drift reference| > 50%, the drift reference being the value
+///      published 24 periods earlier (or at the first official period / last release, if later). First
+///      sufficient point has no outlier test.
 interface IComputePriceIndex is IIndexSource {
     event PrintRecorded(
         bytes32 indexed key, uint64 indexed period, uint64 price, uint128 volume, address buyer, address seller, address recorder

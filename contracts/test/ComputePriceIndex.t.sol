@@ -618,6 +618,10 @@ contract ComputePriceIndexTest is Fixtures {
         index.releaseHold(key, p0 + 2); // unpublished
         vm.expectRevert(abi.encodeWithSelector(IComputePriceIndex.NotHeld.selector, key2, p0 + 1));
         index.releaseHold(key2, p0 + 1); // unknown key
+        // in the second of its publication the released version would carry the same publishedAt
+        vm.expectRevert(abi.encodeWithSelector(ComputePriceIndex.ReleaseTooSoon.selector, key, p0 + 1));
+        index.releaseHold(key, p0 + 1);
+        vm.warp(block.timestamp + 1);
         index.releaseHold(key, p0 + 1);
         vm.expectRevert(abi.encodeWithSelector(IComputePriceIndex.NotHeld.selector, key, p0 + 1));
         index.releaseHold(key, p0 + 1); // already released
@@ -681,6 +685,7 @@ contract ComputePriceIndexTest is Fixtures {
         _fivePrints(key, PRICE * 3);
         _warpToNextPeriod();
         assertEq(uint256(index.publish(key, p0 + 2).flags), IndexFlags.OUTLIER_HOLD | IndexFlags.CARRIED, "2nd hold");
+        vm.warp(block.timestamp + 1); // a release needs a newer second than the publication
         uint256 snapshot = vm.snapshotState();
 
         vm.startPrank(admin);

@@ -17,6 +17,15 @@ import {Roles} from "../libraries/Roles.sol";
 ///         suspend (Suspended) → reinstate (Provisional). Only Qualified and Deranked providers are
 ///         eligible to sell, and only for series at or below their grade, in their own region and at
 ///         or below their data class. Suspension never touches open positions: those still settle.
+///
+///         Entities (security review finding 17): the entityId a provider declares at registration counts in
+///         {entityOf} only once an attestor has qualified the provider (qualify confirms the registration,
+///         entity included) or set it with {confirmEntity}; until then the provider is its own address entity,
+///         like any unregistered account. A declared entityId may not be an address entity
+///         (bytes32(uint256(uint160(a))) for some account a: ReservedEntity), so nobody can merge with another
+///         account's address entity. The attestor can correct or link entities with {confirmEntity}.
+///         Residual (THREAT-MODEL T5): one operator qualifying several wallets under different declared
+///         entities is caught only by the attestor's own checks (KYB on the L1).
 /// @dev The constructor grants DEFAULT_ADMIN_ROLE and GOVERNOR_ROLE to `admin`; ATTESTOR_ROLE is
 ///      granted afterwards to the exchange-run verification key(s).
 contract ProviderRegistry is IProviderRegistry, AccessControl {
@@ -27,9 +36,16 @@ contract ProviderRegistry is IProviderRegistry, AccessControl {
 
     mapping(address provider => Provider) private _providers;
     address[] private _providerList;
+    /// @dev The provider's entityId has been confirmed by an attestor (qualify or confirmEntity).
+    mapping(address provider => bool) private _entityConfirmed;
+
+    /// @notice An attestor confirmed (or set) the provider's entity.
+    event ProviderEntityConfirmed(address indexed provider, bytes32 indexed entityId);
 
     error ZeroAddress();
     error ProviderIndexOutOfBounds(uint256 index, uint256 count);
+    /// @notice The entityId is an address entity (the high 96 bits are zero), reserved for that account.
+    error ReservedEntity(bytes32 entityId);
 
     constructor(address admin) {
         if (admin == address(0)) revert ZeroAddress();
@@ -45,7 +61,7 @@ contract ProviderRegistry is IProviderRegistry, AccessControl {
     {
         if (_providers[msg.sender].status != ProviderStatus.None) revert AlreadyRegistered(msg.sender);
         if (region >= DGT.REGION_COUNT) revert InvalidRegion(region);
-        if (entityId == bytes32(0)) revert EmptyEntity();
+        _checkEntity(entityId);
 
         uint64 nowTs = uint64(block.timestamp);
         Provider storage p = _providers[msg.sender];
@@ -102,8 +118,24 @@ contract ProviderRegistry is IProviderRegistry, AccessControl {
         p.modelDigest = modelDigest;
         p.teeQuoteHash = teeQuoteHash;
         p.updatedAt = uint64(block.timestamp);
+        if (!_entityConfirmed[provider]) {
+            _entityConfirmed[provider] = true;
+            emit ProviderEntityConfirmed(provider, p.entityId);
+        }
 
         emit ProviderQualified(provider, grade, dataClass, track, modelDigest, teeQuoteHash);
+    }
+
+    /// @notice ATTESTOR_ROLE. Sets and confirms the entity of a registered provider: links wallets of one
+    ///         operator, or corrects a declared entity. Same rules as at registration (non-zero, not an
+    ///         address entity).
+    function confirmEntity(address provider, bytes32 entityId) external onlyRole(ATTESTOR_ROLE) {
+        Provider storage p = _registered(provider);
+        _checkEntity(entityId);
+        p.entityId = entityId;
+        p.updatedAt = uint64(block.timestamp);
+        _entityConfirmed[provider] = true;
+        emit ProviderEntityConfirmed(provider, entityId);
     }
 
     /// @inheritdoc IProviderRegistry
@@ -177,13 +209,24 @@ contract ProviderRegistry is IProviderRegistry, AccessControl {
     }
 
     /// @inheritdoc IProviderRegistry
+    /// @dev The declared entityId only once confirmed by an attestor (see the contract notice); an
+    ///      unconfirmed provider, like an unregistered account, is bytes32(uint256(uint160(account))).
     function entityOf(address account) external view returns (bytes32) {
-        Provider storage p = _providers[account];
-        if (p.status == ProviderStatus.None) return bytes32(uint256(uint160(account)));
-        return p.entityId;
+        if (!_entityConfirmed[account]) return bytes32(uint256(uint160(account)));
+        return _providers[account].entityId;
+    }
+
+    /// @notice Whether an attestor has confirmed the provider's entity (qualify or confirmEntity).
+    function entityConfirmed(address provider) external view returns (bool) {
+        return _entityConfirmed[provider];
     }
 
     // ── Internal ────────────────────────────────────────────────────────────────────────
+
+    function _checkEntity(bytes32 entityId) private pure {
+        if (entityId == bytes32(0)) revert EmptyEntity();
+        if (uint256(entityId) >> 160 == 0) revert ReservedEntity(entityId);
+    }
 
     function _registered(address provider) private view returns (Provider storage p) {
         p = _providers[provider];

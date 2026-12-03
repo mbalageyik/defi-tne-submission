@@ -61,7 +61,8 @@ interface IProviderRegistry {
     error InvalidStatus(ProviderStatus status);
     error EmptyEntity();
 
-    /// @notice Self-registration. Status becomes Provisional. `entityId` must be non-zero.
+    /// @notice Self-registration. Status becomes Provisional. `entityId` must be non-zero and must not be an
+    ///         address entity (its high 96 bits must not all be zero).
     function register(ProviderKind kind, uint8 region, bytes32 entityId, bytes32 modelDigest, string calldata metadataURI)
         external;
 
@@ -99,7 +100,8 @@ interface IProviderRegistry {
 
     function providerAt(uint256 index) external view returns (address);
 
-    /// @notice Entity of any account: the registered entityId for providers, otherwise
-    ///         bytes32(uint256(uint160(account))). Used by the index to test arm's-length pairs.
+    /// @notice Entity of any account: the registered entityId for providers whose entity an attestor has
+    ///         confirmed (qualification confirms it), otherwise bytes32(uint256(uint160(account))). Used by the
+    ///         index to test arm's-length pairs.
     function entityOf(address account) external view returns (bytes32);
 }
