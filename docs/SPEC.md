@@ -482,7 +482,20 @@ the history ends where the demo starts:
    redeem. The key has no index value yet, so the reports price the shortfall at each seller's VWAP (the gateway
    attestor's rule, §5.1) and both imbalances ($12.96 and $71.28) are paid from the sellers' collateral, which
    holds each sale's default exposure at the reference price: the AssuranceVault covers nothing here (it only
-   pays a spot above the fill's reference price).
+   pays a spot above the fill's reference price, step 2b).
+
+   **2b.** The Assurance Fund pays (local only; key `DGT.G3.EUW.D1`, hourly windows, so step 2's series is untouched).
+   Ostrava GPU Co-op keeps $40 of collateral posted (it withdraws the rest; step 4 tops it up to $150 again) and
+   sells 250 lots of the next hour at the $1.15 reference price to Pinecrest (150) and Orbita (100): $172.50,
+   default exposure $37.50. While that hour delivers, the hour after it trades at $1.38 (+20%; six fills from four
+   data centers to five buyers, simulated), which publishes as the key's first index value. Ostrava delivers
+   nothing (simulated report, spot $1.38 by the attestor's rule, §5.1): the imbalance is 150,000,000 dTok ×
+   (($1.38 − $1.15) + max(15% × $1.38, $0.25)) = $72.00, of which Ostrava's $40.00 collateral pays first and the
+   AssuranceVault the $32.00 the spot moved above the reference of the fill (one claim, paid in full). Buyer pool
+   $244.50: Pinecrest redeems its 150 units for $146.70; Orbita's 100 units ($97.80) stay redeemable. The second
+   hour's four sellers are reported at 100% and settled. Step 4's first G3 period lands $0.23 below that first
+   value, inside both bands, so the history's points do not change.
+
 3. † Desk, instrument `PTU.AZURE-OPENAI` (an instrument family label; the consent authority is a simulated demo
    key and the UI says so): five slices (20 PTU × 4 months, $24,000 face each) taken through the full path incl.
    consent + execution signatures and settled in the same index period, from five sellers (#17, #24–#27) to five
@@ -498,11 +511,12 @@ the history ends where the demo starts:
 5. † Open market: H series for the next 3 hours and a D series for tomorrow for each key, resting primary asks
    from eligible providers, resting bids from buyers, a few fills (hourly lots), one resale ask.
 
-End state of the local seed (asserted by `contracts/test/e2e.lifecycle.test.ts`): 49 series (33 finalized, 16 not
+End state of the local seed (asserted by `contracts/test/e2e.lifecycle.test.ts`): 51 series (35 finalized, 16 not
 started) with 45 resting orders; every key, the slice key included, has published points and an official value,
 the history with one CARRIED period per key and G2's RELEASED jump; desk slices Printed 5 · Listed 1 · Consent
-requested 1 · Refused 1 · Intake 1; the AssuranceVault holds the LP's 50,000 plus levies and has covered 0. The
-live seed (steps 1, 3 and 5) ends with 16 series, 45 resting orders and the same nine slices.
+requested 1 · Refused 1 · Intake 1; the AssuranceVault holds the LP's 50,000 plus levies less the $32.00 it
+covered in step 2b (one claim). The live seed (steps 1, 3 and 5) ends with 16 series, 45 resting orders and the
+same nine slices.
 
 **After the seed: simulated market activity.** A seeded devnet runs about two days ahead of the wall clock, and
 a live seed cannot move the clock, so later index periods would publish NO_TRADES. The same demo accounts keep

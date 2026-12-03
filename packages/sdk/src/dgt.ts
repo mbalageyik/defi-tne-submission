@@ -804,20 +804,60 @@ export function resaleFill(notional_: IntLike, params: ExchangeParams = DEFAULT_
 }
 
 /**
- * ICapacityExchange.collateralOf `required`: 0 without open notional, else
- * max(minCollateral[kind], openNotional × collateralBps[kind] / 1e4).
+ * The default exposure one primary fill adds to its seller's collateral requirement
+ * (CapacityExchange._newFill): ⌈lots × lotDTok × (max(0, R − price) + max(alpha × R, A_floor) + 1) / 1e6⌉,
+ * where R is the reference price of the series' index key at the moment of the fill
+ * (CapacityExchange.referencePrice: the index value, else the governance value). The + 1 per M dTok absorbs
+ * the flooring of a multi-fill position VWAP at settlement. Each fill is rounded up on its own, so a
+ * seller's open exposure (exposureOf) is the sum of its fills' exposures, which can exceed the exposure
+ * of the same lots in one fill. 0 for 0 lots.
+ *
+ * Throws a RangeError for R = 0: the exchange refuses primary trades without a reference price
+ * (NoReferencePrice). The primary price floor (70% of R, PriceBelowReference) is a separate check.
+ */
+export function fillExposure(
+  lots: IntLike,
+  lotDTok_: IntLike,
+  price: IntLike,
+  referencePrice: IntLike,
+  params: Pick<ExchangeParams, 'adderAlphaBps' | 'adderFloor'> = DEFAULT_EXCHANGE_PARAMS,
+): bigint {
+  const dTok = toUint(lots, 'lots') * toUint(lotDTok_, 'lotDTok');
+  const ref = toUint(referencePrice, 'referencePrice');
+  if (ref === 0n) throw new RangeError('referencePrice must be positive: the exchange refuses primary trades without one (NoReferencePrice)');
+  const { imbalancePrice } = imbalance(0n, price, ref, params.adderAlphaBps, params.adderFloor);
+  // Math.ceilDiv(dTok × (IP + 1), 1e6)
+  return (dTok * (imbalancePrice + 1n) + PRICE_SCALE - 1n) / PRICE_SCALE;
+}
+
+/**
+ * ICapacityExchange.collateralOf `required` (CapacityExchange._requiredOf): 0 without open notional, else
+ * max(minCollateral[kind], openNotional × collateralBps[kind] / 1e4 (floored), openExposure).
+ *
+ * - `openNotional`: the seller's unsettled positions and resting primary asks (collateralOf's third value).
+ * - `openExposure`: the sum of the default exposures (fillExposure) of its unsettled primary fills
+ *   (CapacityExchange.exposureOf). A sale the seller is about to make adds its notional at placeAsk and
+ *   its exposure at the fill; pass both to test a fill before sending it.
+ * - `kind`: ProviderKind of the seller in the registry (Local 0, DataCenter 1).
  */
 export function collateralRequired(
   openNotional: IntLike,
+  openExposure: IntLike,
   kind: number,
   params: ExchangeParams = DEFAULT_EXCHANGE_PARAMS,
 ): bigint {
   const open = toUint(openNotional, 'openNotional');
-  if (open === 0n) return 0n;
+  const exposure = toUint(openExposure, 'openExposure');
+  if (kind !== ProviderKind.Local && kind !== ProviderKind.DataCenter) {
+    throw new RangeError(`kind must be ProviderKind.Local (0) or ProviderKind.DataCenter (1), got ${String(kind)}`);
+  }
+  if (open === 0n) return 0n; // open exposure only ever exists with open notional
   const dc = kind === ProviderKind.DataCenter;
-  const pct = bps(open, dc ? params.collateralBpsDataCenter : params.collateralBpsLocal);
+  let required = bps(open, dc ? params.collateralBpsDataCenter : params.collateralBpsLocal);
   const min = dc ? params.minCollateralDataCenter : params.minCollateralLocal;
-  return pct > min ? pct : min;
+  if (required < min) required = min;
+  if (required < exposure) required = exposure;
+  return required;
 }
 
 export interface SettlementInput {

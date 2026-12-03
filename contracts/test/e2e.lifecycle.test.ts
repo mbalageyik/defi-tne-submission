@@ -18,7 +18,7 @@ import { INDEX_KEYS, SLICE_INSTRUMENT, deployAll, type DeployResult } from '../s
 import { networkName, readDeployment, toDocument, writeDeploymentFile } from '../scripts/lib/deployments.js';
 import { loadDotEnv } from '../scripts/lib/env.js';
 import { Protocol } from '../scripts/lib/protocol.js';
-import { COMPLETED_SERIES, HISTORY_MARKETS, HISTORY_PERIODS, JUMP_PERIOD, PRINTED_SLICES, PROVIDERS, THIN_PERIOD, usd } from '../scripts/lib/seedPlan.js';
+import { COMPLETED_SERIES, COVERED_DEFAULT, HISTORY_MARKETS, HISTORY_PERIODS, JUMP_PERIOD, PRINTED_SLICES, PROVIDERS, THIN_PERIOD, usd } from '../scripts/lib/seedPlan.js';
 import { broadcastLatest, publishPending, settleDue } from '../scripts/lib/upkeep.js';
 import { runSeed, type SeedReport } from '../scripts/seed.js';
 import {
@@ -665,14 +665,14 @@ async function points(p: Protocol, key: `0x${string}`) {
 }
 
 function assertSeedEndState(report: SeedReport): void {
-  assert.deepEqual(report.ran, ['1 participants', '2 completed series', '3 desk', '4 history', '5 open market']);
+  assert.deepEqual(report.ran, ['1 participants', '2 completed series', '2b assurance cover', '3 desk', '4 history', '5 open market']);
   assert.deepEqual(report.skipped, []);
-  // 1 completed D series + 8 history periods × 4 markets, then H1–H3 + D for 4 markets
-  assert.deepEqual(report.series, { total: 49, finalized: 33, upcoming: 16, activeOrders: 45 });
+  // 1 completed D series + the two hours of step 2b + 8 history periods × 4 markets, then H1–H3 + D for 4 markets
+  assert.deepEqual(report.series, { total: 51, finalized: 35, upcoming: 16, activeOrders: 45 });
   assert.deepEqual(report.desk, { Printed: 5, Listed: 1, 'Consent requested': 1, Refused: 1, Intake: 1 });
   assert.ok(report.vault.totalLevies > 0n);
-  // every seeded imbalance is priced at or below the reference price of its fill, so collateral pays it (SPEC §3)
-  assert.equal(report.vault.totalCovered, 0n);
+  // step 2b: the spot moved $0.23 above the reference of Ostrava's fill; its $40 collateral pays first, the fund the rest
+  assert.equal(report.vault.totalCovered, 32_000_000n);
   assert.ok(report.vault.lpShares > 0n);
   // every key, the commitment-slice key included, ends the seed with an official value
   assert.equal(report.index.length, INDEX_KEYS.length);
@@ -765,6 +765,33 @@ describe('seed (SPEC §9) on a fresh deployment', async () => {
     for (const r of COMPLETED_SERIES.redeemers) assert.equal(await token.read.balanceOf([devAccount(r).address, completed]), 0n, `#${r} redeemed`);
   });
 
+  it('step 2b: the spot moved above the reference of the fill, so the fund pays what the collateral cannot', async () => {
+    const token = p.read('CapacityToken');
+    const exchange = p.read('CapacityExchange');
+    const vault = p.read('AssuranceVault');
+    const seller = devAccount(COVERED_DEFAULT.seller).address;
+    let sold: bigint | undefined;
+    for (let id = 1n; id <= (await token.read.seriesCount()); id++) {
+      if ((await exchange.read.sellersOf([id])).some((s) => getAddress(s) === seller) && (await token.read.getSeries([id])).indexKey === COVERED_DEFAULT.market.key) {
+        sold = id;
+        break;
+      }
+    }
+    assert.ok(sold !== undefined, "Ostrava's hour of DGT.G3.EUW.D1");
+    const position = await exchange.read.positionOf([sold, seller]);
+    // 150,000,000 dTok × (($1.38 − $1.15) + max(15% × $1.38, $0.25)) = $72.00: $40.00 collateral, $32.00 fund
+    assert.deepEqual(
+      [position.settled, position.deliveredBps, position.notional, position.refund, position.imbalance, position.collateralSlashed, position.vaultCovered],
+      [true, 0, 172_500_000n, 172_500_000n, 72_000_000n, 40_000_000n, 32_000_000n],
+    );
+    const [, report] = await p.read('DeliveryOracle').read.getReport([sold, seller]);
+    assert.equal(report.spotPrice, COVERED_DEFAULT.moved.level, "the key's first index value, the next hour's VWAP");
+    assert.deepEqual(await vault.read.claimOf([await exchange.read.claimIdOf([sold, seller])]), [true, 32_000_000n]);
+    const book = await exchange.read.seriesBook([sold]);
+    assert.deepEqual([book.finalized, book.buyerPool, book.primaryLots, book.redeemedLots, book.redeemedAmount], [true, 244_500_000n, 250n, 150n, 146_700_000n]);
+    assert.equal(await token.read.balanceOf([devAccount(IDX.orbita).address, sold]), 100n, "Orbita's units stay redeemable");
+  });
+
   it('the Fuji keeper co-signs a seeded key only at one of its recent index values', async () => {
     const m = HISTORY_MARKETS[1]!;
     const latest = (await p.read('ComputePriceIndex').read.latest([m.key])).value;
@@ -781,7 +808,7 @@ describe('seed (SPEC §9) on a fresh deployment', async () => {
     const again = await runSeed({ core: ctx, documents: { core: doc }, live: false, log: () => undefined, printSummary: false });
     assert.deepEqual(again.ran, []);
     assert.deepEqual(again.skipped, ['all: already seeded']);
-    assert.equal(again.series.total, 49);
+    assert.equal(again.series.total, 51);
   });
 
   // ── the market-activity simulator and the Fuji keeper's activity step on the seeded chain ──

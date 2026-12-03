@@ -1,7 +1,7 @@
 /**
  * The deterministic demo seed of SPEC §9.
  *
- *   pnpm --filter @tne/contracts seed               local devnet: steps 1–5, history built with time travel
+ *   pnpm --filter @tne/contracts seed               local devnet: steps 1–5 and 2b, history built with time travel
  *   pnpm --filter @tne/contracts seed -- --live     any network: only the steps marked † (1, 4, 5)
  *
  * Chains come from the same variables as the deploy script (DEPLOY_MODE, RPC_URL, L1_RPC_URL,
@@ -14,6 +14,9 @@
  *  2. a completed D series with mixed delivery: 100%, 82% and 40%; both imbalances are paid from the sellers'
  *     collateral, which holds each sale's default exposure at the key's reference price (the AssuranceVault
  *     only covers a spot above it); two buyers redeem.
+ * 2b. the AssuranceVault pays: Ostrava sells an hour of DGT.G3.EUW.D1 at the reference price, the next hour
+ *     trades 20% higher (the key's first index value), Ostrava delivers nothing; its collateral pays the
+ *     imbalance up to what it holds and the vault the rest; one buyer redeems.
  *  3. † commitment desk: five slices printed in one index period (five sellers, five buyers: a SUFFICIENT
  *     SLICE.PTU.AZURE-OPENAI point), and one slice each in Listed, ConsentRequested, Refused and Intake.
  *  4. history: 8 hourly index periods of trading in all four DGT keys; one thin period (CARRIED), one 35%
@@ -55,6 +58,7 @@ import {
   BUYERS,
   COMPLETED_SERIES,
   CORPORATE_SELLERS,
+  COVERED_DEFAULT,
   DESK_DAYS,
   FUNDING,
   HISTORY_MARKETS,
@@ -697,6 +701,97 @@ class Seeder {
     this.ran.push('2 completed series');
   }
 
+  // ── step 2b ──
+
+  /**
+   * The Assurance Fund pays (SPEC §9 step 2b): a seller sells an hour of capacity at the key's reference
+   * price, keeping only a little more collateral posted than the sale's default exposure; while that hour
+   * delivers, the next hour trades 20% higher and becomes the key's first index value; the seller delivers
+   * nothing, so the imbalance is priced at that spot, above the reference of its fill: the collateral pays
+   * first and the AssuranceVault the rest. The series is settled and one buyer redeems; the next hour's
+   * sellers deliver in full. Every outcome here is simulated.
+   */
+  async stepCoveredDefault(): Promise<void> {
+    const plan = COVERED_DEFAULT;
+    const m = plan.market;
+    this.heading(`Step 2b · the Assurance Fund pays: ${m.label} trades higher after a sale`);
+    const L = await this.core.read('ComputePriceIndex').read.periodLength();
+    if (L > HOUR) {
+      this.skipped.push(`2b assurance cover: needs index periods of at most an hour (this index publishes every ${L} s)`);
+      this.log(`  skipped: the index publishes every ${L} s, so the next hour's trades would not be an index value before the report`);
+      return;
+    }
+    const exchange = this.core.read('CapacityExchange');
+    const seller = this.acct(plan.seller);
+    const asSeller = this.core.as('CapacityExchange', seller.account);
+
+    // the seller keeps `plan.collateral` posted (nothing of its own is open after step 2)
+    const [deposited] = await exchange.read.collateralOf([seller.address]);
+    if (deposited > plan.collateral) {
+      await this.core.tx(`${seller.name} withdraws ${money(deposited - plan.collateral)} collateral`, () => asSeller.write.withdrawCollateral([deposited - plan.collateral]));
+    } else if (deposited < plan.collateral) {
+      await this.core.tx(`${seller.name} posts ${money(plan.collateral - deposited)} collateral`, () => asSeller.write.depositCollateral([plan.collateral - deposited]));
+    }
+    this.log(`  ${seller.name} keeps ${money(plan.collateral)} collateral posted`);
+
+    // its hour and the next one
+    const now = await this.now();
+    let start = (now / HOUR + 1n) * HOUR;
+    if (start < now + LISTING_LEAD.local) start += HOUR;
+    const sold = await this.series(m, DeliveryWindow.H, start, start + HOUR);
+    const next = await this.series(m, DeliveryWindow.H, start + HOUR, start + 2n * HOUR);
+    const reference = await exchange.read.referencePrice([m.key]);
+    const lots = plan.sales.reduce((s, x) => s + x.lots, 0n);
+    const askId = await this.ask(plan.seller, sold, plan.price, lots);
+    for (const s of plan.sales) await this.buy(s.buyer, askId, s.lots);
+    const position = await exchange.read.positionOf([sold, seller.address]);
+    this.log(
+      `  ${seller.name} sold ${lots} lots of series ${sold} at ${price(plan.price)} (reference ${price(reference)}): ${money(position.notional)}, ` +
+        `default exposure ${money(await exchange.read.exposureOf([seller.address]))}`,
+    );
+
+    // while it delivers, the next hour trades higher, in the next index period (simulated activity)
+    const marketAt = (now / L + 1n) * L + 60n;
+    await this.warp(marketAt);
+    const askIds = new Map<number, bigint>();
+    for (const a of plan.moved.asks) askIds.set(a.seller, await this.ask(a.seller, next, a.price, a.lots));
+    for (const t of plan.moved.trades) await this.buy(t.buyer, askIds.get(t.seller)!, t.lots);
+
+    // the hour ends: the index publishes the move, the attestor reports, the seller is settled
+    const marketEnd = (marketAt / L + 1n) * L;
+    await this.warp((start + HOUR > marketEnd ? start + HOUR : marketEnd) + 60n);
+    await this.publishAll();
+    await this.broadcastAll();
+    const spot = (await this.core.read('ComputePriceIndex').read.latest([m.key])).value;
+    this.log(`  the next hour traded at ${price(plan.moved.level)} (${plan.moved.trades.length} fills, simulated): ${m.label} index value ${price(spot)}`);
+    await this.report(sold, seller.address, plan.deliveredBps);
+    await this.settleAll(sold, sold);
+    const settled = await exchange.read.positionOf([sold, seller.address]);
+    this.log(
+      `  ${seller.name}: ${settled.deliveredBps / 100}% delivered, imbalance ${money(settled.imbalance)} at ${price(spot)} ` +
+        `(collateral ${money(settled.collateralSlashed)}, AssuranceVault ${money(settled.vaultCovered)})`,
+    );
+    const token = this.core.read('CapacityToken');
+    for (const r of plan.redeemers) {
+      const a = this.acct(r);
+      const units = await token.read.balanceOf([a.address, sold]);
+      if (units === 0n) continue;
+      const before = await this.usdcOf(a.address);
+      await this.core.tx(`${a.name} redeems ${units} units of series ${sold}`, () => this.core.as('CapacityExchange', a.account).write.redeem([sold, units]));
+      this.log(`  ${a.name} redeemed ${units} units for ${money((await this.usdcOf(a.address)) - before)}`);
+    }
+
+    // the next hour ends: its sellers delivered in full (simulated)
+    await this.warp(start + 2n * HOUR + 60n);
+    await this.publishAll();
+    await this.broadcastAll();
+    const sellers = await exchange.read.sellersOf([next]);
+    for (const s of sellers) await this.report(next, s, 10_000);
+    await this.settleAll(next, next);
+    this.log(`  series ${next}: ${sellers.length} sellers reported at 100% (simulated) and settled`);
+    this.ran.push('2b assurance cover');
+  }
+
   // ── step 3 ──
 
   /** Commitment desk: the printed set (one SUFFICIENT slice point), then one slice per open state. */
@@ -818,7 +913,7 @@ class Seeder {
   async stepHistory(): Promise<void> {
     this.heading(`Step 4 · history: ${HISTORY_PERIODS} index periods of ${HISTORY_MARKETS.map((m) => m.label).join(', ')}`);
     const topped = await this.topUpCollateral();
-    if (topped > 0) this.log(`  collateral: ${topped} providers topped up after step 2`);
+    if (topped > 0) this.log(`  collateral: ${topped} providers topped up after steps 2 and 2b`);
     const index = this.core.read('ComputePriceIndex');
     const L = await index.read.periodLength();
     const P0 = (await this.now()) / L + 1n;
@@ -947,10 +1042,10 @@ class Seeder {
     let upcoming = 0;
     let activeOrders = 0;
     for (let id = 1n; id <= count; id++) {
-      const [book, series, active] = await Promise.all([exchange.read.seriesBook([id]), token.read.getSeries([id]), exchange.read.activeOrderIds([id])]);
+      const [book, series, active] = await Promise.all([exchange.read.seriesBook([id]), token.read.getSeries([id]), exchange.read.activeOrderCount([id])]);
       if (book.finalized) finalized++;
       if (series.start > now) upcoming++;
-      activeOrders += active.length;
+      activeOrders += Number(active);
     }
     const indexLines: IndexLine[] = [];
     for (const key of await index.read.keys()) {
@@ -1097,10 +1192,13 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
   } else {
     if (!opts.live) await seeder.enableTimeTravel();
     await seeder.step1();
-    if (!opts.live) await seeder.stepCompletedSeries();
+    if (!opts.live) {
+      await seeder.stepCompletedSeries();
+      await seeder.stepCoveredDefault();
+    }
     await seeder.stepDesk();
     if (!opts.live) await seeder.stepHistory();
-    else seeder.skipped.push('2 completed series and 4 history: local devnets only (time travel)');
+    else seeder.skipped.push('2 completed series, 2b assurance cover and 4 history: local devnets only (time travel)');
     await seeder.stepOpenMarket();
     const published = await seeder.publishAll();
     const broadcast = await seeder.broadcastAll();

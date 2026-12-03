@@ -2,8 +2,9 @@
  * On-chain provider actions of the node agent (SPEC §5.2): register in ProviderRegistry, deposit or
  * withdraw collateral, place primary asks, and read a status summary. Every write is simulated first
  * so a revert comes back as the contract's custom error, and the common mistakes (series already
- * started, price off the tick, below the minimum order, not eligible, not enough collateral) are
- * checked before anything is sent, with the fix in the message.
+ * started, price off the tick, below the minimum order, not eligible, no reference price or below its
+ * 70% floor, not enough collateral) are checked before anything is sent, with the fix in the message.
+ * Resting orders are read in pages (./orders.ts), never with the unbounded activeOrderIds.
  */
 import { createPublicClient, createWalletClient, decodeEventLog, http, type Address, type Hex, type LocalAccount, type PublicClient, type WalletClient, type Chain, type Transport, type Account } from 'viem';
 import {
@@ -13,7 +14,6 @@ import {
   abis,
   assertDeploymentLive,
   chainForDeployment,
-  collateralRequired,
   contractAddress,
   dataClassCode,
   encodeProviderMetadata,
@@ -23,9 +23,9 @@ import {
   formatUsd,
   gradeCode,
   isValidPrice,
+  keyLabel,
   minLots as minLotsOf,
   modelDigest,
-  notional as notionalOf,
   providerEntityId,
   regionCode,
   roundToTick,
@@ -36,6 +36,8 @@ import {
   type ExchangeParams,
 } from '@tne/sdk';
 import { readDeploymentDocument } from '../../shared/env.js';
+import { askCollateral, clearsPriceFloor, primaryPriceFloor } from './collateral.js';
+import { exchangePager, readActiveOrderIds } from './orders.js';
 
 /** Contracts the provider commands use. */
 export const NODE_CONTRACTS = ['USDC', 'ProviderRegistry', 'CapacityToken', 'CapacityExchange'] as const;
@@ -158,7 +160,7 @@ export async function withdrawCollateral(c: NodeChain, amount: bigint): Promise<
   const [deposited, required] = await c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'collateralOf', args: [c.account.address] });
   const free = deposited > required ? deposited - required : 0n;
   if (amount > free) {
-    throw new Error(`only ${formatUsd(free)} is free (deposited ${formatUsd(deposited)}, required ${formatUsd(required)} for open notional)`);
+    throw new Error(`only ${formatUsd(free)} is free (deposited ${formatUsd(deposited)}, required ${formatUsd(required)} for open notional and default exposure)`);
   }
   const action = 'CapacityExchange.withdrawCollateral';
   try {
@@ -176,8 +178,22 @@ export interface AskInput {
   readonly lots: bigint;
 }
 
-/** Places a primary ask after checking the conditions CapacityExchange.placeAsk enforces. */
-export async function placeAsk(c: NodeChain, input: AskInput): Promise<{ readonly hash: Hex; readonly orderId: bigint | undefined; readonly ticker: string; readonly notional: bigint }> {
+export interface PlacedAsk {
+  readonly hash: Hex;
+  readonly orderId: bigint | undefined;
+  readonly ticker: string;
+  readonly notional: bigint;
+  /** Default exposure the whole ask adds once filled, at the key's reference price now. */
+  readonly exposure: bigint;
+  /** Set when the deposit cannot back every lot of the ask: buyers' fills beyond it revert until a top-up. */
+  readonly warning?: string;
+}
+
+/**
+ * Places a primary ask after checking the conditions CapacityExchange.placeAsk enforces (and, as a
+ * warning, whether the deposit also backs the default exposure of every fill a buyer can make).
+ */
+export async function placeAsk(c: NodeChain, input: AskInput): Promise<PlacedAsk> {
   const token = addr(c, 'CapacityToken');
   const exchange = addr(c, 'CapacityExchange');
   const registry = addr(c, 'ProviderRegistry');
@@ -205,19 +221,38 @@ export async function placeAsk(c: NodeChain, input: AskInput): Promise<{ readonl
         `a series needs status Qualified or Deranked, grade ≤ ${gradeCode(s.grade)}, region ${regionCode(s.region)}, data class ≥ ${dataClassCode(s.dataClass)}`,
     );
   }
-  const notional = notionalOf(input.price, input.lots, s.lotDTok);
-  const [[deposited, , openNotional], params, provider] = await Promise.all([
+  const key = keyLabel(s.grade, s.region, s.dataClass);
+  const [[deposited, , openNotional], openExposure, params, provider, reference] = await Promise.all([
     c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'collateralOf', args: [c.account.address] }),
+    c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'exposureOf', args: [c.account.address] }),
     c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'params' }),
     c.publicClient.readContract({ address: registry, abi: abis.ProviderRegistry, functionName: 'getProvider', args: [c.account.address] }),
+    c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'referencePrice', args: [s.indexKey] }),
   ]);
-  const needed = collateralRequired(openNotional + notional, provider.kind, params as ExchangeParams);
-  if (deposited < needed) {
+  if (reference === 0n) {
+    throw new Error(`${key} has no reference price yet (no index value and none set by governance): the exchange refuses primary asks on it until it has one`);
+  }
+  if (!clearsPriceFloor(input.price, reference)) {
     throw new Error(
-      `collateral: ${formatUsd(deposited)} deposited, ${formatUsd(needed)} required with this ask (notional ${formatUsd(notional)}); ` +
-        `run \`tne-node collateral deposit ${formatDecimal(((needed - deposited + 9_999n) / 10_000n) * 10_000n, { dp: 2, grouping: false })}\``,
+      `price ${formatPrice(input.price)} is below 70% of the ${key} reference price ${formatPrice(reference)}; the lowest primary price is ${formatPrice(primaryPriceFloor(reference, s.tick))}`,
     );
   }
+  const a = askCollateral({ deposited, openNotional, openExposure, kind: provider.kind, params: params as ExchangeParams, price: input.price, lots: input.lots, lotDTok: s.lotDTok, reference });
+  const notional = a.notional;
+  const depositHint = (needed: bigint): string => `tne-node collateral deposit ${formatDecimal(((needed - deposited + 9_999n) / 10_000n) * 10_000n, { dp: 2, grouping: false })}`;
+  if (deposited < a.requiredToPlace) {
+    const held = openExposure > 0n ? `, open default exposure ${formatUsd(openExposure)}` : '';
+    throw new Error(
+      `collateral: ${formatUsd(deposited)} deposited, ${formatUsd(a.requiredToPlace)} required with this ask (notional ${formatUsd(notional)}${held}); ` +
+        `run \`${depositHint(a.requiredToPlace)}\``,
+    );
+  }
+  const warning =
+    a.fillableLots < input.lots
+      ? `buyers can fill ${a.fillableLots} of its ${input.lots} lots until you deposit ${formatUsd(a.requiredToFill - deposited)} more: ` +
+        `each fill adds its default exposure to your requirement (${formatUsd(a.exposure)} for the whole ask at the reference price ${formatPrice(reference)}); ` +
+        `run \`${depositHint(a.requiredToFill)}\``
+      : undefined;
   const action = `CapacityExchange.placeAsk(${input.seriesId})`;
   try {
     const { request } = await c.publicClient.simulateContract({
@@ -240,7 +275,7 @@ export async function placeAsk(c: NodeChain, input: AskInput): Promise<{ readonl
         // another event
       }
     }
-    return { hash, orderId, ticker, notional };
+    return { hash, orderId, ticker, notional, exposure: a.exposure, ...(warning ? { warning } : {}) };
   } catch (error) {
     throw toTxError(error, action);
   }
@@ -263,7 +298,8 @@ export interface ProviderStatusReport {
   readonly usdcBalance: bigint;
   readonly usdcSymbol: string;
   readonly registry: { readonly status: string; readonly description: string; readonly metadataURI: string; readonly modelDigest: Hex; readonly entityId: Hex };
-  readonly collateral: { readonly deposited: bigint; readonly required: bigint; readonly openNotional: bigint };
+  /** collateralOf, and exposureOf: the default exposure of unsettled primary fills (part of `required`). */
+  readonly collateral: { readonly deposited: bigint; readonly required: bigint; readonly openNotional: bigint; readonly exposure: bigint };
   readonly openAsks: readonly { readonly orderId: bigint; readonly seriesId: bigint; readonly ticker: string; readonly price: bigint; readonly lots: bigint; readonly remaining: bigint }[];
   readonly positions: readonly {
     readonly seriesId: bigint;
@@ -284,15 +320,17 @@ export async function providerStatus(c: NodeChain): Promise<ProviderStatusReport
   const exchange = addr(c, 'CapacityExchange');
   const registry = addr(c, 'ProviderRegistry');
   const usdc = addr(c, 'USDC');
-  const [now, nativeBalance, usdcBalance, usdcSymbol, provider, collateral, count] = await Promise.all([
+  const [now, nativeBalance, usdcBalance, usdcSymbol, provider, collateral, exposure, count] = await Promise.all([
     chainNow(c),
     c.publicClient.getBalance({ address: me }),
     c.publicClient.readContract({ address: usdc, abi: abis.MockUSDC, functionName: 'balanceOf', args: [me] }),
     c.publicClient.readContract({ address: usdc, abi: abis.MockUSDC, functionName: 'symbol' }),
     c.publicClient.readContract({ address: registry, abi: abis.ProviderRegistry, functionName: 'getProvider', args: [me] }),
     c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'collateralOf', args: [me] }),
+    c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'exposureOf', args: [me] }),
     c.publicClient.readContract({ address: token, abi: abis.CapacityToken, functionName: 'seriesCount' }),
   ]);
+  const pager = exchangePager(c.publicClient, exchange);
   const ids = Array.from({ length: Number(count) }, (_, i) => BigInt(i + 1));
   const series = await Promise.all(ids.map((id) => c.publicClient.readContract({ address: token, abi: abis.CapacityToken, functionName: 'getSeries', args: [id] })));
   const openAsks: ProviderStatusReport['openAsks'][number][] = [];
@@ -303,7 +341,7 @@ export async function providerStatus(c: NodeChain): Promise<ProviderStatusReport
       const ticker = seriesTicker(s);
       const [sellers, orderIds] = await Promise.all([
         c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'sellersOf', args: [id] }),
-        now < s.end ? c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'activeOrderIds', args: [id] }) : Promise.resolve([] as readonly bigint[]),
+        now < s.end ? readActiveOrderIds(pager, id) : Promise.resolve([] as readonly bigint[]),
       ]);
       if (sellers.some((x) => x.toLowerCase() === me.toLowerCase())) {
         const p = await c.publicClient.readContract({ address: exchange, abi: abis.CapacityExchange, functionName: 'positionOf', args: [id, me] });
@@ -336,7 +374,7 @@ export async function providerStatus(c: NodeChain): Promise<ProviderStatusReport
       modelDigest: provider.modelDigest,
       entityId: provider.entityId,
     },
-    collateral: { deposited: collateral[0], required: collateral[1], openNotional: collateral[2] },
+    collateral: { deposited: collateral[0], required: collateral[1], openNotional: collateral[2], exposure },
     openAsks,
     positions,
   };

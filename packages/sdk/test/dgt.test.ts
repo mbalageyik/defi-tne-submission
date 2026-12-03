@@ -46,6 +46,7 @@ import {
   deskFees,
   deskSettlement,
   dgtIndexKeys,
+  fillExposure,
   gradeCode,
   hasIndexFlag,
   indexKey,
@@ -397,11 +398,55 @@ describe('fees and trade cash legs', () => {
   });
 
   it('collateralRequired: percentage of open notional with a per-kind minimum', () => {
-    assert.equal(collateralRequired(0n, ProviderKind.Local), 0n);
-    assert.equal(collateralRequired(1_800_000n, ProviderKind.Local), 25_000_000n);
-    assert.equal(collateralRequired(1_296_000_000n, ProviderKind.Local), 259_200_000n);
-    assert.equal(collateralRequired(1_296_000_000n, ProviderKind.DataCenter), 5_000_000_000n);
-    assert.equal(collateralRequired(100_000_000_000n, ProviderKind.DataCenter), 10_000_000_000n);
+    assert.equal(collateralRequired(0n, 0n, ProviderKind.Local), 0n);
+    assert.equal(collateralRequired(1_800_000n, 0n, ProviderKind.Local), 25_000_000n);
+    assert.equal(collateralRequired(1_296_000_000n, 0n, ProviderKind.Local), 259_200_000n);
+    assert.equal(collateralRequired(1_296_000_000n, 0n, ProviderKind.DataCenter), 5_000_000_000n);
+    assert.equal(collateralRequired(100_000_000_000n, 0n, ProviderKind.DataCenter), 10_000_000_000n);
+  });
+
+  it('collateralRequired: the open default exposure is the third term', () => {
+    // 500 H lots of G4 at the $0.62 reference: exposure $75.0003 beats 20% of $186 and the $25 minimum
+    assert.equal(collateralRequired(186_000_000n, 75_000_300n, ProviderKind.Local), 75_000_300n);
+    // below the other two terms it changes nothing
+    assert.equal(collateralRequired(186_000_000n, 30_000_000n, ProviderKind.Local), 37_200_000n);
+    assert.equal(collateralRequired(1_800_000n, 150_001n, ProviderKind.Local), 25_000_000n);
+    assert.equal(collateralRequired(15_000_000n, 2_205_006n, ProviderKind.DataCenter), 5_000_000_000n);
+    assert.equal(collateralRequired(15_000_000n, 6_000_000_000n, ProviderKind.DataCenter), 6_000_000_000n);
+    // without open notional nothing is required (the exchange never holds exposure without it)
+    assert.equal(collateralRequired(0n, 75_000_300n, ProviderKind.Local), 0n);
+    // the rate term is floored like DGT.bps
+    const p = { ...DEFAULT_EXCHANGE_PARAMS, collateralBpsLocal: 2_001 };
+    assert.equal(collateralRequired(125_161_800n, 0n, ProviderKind.Local, p), 25_044_876n);
+  });
+
+  it('collateralRequired refuses a kind the registry does not have', () => {
+    assert.throws(() => collateralRequired(1n, 0n, 2), RangeError);
+    // the pre-exposure argument order fails loudly instead of reading the params as the kind
+    const stale = collateralRequired as unknown as (o: bigint, k: number, p: unknown) => bigint;
+    assert.throws(() => stale(1_800_000n, ProviderKind.Local, DEFAULT_EXCHANGE_PARAMS), RangeError);
+  });
+
+  it('fillExposure: ⌈lots × lotDTok × (max(0, R − P) + max(α·R, A_floor) + 1) / 1e6⌉ at the fill’s reference', () => {
+    // A_floor binds (15% × $0.62 < $0.25); one H lot = 600,000 dTok → 150,000.6 rounds up
+    assert.equal(fillExposure(1n, 600_000n, 620_000n, 620_000n), 150_001n);
+    assert.equal(fillExposure(500n, 600_000n, 620_000n, 620_000n), 75_000_300n);
+    // a price under the reference adds R − P: ($0.186 + $0.25) × 4.2M dTok = 1,831,204.2 → 1,831,205
+    assert.equal(fillExposure(7n, 600_000n, 434_000n, 620_000n), 1_831_205n);
+    // alpha binds above $1.667: 15% × $2.45 = $0.3675; a price above R adds nothing
+    assert.equal(fillExposure(10n, 600_000n, 2_500_000n, 2_450_000n), 2_205_006n);
+    assert.equal(fillExposure(1n, 14_400_000n, 2_450_000n, 2_450_000n), 5_292_015n);
+    assert.equal(fillExposure(0n, 600_000n, 620_000n, 620_000n), 0n);
+    // each fill rounds up on its own: 1 + 2 lots expose one unit more than 3 lots in one fill
+    const split = fillExposure(1n, 600_000n, 620_000n, 620_000n) + fillExposure(2n, 600_000n, 620_000n, 620_000n);
+    assert.equal(split, 450_003n);
+    assert.equal(fillExposure(3n, 600_000n, 620_000n, 620_000n), 450_002n);
+    // the parameters in force
+    assert.equal(fillExposure(1n, 600_000n, 620_000n, 620_000n, { adderAlphaBps: 5_000, adderFloor: 0n }), 186_001n);
+  });
+
+  it('fillExposure refuses a key without a reference price (NoReferencePrice)', () => {
+    assert.throws(() => fillExposure(1n, 600_000n, 620_000n, 0n), /NoReferencePrice/);
   });
 
   it('default parameters are the SPEC §3 rulebook and frozen', () => {

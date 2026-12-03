@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Address } from 'viem';
 import { devAccount } from '@tne/sdk';
-import { localAccounts, localKey, localProviders, sellingProviders, type LocalProvider, type MarketReader, type ProviderRecord, type RestingOrder, type SeriesWindow } from '../lib/providers.js';
+import { activeOrderIds, localAccounts, localKey, localProviders, ORDER_PAGE_SIZE, sellingProviders, type LocalProvider, type MarketReader, type OrderPager, type ProviderRecord, type RestingOrder, type SeriesWindow } from '../lib/providers.js';
 
 const STRANGER = '0x00000000000000000000000000000000000000aa' as Address;
 const at = (index: number): Address => devAccount(index).address;
@@ -102,5 +102,44 @@ describe('sellingProviders', () => {
     );
     assert.deepEqual(await sellingProviders(reader(now, [], {}, {}), candidates), []);
     assert.deepEqual(await sellingProviders(r, []), []);
+  });
+});
+
+describe('activeOrderIds (paged, security review C8)', () => {
+  /** CapacityExchange's bounded views over `ids`, recording every call. */
+  const pager = (ids: readonly bigint[]): OrderPager & { readonly calls: string[] } => {
+    const calls: string[] = [];
+    return {
+      calls,
+      count: async (id) => {
+        calls.push(`count(${id})`);
+        return BigInt(ids.length);
+      },
+      page: async (id, offset, limit) => {
+        calls.push(`page(${id},${offset},${limit})`);
+        return offset >= BigInt(ids.length) ? [] : ids.slice(Number(offset), Number(offset + limit));
+      },
+    };
+  };
+  const range = (n: number): bigint[] => Array.from({ length: n }, (_, i) => BigInt(i + 1));
+
+  it('reads the count, then pages of at most the page size, never the unbounded activeOrderIds', async () => {
+    const p = pager(range(5));
+    assert.deepEqual(await activeOrderIds(p, 9n, 2n), range(5));
+    assert.deepEqual(p.calls, ['count(9)', 'page(9,0,2)', 'page(9,2,2)', 'page(9,4,2)']);
+    const big = pager(range(201));
+    assert.equal(ORDER_PAGE_SIZE, 100n);
+    assert.equal((await activeOrderIds(big, 1n)).length, 201);
+    assert.deepEqual(big.calls, ['count(1)', 'page(1,0,100)', 'page(1,100,100)', 'page(1,200,100)']);
+  });
+
+  it('an empty book is one call, and an id moved between page reads comes once', async () => {
+    const empty = pager([]);
+    assert.deepEqual(await activeOrderIds(empty, 2n), []);
+    assert.deepEqual(empty.calls, ['count(2)']);
+    // the second page read first ([3, 4]), then a fill swap-removed order 1 and moved id 4 into its slot
+    const moved: OrderPager = { count: async () => 4n, page: async (_id, offset) => (offset === 0n ? [4n, 2n] : [3n, 4n]) };
+    assert.deepEqual(await activeOrderIds(moved, 1n, 2n), [4n, 2n, 3n]);
+    await assert.rejects(activeOrderIds(empty, 1n, 0n), RangeError);
   });
 });

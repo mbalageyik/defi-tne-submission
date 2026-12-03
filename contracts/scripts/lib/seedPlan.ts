@@ -374,6 +374,68 @@ export const COMPLETED_SERIES: CompletedSeriesPlan = {
   redeemers: [IDX.atlas, IDX.kuzey],
 };
 
+// ── Step 2b: the Assurance Fund pays (the market moves after a sale) ────────────────────
+
+export interface CoveredDefaultPlan {
+  readonly market: MarketKey;
+  /** The seller that fails to deliver, and the collateral it keeps posted for this sale (it withdraws the rest). */
+  readonly seller: number;
+  readonly collateral: bigint;
+  /** Its primary ask, at the key's reference price (no index value yet: the governance value), and its buyers. */
+  readonly price: bigint;
+  readonly sales: readonly { readonly buyer: number; readonly lots: bigint }[];
+  /** Delivery outcome reported by the attestor (simulated in the demo). */
+  readonly deliveredBps: number;
+  /**
+   * The next hour of the key, traded while the seller's hour delivers (simulated activity): one ask per
+   * seller and the fills of a SUFFICIENT index period (5 buyers at 20% each, 4 sellers at no more than 30%,
+   * 6 pairs), whose VWAP `level` becomes the key's first index value and so the spot of the seller's report.
+   */
+  readonly moved: { readonly level: bigint; readonly asks: readonly HistoryAsk[]; readonly trades: readonly HistoryTrade[] };
+  /** Buyers that redeem their units once the series is final (the others keep theirs redeemable). */
+  readonly redeemers: readonly number[];
+}
+
+/**
+ * SPEC §9 step 2b (local devnets): Ostrava sells 250 hourly lots of DGT.G3.EUW.D1 at the $1.15 reference
+ * price ($172.50; default exposure $37.50015, held by the $40 it keeps posted); the next hour trades at
+ * $1.38 (+20%), the key's first index value; Ostrava delivers nothing, so the imbalance at the $1.38 spot is
+ * 150,000,000 dTok × (($1.38 − $1.15) + max(15% × $1.38, $0.25)) = $72.00: its $40.00 collateral pays first
+ * and the AssuranceVault the $32.00 the spot moved above the fill's reference. The buyer pool, $172.50 +
+ * $40.00 + $32.00 = $244.50, redeems at $0.978 a unit: Pinecrest's 150 units for $146.70; Orbita's 100 stay
+ * redeemable.
+ */
+export const COVERED_DEFAULT: CoveredDefaultPlan = {
+  market: G3_EUW_D1,
+  seller: IDX.ostrava,
+  collateral: usd(40),
+  price: 1_150_000n,
+  sales: [
+    { buyer: IDX.pinecrest, lots: 150n },
+    { buyer: IDX.orbita, lots: 100n },
+  ],
+  deliveredBps: 0,
+  moved: {
+    level: 1_380_000n,
+    // VWAP exactly $1.380: 12 lots at the level, 4 a tick above and 4 a tick below
+    asks: [
+      { seller: IDX.brightwater, price: 1_380_000n, lots: 6n },
+      { seller: IDX.kestrel, price: 1_380_000n, lots: 6n },
+      { seller: IDX.nordlys, price: 1_381_000n, lots: 4n },
+      { seller: IDX.calder, price: 1_379_000n, lots: 4n },
+    ],
+    trades: [
+      { buyer: IDX.atlas, seller: IDX.brightwater, lots: 4n },
+      { buyer: IDX.meridian, seller: IDX.kestrel, lots: 4n },
+      { buyer: IDX.indie, seller: IDX.nordlys, lots: 4n },
+      { buyer: IDX.kuzey, seller: IDX.calder, lots: 4n },
+      { buyer: IDX.fjord, seller: IDX.brightwater, lots: 2n },
+      { buyer: IDX.fjord, seller: IDX.kestrel, lots: 2n },
+    ],
+  },
+  redeemers: [IDX.pinecrest],
+};
+
 // ── Step 5: open market ─────────────────────────────────────────────────────────────────
 
 export interface OpenMarket extends MarketKey {

@@ -158,7 +158,7 @@ function collateralReason(env: TicketEnv, account: TicketAccount, added: bigint,
   const kind = account.provider?.kind ?? 0;
   const after =
     exposure === undefined
-      ? collateralRequired(account.collateral.openNotional + added, kind, env.params)
+      ? collateralRequired(account.collateral.openNotional + added, account.collateral.exposure ?? 0n, kind, env.params)
       : requiredAfter({ openNotional: account.collateral.openNotional, exposure: account.collateral.exposure ?? 0n }, kind, env.params, added, exposure);
   if (account.collateral.deposited < after) {
     const why = exposure !== undefined && exposure > 0n ? ` (this sale adds ${moneyText(exposure)} of default exposure)` : '';

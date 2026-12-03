@@ -346,16 +346,20 @@ are marked done. None is a high or critical finding.
   (`lib/activity.ts`, `lib/activityRunner.ts`) tops collateral up for the default exposure of the fills it plans,
   keeps prices above 70% of the exchange's reference price and inside the drift band, and skips a key without a
   reference price; the seed's simulated attestor no longer uses the last print (S1).
-- **Web app and SDK**: still open: the SDK's `collateralRequired` (`packages/sdk/src/dgt.ts`) has no exposure
-  term (C1, C5); the web app adds it in `apps/web/src/lib/collateral.ts`. Done in the web app: a Request exit step
+- **Web app and SDK**: done: the SDK's `collateralRequired` (`packages/sdk/src/dgt.ts`) has the exposure term and
+  `fillExposure` sizes a fill as the exchange does, checked against the contract by `SdkParity.t.sol` and
+  `packages/sdk/test/parity.test.ts`; the web app's trade ticket uses it (C1, C5). Done in the web app: a Request exit step
   and the exit window on the Assurance page (C3, C18, C21); the desk's "Back out of the match (bond to buyer)" calls
   `withdrawAfterMatch` (C9); `claimable(account)` with a Claim action (C10); the C12 checks and the 180-day
   `transferBy` cap in the match planner and listing form; the stolen-inventory minimum ask from the desk's floor
   parameters (C13); slices and active orders read in pages (C8, C14); the exposure term where the ticket and the
   Provide page compute required collateral (C1, C5); version 2 API keys bound to the chain and gateway, with
   revocation (S8).
-- **Services and scripts**: page active orders in `services/node/src/chain.ts` and `scripts/lib/providers.ts`
-  (C8). Done: the Fuji keeper co-signs a report only when its spot follows the S1 rule: an index spot must be one
+- **Services and scripts**: done: the node agent (`services/node/src/orders.ts`) and the provider scan
+  (`scripts/lib/providers.ts`) read active orders in pages (C8), and `tne-node ask` runs the exchange's collateral
+  test, open exposure included, before it places an ask. Still unpaged, on demo books only: the market-activity
+  runner (`contracts/scripts/lib/activityRunner.ts`) and the web app's e2e helpers. Done: the Fuji keeper
+  co-signs a report only when its spot follows the S1 rule: an index spot must be one
   of the key's 48 newest published values, a VWAP spot the seller's position VWAP (whether the key had an index
   value at the moment the gateway priced the report cannot be read from the chain).
 - **Documentation**: done: `docs/SPEC.md` §3, §4.1, §4.3–§4.6 and §9 describe the reviewed contracts and the

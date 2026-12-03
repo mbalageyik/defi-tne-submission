@@ -95,7 +95,5 @@ export function fillableLots(
 
 /** The requirement after a primary sale of `notional` with `exposure` added (the collateral test of placeAsk and sell). */
 export function requiredAfter(collateral: Pick<SellerCollateral, 'openNotional' | 'exposure'>, kind: number, params: ExchangeParams, notional: bigint, exposure: bigint): bigint {
-  const byRate = collateralRequired(collateral.openNotional + notional, kind, params);
-  const exposed = collateral.exposure + exposure;
-  return byRate > exposed ? byRate : exposed;
+  return collateralRequired(collateral.openNotional + notional, collateral.exposure + exposure, kind, params);
 }

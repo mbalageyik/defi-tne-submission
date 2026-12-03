@@ -1,7 +1,8 @@
 /**
  * Parity with Solidity. contracts/test/SdkParity.t.sol asserts the same literals against DGT.sol,
- * Roles.sol, IndexFlags and first-principles EIP-712 digests, so a change on either side that the
- * other does not follow fails one of the two suites. Keys come from the public Hardhat test mnemonic.
+ * Roles.sol, IndexFlags, first-principles EIP-712 digests and the deployed CapacityExchange's collateral
+ * rule (collateralOf, exposureOf in SdkParityCollateralTest), so a change on either side that the other
+ * does not follow fails one of the two suites. Keys come from the public Hardhat test mnemonic.
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
@@ -10,6 +11,7 @@ import { mnemonicToAccount } from 'viem/accounts';
 import {
   BPS,
   CONSENT_TYPEHASH,
+  DEFAULT_EXCHANGE_PARAMS,
   DELIVERY_REPORT_TYPEHASH,
   DataClass,
   DeliveryWindow,
@@ -19,16 +21,19 @@ import {
   IndexFlag,
   LOT_DTPM,
   PRICE_SCALE,
+  ProviderKind,
   REGION_COUNT,
   Region,
   Roles,
   bps,
   checkWindowLength,
+  collateralRequired,
   commitmentDeskDomain,
   consentDigest,
   deliveryOracleDomain,
   deliveryReportDigest,
   executionDigest,
+  fillExposure,
   imbalance,
   indexKey,
   instrumentId,
@@ -130,6 +135,77 @@ describe('parity: lot math', () => {
   it('ticks and per-order minimums', () => {
     assert.deepEqual([1, 2, 3, 4].map(tick), [5_000n, 5_000n, 1_000n, 1_000n]);
     assert.deepEqual([0, 1, 2, 3, 4].map(minLots), [1, 10, 5, 1, 1]);
+  });
+});
+
+describe('parity: collateral (CapacityExchange collateralOf / exposureOf)', () => {
+  // SdkParityCollateralTest runs these sequences on the real exchange and asserts the same figures.
+  const H = 600_000n; // one H lot in dTok
+  const R_G4 = 620_000n;
+  const R_G2 = 2_450_000n;
+
+  /** A seller's open totals as the exchange books them: notional at placeAsk, exposure at each fill. */
+  const book = () => {
+    let filled = 0n; // notional of unsettled positions
+    let resting = 0n; // notional of resting primary asks
+    let exposure = 0n;
+    const required = (kind: number) => collateralRequired(filled + resting, exposure, kind);
+    return {
+      fill(price: bigint, lots: bigint, reference: bigint): void {
+        filled += notional(price, lots, H);
+        exposure += fillExposure(lots, H, price, reference);
+      },
+      rest(price: bigint, lots: bigint): void {
+        resting += notional(price, lots, H);
+      },
+      /** Settlement releases the positions' notional and exposure (the resting asks stay until cancelled). */
+      settle(): void {
+        filled = 0n;
+        exposure = 0n;
+      },
+      cancel(): void {
+        resting = 0n;
+      },
+      /** [required, open notional, open exposure], as collateralOf and exposureOf report them. */
+      state(kind: number): [bigint, bigint, bigint] {
+        return [required(kind), filled + resting, exposure];
+      },
+    };
+  };
+
+  it('Local G4 seller: four fills, each rounded up on its own, then the exposure term binds', () => {
+    const s = book();
+    const local = ProviderKind.Local;
+    assert.deepEqual(s.state(local), [0n, 0n, 0n]);
+    s.fill(R_G4, 1n, R_G4); // ⌈150,000.6⌉
+    assert.deepEqual(s.state(local), [25_000_000n, 372_000n, 150_001n]);
+    s.fill(R_G4, 2n, R_G4); // ⌈300,001.2⌉ on its own
+    assert.deepEqual(s.state(local), [25_000_000n, 1_116_000n, 450_003n]);
+    s.fill(434_000n, 7n, R_G4); // at the 70% floor: (R − P) + A_floor = $0.436
+    assert.deepEqual(s.state(local), [25_000_000n, 2_938_800n, 2_281_208n]);
+    s.fill(R_G4, 157n, R_G4);
+    assert.deepEqual(s.state(local), [25_831_303n, 61_342_800n, 25_831_303n]);
+    s.rest(R_G4, 5n);
+    assert.deepEqual(s.state(local), [25_831_303n, 63_202_800n, 25_831_303n]);
+    s.settle();
+    assert.deepEqual(s.state(local), [25_000_000n, 1_860_000n, 0n]);
+    s.cancel();
+    assert.deepEqual(s.state(local), [0n, 0n, 0n]);
+  });
+
+  it('DataCenter G2 seller: the $5,000 minimum, then the 10% rate', () => {
+    const s = book();
+    s.fill(2_500_000n, 10n, R_G2); // a price above R adds nothing: 15% × $2.45 = $0.3675 binds
+    assert.deepEqual(s.state(ProviderKind.DataCenter), [5_000_000_000n, 15_000_000n, 2_205_006n]);
+    s.rest(R_G2, 40_000n);
+    assert.deepEqual(s.state(ProviderKind.DataCenter), [5_881_500_000n, 58_815_000_000n, 2_205_006n]);
+  });
+
+  it('the rate term is floored (a governance rate of 20.01%)', () => {
+    const params = { ...DEFAULT_EXCHANGE_PARAMS, collateralBpsLocal: 2_001 };
+    const open = notional(619_000n, 337n, H);
+    assert.equal(open, 125_161_800n);
+    assert.equal(collateralRequired(open, 0n, ProviderKind.Local, params), 25_044_876n);
   });
 });
 

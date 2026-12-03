@@ -130,7 +130,7 @@ _No public deployment recorded yet. Run the **Deploy to Fuji** GitHub Action (se
 | Price | USDC per million dTok |
 | Lot | 10,000 dTPM over the window (H lot at $3.00 = $1.80; 30-day lot = $1,296) |
 | Fees | Primary 6% buyer + 3% seller on delivered notional; resale 0.5% each side; 0.4% each side to the Assurance Fund |
-| Collateral | 20% local / 10% data-center of open notional; minimum $25 / $5,000 |
+| Collateral | the largest of 20% local / 10% data-center of open notional, the minimum $25 / $5,000, and the open default exposure (each fill: `lots × lotDTok × (max(0, R − P) + A) / 1e6` at the reference price R) |
 | Imbalance | `A = max(15% × P_spot, $0.25)`, `IP = max(0, P_spot − P_k) + A`, `Pay = S/1e6 × IP` |
 | Index sufficiency | n ≥ 5, pairs ≥ 3, pair ≤ 40%, seller ≤ 30%, buyer ≤ 20%; outlier hold ±30% |
 

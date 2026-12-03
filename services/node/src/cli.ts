@@ -226,6 +226,7 @@ async function cmdAsk(ctx: Context): Promise<void> {
   const chain = await chainOf(ctx, key);
   const r = await placeAsk(chain, { seriesId: BigInt(seriesText), price, lots: BigInt(lots!) });
   ctx.out(`Ask${r.orderId !== undefined ? ` #${r.orderId}` : ''} placed: ${lots} lots of ${r.ticker} at ${formatPrice(price)} (notional ${formatUsd(r.notional)}; tx ${r.hash})`);
+  if (r.warning) ctx.out(`Warning: ${r.warning}`);
 }
 
 async function cmdStatus(ctx: Context): Promise<void> {
@@ -241,7 +242,9 @@ async function cmdStatus(ctx: Context): Promise<void> {
   ctx.out(`Chain       ${s.chainId} ${s.network} · chain time ${formatIsoUtc(s.chainTime)}`);
   ctx.out(`Balances    ${formatEther(s.nativeBalance)} gas token · ${formatToken(s.usdcBalance, s.usdcSymbol)}`);
   ctx.out(`Registry    ${s.registry.description}${meta ? ` · "${meta.name}"` : ''}`);
-  ctx.out(`Collateral  deposited ${formatUsd(s.collateral.deposited)} · required ${formatUsd(s.collateral.required)} · open notional ${formatUsd(s.collateral.openNotional)}`);
+  ctx.out(
+    `Collateral  deposited ${formatUsd(s.collateral.deposited)} · required ${formatUsd(s.collateral.required)} · open notional ${formatUsd(s.collateral.openNotional)} · default exposure ${formatUsd(s.collateral.exposure)}`,
+  );
   if (s.openAsks.length === 0) ctx.out('Open asks   none');
   for (const [i, a] of s.openAsks.entries()) {
     ctx.out(`${i === 0 ? 'Open asks  ' : '           '} #${a.orderId} series ${a.seriesId} ${a.ticker} · ${a.remaining}/${a.lots} lots @ ${formatPrice(a.price)}`);

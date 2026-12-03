@@ -207,6 +207,19 @@ describe('primary price floor and default exposure (security review C1, C2, C5)'
     assert.equal(part.warning, 'Buyers can fill none of it until you deposit $0.55 more: each fill adds its default exposure to your requirement');
   });
 
+  it('counts the open default exposure at placement, as placeAsk does', () => {
+    // a local provider slashed on another series: $30 deposited, $40 still exposed on unsettled fills
+    const slashed = provider({
+      provider: { kind: ProviderKind.Local, status: ProviderStatus.Qualified, grade: 2, region: 1, dataClass: 2 },
+      collateral: { deposited: 30_000_000n, required: 40_000_000n, openNotional: 10_000_000n, exposure: 40_000_000n },
+    });
+    for (const d of [planPlaceAsk(withRef({ account: slashed }), PRICE, 1n, Source.Primary), planPlaceAsk(env({ account: slashed }), PRICE, 1n, Source.Primary)]) {
+      assert.equal(d.ok, false);
+      assert.equal(d.figures.collateralAfter, 40_000_000n);
+      assert.equal(d.reason, 'Collateral $30.00 is below the $40.00 required after this order; deposit more on Provide');
+    }
+  });
+
   it('refuses to buy an ask now below the floor, or more lots than its maker can cover', () => {
     const maker = { deposited: 10_000_000_000n, required: 5_000_000_000n, openNotional: 0n, exposure: 0n };
     const makers = new Map([[ADDR.brightwater.toLowerCase(), maker]]);

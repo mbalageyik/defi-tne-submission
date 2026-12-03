@@ -2,9 +2,12 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "./utils/Test.sol";
+import {ExchangeFixtures} from "./utils/Fixtures.sol";
 import {DGT} from "../contracts/libraries/DGT.sol";
 import {Roles} from "../contracts/libraries/Roles.sol";
 import {IndexFlags} from "../contracts/interfaces/IComputePriceIndex.sol";
+import {ExchangeParams} from "../contracts/interfaces/ICapacityExchange.sol";
+import {ProviderKind} from "../contracts/interfaces/IProviderRegistry.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 
 /// @notice External surface over DGT's internal functions so reverts can be observed.
@@ -293,5 +296,91 @@ contract SdkParityTest is Test {
         bytes memory sdkSignature =
             hex"6f70aa72247c219a7363e5e2153419e105a4a4068c301f6b8e2b5d9003184a005cb0282c1f0a3fbeee71a8721388e6e7943f216f3ace14e9484383061235d7b01b";
         assertEq(ECDSA.recover(digest, sdkSignature), AUTHORITY, "SDK execution signature recovers on-chain");
+    }
+}
+
+/// @title SdkParityCollateralTest — pins the collateral rule of the deployed CapacityExchange that @tne/sdk
+///        mirrors in `collateralRequired` and `fillExposure` (dgt.ts).
+/// @notice Runs the real exchange (collateralOf, exposureOf), not a copy of its formulas, so a change to
+///         `_requiredOf` or to the exposure `_newFill` adds fails here; packages/sdk/test/parity.test.ts asserts
+///         the same literals against the SDK. Rounding is part of the rule: each fill's exposure is rounded up
+///         on its own (a seller's open exposure is the sum of them), the rate term is floored.
+contract SdkParityCollateralTest is ExchangeFixtures {
+    uint64 internal constant R_G4 = 620_000; // $0.62 / M dTok
+    uint64 internal constant R_G2 = 2_450_000; // $2.45 / M dTok
+
+    address internal buyer;
+
+    function setUp() public override {
+        super.setUp();
+        buyer = makeAddr("parity buyer");
+        _setReference(DGT.indexKey(DGT.G4, DGT.EUW, DGT.D0), R_G4);
+        _setReference(DGT.indexKey(DGT.G2, DGT.EUW, DGT.D2), R_G2);
+    }
+
+    function _fill(address seller, uint256 seriesId, uint64 price, uint64 lots) internal {
+        _buy(buyer, _placeAsk(seller, seriesId, price, lots), lots);
+    }
+
+    function _assertCollateral(address seller, uint256 required, uint256 openNotional, uint256 exposure, string memory what)
+        internal
+        view
+    {
+        (, uint256 r, uint256 open) = exchange.collateralOf(seller);
+        assertEq(r, required, string.concat(what, ": required"));
+        assertEq(open, openNotional, string.concat(what, ": open notional"));
+        assertEq(exchange.exposureOf(seller), exposure, string.concat(what, ": open exposure"));
+    }
+
+    /// @dev Local G4 seller, A_floor binding: the exposure of four fills beats the $25 minimum and 20% of the
+    ///      notional; a resting ask adds notional only; settlement releases the exposure, a cancel the rest.
+    function test_collateral_localExposureTerm() public {
+        address seller = _newProvider("parity local G4", ProviderKind.Local, DGT.G4, DGT.EUW, DGT.D0);
+        uint256 h = _createSeries(DGT.G4, DGT.EUW, DGT.D0, DGT.W_H, _nextHour());
+        _depositCollateral(seller, 50 * USD);
+        _assertCollateral(seller, 0, 0, 0, "nothing open");
+
+        _fill(seller, h, R_G4, 1); // ⌈600,000 × 250,001 / 1e6⌉ = ⌈150,000.6⌉
+        _assertCollateral(seller, 25_000_000, 372_000, 150_001, "one lot");
+        _fill(seller, h, R_G4, 2); // ⌈300,001.2⌉, rounded on its own
+        _assertCollateral(seller, 25_000_000, 1_116_000, 450_003, "1 + 2 lots");
+        _fill(seller, h, 434_000, 7); // at the 70% floor: (R − P) + A_floor = $0.436; ⌈1,831,204.2⌉
+        _assertCollateral(seller, 25_000_000, 2_938_800, 2_281_208, "below the reference");
+        _fill(seller, h, R_G4, 157); // ⌈23,550,094.2⌉
+        _assertCollateral(seller, 25_831_303, 61_342_800, 25_831_303, "the exposure term binds");
+        uint256 resting = _placeAsk(seller, h, R_G4, 5);
+        _assertCollateral(seller, 25_831_303, 63_202_800, 25_831_303, "a resting ask adds notional only");
+
+        _warpToEnd(h);
+        _report(h, seller, 10_000, R_G4);
+        exchange.settleSeller(h, seller);
+        _assertCollateral(seller, 25_000_000, 1_860_000, 0, "settled: the resting ask is left");
+        vm.prank(seller);
+        exchange.cancel(resting);
+        _assertCollateral(seller, 0, 0, 0, "cancelled");
+    }
+
+    /// @dev DataCenter G2 seller, alpha binding (15% × $2.45 = $0.3675): the $5,000 minimum, then the 10% rate.
+    function test_collateral_dataCenterMinimumThenRate() public {
+        address seller = _newProvider("parity dc G2", ProviderKind.DataCenter, DGT.G2, DGT.EUW, DGT.D2);
+        uint256 h = _createSeries(DGT.G2, DGT.EUW, DGT.D2, DGT.W_H, _nextHour());
+        _depositCollateral(seller, 6_000 * USD);
+        _fill(seller, h, 2_500_000, 10); // a price above R adds nothing: 6,000,000 × $0.367501
+        _assertCollateral(seller, 5_000_000_000, 15_000_000, 2_205_006, "the minimum binds");
+        _placeAsk(seller, h, R_G2, 40_000); // $58,800 resting
+        _assertCollateral(seller, 5_881_500_000, 58_815_000_000, 2_205_006, "the rate binds");
+    }
+
+    /// @dev The rate term is DGT.bps of the open notional, floored (here at a governance rate of 20.01%).
+    function test_collateral_rateTermIsFloored() public {
+        ExchangeParams memory p = _defaultExchangeParams();
+        p.collateralBpsLocal = 2_001;
+        vm.prank(admin);
+        exchange.setParams(p);
+        address seller = _newProvider("parity local G4 rate", ProviderKind.Local, DGT.G4, DGT.EUW, DGT.D0);
+        uint256 h = _createSeries(DGT.G4, DGT.EUW, DGT.D0, DGT.W_H, _nextHour());
+        _depositCollateral(seller, 30 * USD);
+        _placeAsk(seller, h, 619_000, 337); // $125.1618 × 20.01% = $25.04487618
+        _assertCollateral(seller, 25_044_876, 125_161_800, 0, "floored");
     }
 }

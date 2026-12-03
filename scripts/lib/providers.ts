@@ -6,6 +6,9 @@
  * can lift). A seller with an open position and no node fails the gateway's availability probes and
  * settles as a shortfall, and a buyer of its units gets no answer from the gateway, so these are exactly
  * the providers that need one. Providers registered with other keys run their own node.
+ *
+ * Resting orders are read in pages (activeOrderCount, then activeOrderIdsPage; security review C8), so a
+ * series whose book is bloated with dust orders cannot push one read past the RPC's eth_call gas cap.
  */
 import { createPublicClient, getAddress, http, toHex, type Address, type Hex } from 'viem';
 import {
@@ -50,6 +53,30 @@ export interface RestingOrder {
   readonly source: number;
   readonly active: boolean;
   readonly remaining: bigint;
+}
+
+/** Ids read per activeOrderIdsPage call. */
+export const ORDER_PAGE_SIZE = 100n;
+
+/** CapacityExchange's bounded views of a series' resting orders. */
+export interface OrderPager {
+  /** activeOrderCount(seriesId). */
+  count(seriesId: bigint): Promise<bigint>;
+  /** activeOrderIdsPage(seriesId, offset, limit): at most `limit` ids from `offset`, empty past the end. */
+  page(seriesId: bigint, offset: bigint, limit: bigint): Promise<readonly bigint[]>;
+}
+
+/**
+ * Ids of the resting orders of `seriesId`, read in pages of `pageSize` (in parallel) after the count. A
+ * fill between two page reads can move an id into a page already read (the set is swap-removed), so each
+ * id is returned once; an order that left meanwhile may be missing or inactive when read.
+ */
+export async function activeOrderIds(pager: OrderPager, seriesId: bigint, pageSize: bigint = ORDER_PAGE_SIZE): Promise<bigint[]> {
+  if (pageSize <= 0n) throw new RangeError('pageSize must be positive');
+  const count = await pager.count(seriesId);
+  const pages = Number((count + pageSize - 1n) / pageSize);
+  const ids = await Promise.all(Array.from({ length: pages }, (_, i) => pager.page(seriesId, BigInt(i) * pageSize, pageSize)));
+  return [...new Set(ids.flat())];
 }
 
 /** The chain reads of a scan (a viem client in the stack, a fake in tests). */
@@ -117,6 +144,11 @@ export function rpcMarketReader(rpcUrl: string, deployment: Deployment): MarketR
   const token = contractAddress(deployment, 'CapacityToken');
   const exchange = contractAddress(deployment, 'CapacityExchange');
   const registry = contractAddress(deployment, 'ProviderRegistry');
+  const pager: OrderPager = {
+    count: (seriesId) => client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'activeOrderCount', args: [seriesId] }),
+    page: (seriesId, offset, limit) =>
+      client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'activeOrderIdsPage', args: [seriesId, offset, limit] }),
+  };
   return {
     async now() {
       return (await client.getBlock({ blockTag: 'latest' })).timestamp;
@@ -146,7 +178,7 @@ export function rpcMarketReader(rpcUrl: string, deployment: Deployment): MarketR
       return sellers.map((a) => getAddress(a));
     },
     async orders(seriesId) {
-      const ids = await client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'activeOrderIds', args: [seriesId] });
+      const ids = await activeOrderIds(pager, seriesId);
       return Promise.all(
         ids.map(async (id) => {
           const o = await client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'getOrder', args: [id] });
