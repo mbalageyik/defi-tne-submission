@@ -7,7 +7,10 @@
  *
  * Entitlement: the buyer must hold units of a series whose delivery window is active at chain time.
  * `X-TNE-Series` selects one; otherwise the series with the largest balance (ties: lowest id). Balances
- * of the active series are read with one `balanceOfBatch` and cached per buyer for 15 s.
+ * of the active series are read with one `balanceOfBatch` and cached per buyer for 15 s, which picks
+ * the series; the balance of the series a request draws on is then read afresh, so a unit that moved
+ * to another wallet stops entitling its previous holder at once (units are freely transferable, and
+ * a cached balance would let one unit entitle several wallets at the same time).
  */
 import { apiKeyFromAuthorization, formatIsoUtc, verifyApiKey } from '@tne/sdk';
 import type { Address } from 'viem';
@@ -97,13 +100,13 @@ export class Authenticator {
     return identity;
   }
 
-  /** Units the buyer holds in each series active at `now` (cached per buyer). */
-  async holdings(buyer: Address, now: bigint): Promise<Holding[]> {
+  /** Units the buyer holds in each series active at `now` (cached per buyer unless `fresh`). */
+  async holdings(buyer: Address, now: bigint, fresh = false): Promise<Holding[]> {
     const active = await this.market.activeSeries(now);
     const k = buyer.toLowerCase();
     let cached = this.holdingsCache.get(k);
     const missing = cached ? active.filter((e) => !cached!.balances.has(e.id.toString())) : active;
-    if (!cached || this.nowMs() - cached.atMs >= this.cacheMs || missing.length > 0) {
+    if (fresh || !cached || this.nowMs() - cached.atMs >= this.cacheMs || missing.length > 0) {
       const ids = active.map((e) => e.id);
       const balances = await this.chain.balancesOf(buyer, ids);
       cached = { atMs: this.nowMs(), balances: new Map(ids.map((id, i) => [id.toString(), balances[i] ?? 0n])) };
@@ -138,22 +141,45 @@ export class Authenticator {
           param: 'X-TNE-Series',
         });
       }
-      const holding = (await this.holdings(identity.buyer, now)).find((h) => h.entry.id === entry.id);
-      if (!holding) {
+      const lots = await this.currentLots(identity.buyer, entry.id);
+      if (lots === 0n) {
         throw new OpenAIError(403, `${identity.buyer} holds no units of series ${requested} (${entry.ticker})`, { code: 'no_units', param: 'X-TNE-Series' });
       }
-      return { ...identity, entry, lots: holding.lots, now };
+      return { ...identity, entry, lots, now };
     }
-    const holdings = await this.holdings(identity.buyer, now);
-    if (holdings.length === 0) {
-      throw new OpenAIError(
+    const noCapacity = (): OpenAIError =>
+      new OpenAIError(
         403,
         `${identity.buyer} holds no units of a series whose delivery window is active (chain time ${formatIsoUtc(now)}). Buy capacity on the Markets page, then use it during its window.`,
         { code: 'no_active_capacity' },
       );
+    const largest = (holdings: readonly Holding[]): Holding =>
+      holdings.reduce((a, b) => (b.lots > a.lots || (b.lots === a.lots && b.entry.id < a.entry.id) ? b : a));
+    const holdings = await this.holdings(identity.buyer, now);
+    if (holdings.length === 0) throw noCapacity();
+    const best = largest(holdings);
+    const lots = await this.currentLots(identity.buyer, best.entry.id);
+    if (lots > 0n) return { ...identity, entry: best.entry, lots, now };
+    // the cached balances were stale (units moved): read every active balance afresh
+    const fresh = await this.holdings(identity.buyer, now, true);
+    if (fresh.length === 0) throw noCapacity();
+    const next = largest(fresh);
+    return { ...identity, entry: next.entry, lots: next.lots, now };
+  }
+
+  /** The buyer's balance of one series read from the chain now (one balanceOf), also refreshing the cache. */
+  private async currentLots(buyer: Address, seriesId: bigint): Promise<bigint> {
+    let lots: bigint;
+    try {
+      [lots = 0n] = await this.chain.balancesOf(buyer, [seriesId]);
+    } catch (error) {
+      throw new OpenAIError(503, `chain RPC unavailable: ${error instanceof Error ? error.message : String(error)}`, {
+        code: 'chain_unavailable',
+        headers: { 'Retry-After': '5' },
+      });
     }
-    const best = holdings.reduce((a, b) => (b.lots > a.lots || (b.lots === a.lots && b.entry.id < a.entry.id) ? b : a));
-    return { ...identity, entry: best.entry, lots: best.lots, now };
+    this.holdingsCache.get(buyer.toLowerCase())?.balances.set(seriesId.toString(), lots);
+    return lots;
   }
 
   private pruneCache(): void {
