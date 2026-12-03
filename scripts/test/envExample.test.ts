@@ -7,8 +7,8 @@ import { REPO_ROOT } from '../lib/stack.js';
 /** Where configuration is read: the scripts, the contract scripts, the services, the web app and the SDK. */
 const SOURCES = ['scripts/lib', 'scripts/dev.ts', 'scripts/e2e.ts', 'contracts/scripts', 'contracts/hardhat.config.ts', 'services', 'apps/web/src', 'apps/web/vite.config.ts', 'apps/web/e2e', 'packages/sdk/src'];
 
-/** Read through the environment but not settings of this project: Node's own and the terminal's. */
-const NOT_PROJECT_SETTINGS = new Set(['NODE_PATH', 'FORCE_COLOR', 'PATH', 'HOME', 'CI']);
+/** Read through the environment but not settings of this project: Node's, the terminal's and Vite's built-in flags. */
+const NOT_PROJECT_SETTINGS = new Set(['NODE_PATH', 'FORCE_COLOR', 'PATH', 'HOME', 'CI', 'MODE', 'BASE_URL', 'PROD', 'DEV', 'SSR']);
 
 const PATTERNS = [
   // process.env.X, process.env['X'], env['X'], source['X']

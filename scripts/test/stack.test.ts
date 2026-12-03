@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { isPortFree } from '../lib/ports.js';
 import { groupAlive } from '../lib/proc.js';
 import { getJson, rpcChainId } from '../lib/ready.js';
-import { REPO_ROOT, STACK_CONTROLLED_ENV, StackError, childEnv, consoleEcho, loadDotEnv, readStackFile, stackAccounts, stackFilePath, start, takeLock, webEnv } from '../lib/stack.js';
+import { REPO_ROOT, STACK_CONTROLLED_ENV, StackError, assertSupportedPlatform, childEnv, consoleEcho, loadDotEnv, readStackFile, stackAccounts, stackFilePath, start, takeLock, webEnv } from '../lib/stack.js';
 
 const sha = (file: string): string => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -69,6 +69,14 @@ describe('loadDotEnv', () => {
       for (const k of keys) delete process.env[k];
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('assertSupportedPlatform', () => {
+  it('runs on Linux and macOS and points Windows to WSL', () => {
+    assertSupportedPlatform('linux');
+    assertSupportedPlatform('darwin');
+    assert.throws(() => assertSupportedPlatform('win32'), (e: unknown) => e instanceof StackError && /inside WSL/.test(e.message));
   });
 });
 

@@ -201,6 +201,8 @@ export const STACK_CONTROLLED_ENV = [
   'VITE_L1_RPC_URL',
   'VITE_GATEWAY_URL',
   'VITE_KEEPER_URL',
+  'VITE_SNAPSHOT_RECORD_RPC',
+  'VITE_SNAPSHOT_RECORD_HTTP',
 ] as const;
 
 /**
@@ -246,6 +248,13 @@ export function stackAccounts(): readonly StackAccount[] {
   return DEV_ACCOUNTS.map((a) => ({ index: a.index, role: a.role, name: a.name, address: devAccount(a.index).address }));
 }
 
+/** The stack runs every service in its own process group (POSIX): Linux and macOS, or WSL on Windows. */
+export function assertSupportedPlatform(platform: NodeJS.Platform = process.platform): void {
+  if (platform === 'win32') {
+    throw new StackError('the local stack runs on Linux and macOS (on Windows, inside WSL): it starts every service in its own process group');
+  }
+}
+
 // ── the lock: one stack per run directory ────────────────────────────────────────────────
 
 function pidAlive(pid: number): boolean {
@@ -284,6 +293,7 @@ interface Running {
 }
 
 export async function start(options: StackOptions): Promise<Stack> {
+  assertSupportedPlatform();
   const mode = options.mode ?? 'single';
   const multichain = mode === 'multichain-local';
   const dir = resolve(options.dir);
