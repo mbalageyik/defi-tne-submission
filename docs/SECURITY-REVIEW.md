@@ -6,20 +6,21 @@ mainnet deployment (`docs/BUSINESS.md` §6). The threat model (`docs/THREAT-MODE
 
 | | |
 |---|---|
-| Code this report describes | commit `7b4f5fb` (every fix below included) |
+| Code this report describes | commit `7b4f5fb` (every fix below included), plus the C21 fix (`baca081`) and the follow-ups marked done in section 9 |
 | Code reviewed | reviewers started from commits `47573c4`, `5b18c4b` and `eb7e061`; the contract, gateway, node agent and SDK files they read are identical at `35af7e7`, the last commit before the fixes (deploy and keeper scripts changed in between; the off-chain reviewer checked those changes for key handling) |
-| Fix commits | `ca68b35` `c1485e0` `4b8a88b` `dd6095c` `f8f51a8` `08db468` `7994023` `efabcae` `7f27c2c` `e864596` `550a676` `240d6d6` `7b4f5fb` |
+| Fix commits | `ca68b35` `c1485e0` `4b8a88b` `dd6095c` `f8f51a8` `08db468` `7994023` `efabcae` `7f27c2c` `e864596` `550a676` `240d6d6` `7b4f5fb`; C21: `baca081` |
 
 | Status | Critical | High | Medium | Low | Total |
 |---|---:|---:|---:|---:|---:|
-| Fixed, with a regression test | 3 | 2 | 8 | 13 | 26 |
+| Fixed, with a regression test | 3 | 2 | 9 | 13 | 27 |
 | Accepted risk | – | – | – | 2 | 2 |
-| Open | – | – | 1 | – | 1 |
+| Open | – | – | – | – | 0 |
 | **Total** | **3** | **2** | **9** | **15** | **29** |
 
 Five more findings were rejected after checking (section 4), and four information notes remain (section 5). No
-critical or high finding is open at `7b4f5fb`. The open finding, C21, was found while this report was written, in
-code added by the C3/C18 fix; it has not yet been through the skeptic check described in section 2.
+finding is open. C21 was found while this report was written, in code added by the C3/C18 fix, and fixed after
+`7b4f5fb` in `baca081`; it has not been through the skeptic check described in section 2, so its severity stays
+provisional.
 
 ## 1. Scope
 
@@ -55,16 +56,19 @@ What was not reviewed is listed in section 8.
    `InsufficientCollateral` on a deposit sized for the old rule). Off-chain, every test in
    `services/gateway/test/security.test.ts` and the rejection tests in `contracts/test/deployAll.security.test.ts`
    failed before their fixes. Exceptions: C8's tests call the new paged views, so they have no pre-fix run; C3 and
-   C15 share their fixes with C18 and C1 and were reproduced by the reviewers' proofs of concept.
-5. **Suites after the fixes**, rerun for this report in a clean copy of `7b4f5fb`:
+   C15 share their fixes with C18 and C1 and were reproduced by the reviewers' proofs of concept. C21's three tests
+   failed 3 of 3 on the vault of `7b4f5fb` and pass on `baca081`.
+5. **Suites after the fixes**, rerun for this report in a clean copy of `7b4f5fb`, and again after the C21 fix and
+   the follow-ups of section 9 (branch head `3a16f69` plus this document):
 
-| Suite | Result at `7b4f5fb` |
-|---|---|
-| Contracts, Solidity (`cd contracts && npx hardhat test solidity`) | 537 passing, 0 failing; includes the 43 tests in `contracts/test/SecurityRegressions*.t.sol` |
-| Contracts, node:test (`npx hardhat test nodejs`) | 24 passing, including the 4 in `deployAll.security.test.ts`. The suites "seed (SPEC §9) on a fresh deployment" and "multichain-local deployment and seed" stop in setup at seed step 2 with `InsufficientCollateral(60000000, 119275676)`: the demo seed's local provider posts $60 against the new default-exposure requirement of $119.28 (C1; section 9) |
-| Gateway (`services/gateway`) | 83 of 83, including the 19 in `test/security.test.ts` |
-| Node agent (`services/node`) | 40 of 40 |
-| SDK `apiKey` and `nodeProtocol` tests | 24 of 24 |
+| Suite | Result at `7b4f5fb` | After C21 and the follow-ups |
+|---|---|---|
+| Contracts, Solidity (`cd contracts && npx hardhat test solidity`) | 537 passing, 0 failing; includes the 43 tests in `contracts/test/SecurityRegressions*.t.sol` | 541 passing, 0 failing; 46 security regression tests (C21's 3 added); a fuzz sequence that released an index hold in its publication second is pinned as a test |
+| Contracts, node:test (`npx hardhat test nodejs`) | 24 passing, including the 4 in `deployAll.security.test.ts`. The suites "seed (SPEC §9) on a fresh deployment" and "multichain-local deployment and seed" stop in setup at seed step 2 with `InsufficientCollateral(60000000, 119275676)`: the demo seed's local provider posts $60 against the new default-exposure requirement of $119.28 (C1; section 9) | 34 passing, 0 failing: both seed suites run to the SPEC §9 end state, the simulator and the Fuji keeper activity included |
+| Gateway (`services/gateway`) | 83 of 83, including the 19 in `test/security.test.ts` | 83 of 83 |
+| Node agent (`services/node`) | 40 of 40 | not affected by these commits (no node agent or node protocol change) |
+| SDK `apiKey` and `nodeProtocol` tests | 24 of 24 | 24 of 24 (whole SDK suite 242 of 242) |
+| Keeper (`services/keeper`) | – | 127 of 127, including the market-activity rules on plain data |
 
 CapacityExchange's runtime bytecode is 23,952 bytes (limit 24,576).
 
@@ -103,7 +107,7 @@ reviewer's, confirmed or adjusted by the skeptic. The appendix lists every regre
 | C18 | Medium | LPs could withdraw between a final deficient report and `settleSeller`, leaving the claim to slower LPs and shrinking buyers' cover | `vault/AssuranceVault.sol` (`withdraw`, `redeem`) | Fixed | `test_F18_fastLpCannotEscapeAKnownClaim` and 2 more |
 | C19 | Low | A hold released in the same second as its broadcast never reached the C-Chain mirror | `index/ComputePriceIndex.sol` (`releaseHold`) | Fixed | `test_F19_releaseInTheBroadcastSecondIsRefusedAndOneSecondLaterPropagates` |
 | C20 | Low | One administrator key can drain the Fund, fabricate index prints and fabricate delivery reports | role administration, every contract | Accepted risk, hardened | `test_F20_capAbsoluteIsBounded`, `test_F20_unitsMintedOutsideATradeCannotDrawOnThePool` |
-| C21 | Medium (provisional) | Any account can cancel another LP's pending exit by sending it one share, so an LP can be kept from withdrawing for as long as the sender repeats it | `vault/AssuranceVault.sol` (`_update`) | Open | none yet (reproduced in a scratch test: 10 of 10 exit requests cancelled) |
+| C21 | Medium (provisional) | Any account could cancel another LP's pending exit by sending it one share, so an LP could be kept from withdrawing for as long as the sender repeated it | `vault/AssuranceVault.sol` (`_update`, `requestExit`, `maxRedeem`) | Fixed (`baca081`) | `test_F21_sharesSentToAnLpNeverCancelItsExit` and 2 more |
 
 ### 3.2 Gateway, node agent, SDK and deploy scripts
 
@@ -134,7 +138,8 @@ reviewer's, confirmed or adjusted by the skeptic. The appendix lists every regre
   were not built: they would change the one-id-per-series model of the SPEC.
 - **C3, C18.** Fund exits are two-step: `requestExit`, then `withdraw` or `redeem` inside [request + cooldown,
   request + cooldown + window) (defaults 1 day and 2 days; governance bounds 1 h – 30 d each). Outside the window
-  `maxWithdraw` and `maxRedeem` are 0. Receiving shares cancels the receiver's pending request (see C21).
+  `maxWithdraw` and `maxRedeem` are 0. Inside it they cover only the shares held at the request, less those that
+  left the account since, so shares received later wait a full cooldown under a request of their own (C21).
 - **C4.** Fixed at the root cause: the requirement includes the default exposure of unsettled positions, so after a
   failure report a seller can withdraw only down to an amount that pays the whole imbalance at R (before: the Fund
   paid $37.80; after: $0).
@@ -193,11 +198,15 @@ reviewer's, confirmed or adjusted by the skeptic. The appendix lists every regre
 - **S8.** Version 2 keys name the gateway origin and the chain in the signed text; version 1 keys are accepted only
   by a local-chain gateway without a public URL. Buyers revoke their keys with a signed message
   (`POST /v1/keys/revoke`); keys live at most 90 days; issue times in the future are refused.
-- **C21 (open).** Proposed fix: record the shares an exit request covers, lower that amount when shares leave the
-  account, and leave the request in place when shares arrive (instead of cancelling it). Until then, anyone holding a
-  few shares (a deposit of 0.000001 USDC mints about a million) can cancel any LP's request at the cost of gas, once
-  per request; an LP that does this to others and requested its own exit earlier can leave first while they stay
-  exposed to claims.
+- **C21.** Before the fix, shares arriving at an address cancelled its pending request, so anyone holding a few
+  shares (a deposit of 0.000001 USDC mints about a million) could cancel any LP's request at the cost of gas, once
+  per request (10 of 10 in the proof of concept), and an LP that did this to others after requesting its own exit
+  could leave first while they stayed exposed to claims. Now `requestExit` records the shares it covers (the
+  caller's balance, readable as `exitSharesOf`); every share that leaves the account (transfer, withdraw, redeem)
+  lowers that amount, and shares that arrive (deposit, mint, transfer) neither join nor cancel the request.
+  `maxRedeem` inside the window is the covered amount, so a window still lets out at most the shares held when it
+  was requested, and shares moved to an address that requested earlier still cannot leave through its window
+  (the C18 property, now `test_F18_windowClosesAndReceivedSharesWaitForANewRequest`). `ExitCancelled` is gone.
 
 ## 4. Rejected findings
 
@@ -324,17 +333,19 @@ The SettlementKeeper contract holds no funds and no roles.
 - Delivery measurement is probabilistic by design (T1, T2): the review checked that the gateway measures what it can
   observe, not that a provider runs the model it claims.
 
-## 9. Follow-ups open at this commit
+## 9. Follow-ups
 
-Changes the fixes require outside the reviewed code, and open review items. None is a high or critical finding.
+Changes the fixes require outside the reviewed code, and open review items, as listed at `7b4f5fb`; items done since
+are marked done. None is a high or critical finding.
 
-- **Contracts**: C21; an on-chain bound on the attested spot price (section 6).
-- **Demo seed and scripts** (`contracts/scripts`): raise the collateral of the seed's local provider (Lisbon
-  Homelab, $60 in `lib/seedPlan.ts`; its 33 D lots now need $119.28; a scratch run with $150 passed every seed step,
-  the simulator and the Fuji keeper activity); update the end-to-end assertions that the Fund covers part of its 40%
-  default (at spot = R the Fund now pays nothing); add the exposure term to `requiredCollateral` in
-  `lib/activity.ts`; drop the last-print branch from the seed's simulated attestor in `seed.ts` (S1); pass separate
-  registry and desk attestor keys in `deploy.ts` for non-local deploys (S7).
+- **Contracts**: an on-chain bound on the attested spot price (section 6). C21 is fixed (`baca081`).
+- **Demo seed and scripts** (`contracts/scripts`): still open: pass separate registry and desk attestor keys in
+  `deploy.ts` for non-local deploys (S7). Done: the seed's local providers post $150 (Lisbon Homelab's 33 D lots
+  need $119.28; Ostrava's open-market asks $112.80 if all are taken); the end-to-end assertions now expect
+  collateral to pay the 82% and 40% imbalances and the Fund to pay nothing; the market activity
+  (`lib/activity.ts`, `lib/activityRunner.ts`) tops collateral up for the default exposure of the fills it plans,
+  keeps prices above 70% of the exchange's reference price and inside the drift band, and skips a key without a
+  reference price; the seed's simulated attestor no longer uses the last print (S1).
 - **Web app and SDK**: a Request exit step and the exit window on the Assurance page (until then withdraw shows 0
   available; C3, C18); the desk's "Withdraw (bond to buyer)" must call `withdrawAfterMatch` (C9); show
   `claimable(account)` with a Claim action (C10); apply the C12 checks and the 180-day `transferBy` cap in the match
@@ -342,12 +353,11 @@ Changes the fixes require outside the reviewed code, and open review items. None
   active orders in pages (C8, C14); include the exposure term where the ticket and the SDK compute required
   collateral (C1, C5); sign version 2 API keys bound to the chain and gateway, and offer revocation (S8).
 - **Services and scripts**: page active orders in `services/node/src/chain.ts` and `scripts/lib/providers.ts`
-  (C8); the Fuji keeper's co-signer checks that the evidence and report spots agree but not that the spot follows
-  the S1 rule.
-- **Documentation**: `docs/SPEC.md` still describes pre-fix behaviour in §3 (collateral row, the 70% primary price
-  floor, grace bounds, two-step Fund exits), §4.1 (`entityOf`), §4.3 (placeAsk, buy, sell, redeem, invariants, new
-  functions), §4.4 (drift hold, `ReleaseTooSoon`), §4.5 (exits, `MAX_CAP_ABSOLUTE`) and §4.6 (desk changes). The
-  contracts' NatSpec describes the current behaviour.
+  (C8). Done: the Fuji keeper co-signs a report only when its spot follows the S1 rule: an index spot must be one
+  of the key's 48 newest published values, a VWAP spot the seller's position VWAP (whether the key had an index
+  value at the moment the gateway priced the report cannot be read from the chain).
+- **Documentation**: done: `docs/SPEC.md` §3, §4.1, §4.3–§4.6 and §9 describe the reviewed contracts and the
+  seed's end state.
 
 ## Appendix: regression tests by finding
 
@@ -373,10 +383,10 @@ Gateway tests run with `pnpm --filter @tne/gateway test`.
 | C15 | `SecurityRegressionsExchange.t.sol`: `test_F15_selfDealAtTheTickIsRefused`, plus the C1 tests |
 | C16 | `SecurityRegressionsIndex.t.sol`: `test_F16_aWalkOf29PercentPerPeriodIsHeld`, `test_F16_slowWalkIsHeldOnceTheCumulativeDriftPassesTheBand`, `test_F16_releaseConfirmsANewLevelAndTheReferenceMovesOn` |
 | C17 | `SecurityRegressionsIndex.t.sol`: `test_F17_anAddressEntityCannotBeClaimed`, `test_F17_anUnqualifiedRegistrantKeepsItsOwnEntity`, `test_F17_attestorLinkedWalletsCountAsOneSeller` |
-| C18 | `SecurityRegressionsVault.t.sol`: `test_F18_fastLpCannotEscapeAKnownClaim`, `test_F18_windowClosesAndReceivedSharesRestartTheCooldown`, `test_F18_exitParamsAreBounded` |
+| C18 | `SecurityRegressionsVault.t.sol`: `test_F18_fastLpCannotEscapeAKnownClaim`, `test_F18_windowClosesAndReceivedSharesWaitForANewRequest`, `test_F18_exitParamsAreBounded` |
 | C19 | `SecurityRegressionsIndex.t.sol`: `test_F19_releaseInTheBroadcastSecondIsRefusedAndOneSecondLaterPropagates` |
 | C20 | `SecurityRegressionsVault.t.sol`: `test_F20_capAbsoluteIsBounded`; `SecurityRegressionsExchange.t.sol`: `test_F20_unitsMintedOutsideATradeCannotDrawOnThePool` |
-| C21 | none yet (open) |
+| C21 | `SecurityRegressionsVault.t.sol`: `test_F21_sharesSentToAnLpNeverCancelItsExit`, `test_F21_aRequestCoversOnlyTheSharesHeldWhenItWasMade`, `testFuzz_F21_aWindowLetsOutTheRequestedSharesLessThoseThatLeft` |
 | S1 | `services/gateway/test/security.test.ts` › "F1: a single print never sets the spot of a delivery report" (2 tests); `services/gateway/test/units.test.ts` › "spot price, probe speed and phases" |
 | S2 | `services/gateway/test/security.test.ts` › "F2: buyers cannot book a shortfall against a seller that delivered" (6 tests); `services/node/test/client.test.ts` › "a request the backend refuses (HTTP 400) is reported as rejected; other failures are not" |
 | S3 | `services/gateway/test/security.test.ts` › "F3: the gateway measures what a node delivered instead of believing it" (6 tests); `services/gateway/test/units.test.ts` › "usage a node reports is billed at most at what the gateway observed; impossible reports are flagged" |
