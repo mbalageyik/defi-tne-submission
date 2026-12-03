@@ -33,6 +33,7 @@ import {
 import { SeriesNotFoundError, type SeriesDetail } from '../lib/market.js';
 import { useNames, useSeriesDetail, useTokenSymbol } from '../lib/queries.js';
 import { PHASE_INFO } from '../lib/seriesState.js';
+import { askFill } from '../lib/ticket.js';
 
 /** Parses the `:id` route parameter: a positive decimal integer, else undefined. */
 export function parseSeriesId(raw: string | undefined): bigint | undefined {
@@ -201,6 +202,7 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
             primaryOpen={d.phase === 'trading'}
             selectedId={selectedId}
             onTake={take}
+            fillOf={(o) => askFill(d, o)}
           />
         </section>
         <section aria-labelledby="ticket-head">

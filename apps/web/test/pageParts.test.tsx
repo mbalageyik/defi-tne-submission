@@ -582,7 +582,7 @@ function consoleData(over: Partial<ProviderConsole> = {}): ProviderConsole {
     params: DEFAULT_EXCHANGE_PARAMS,
     provider: record(),
     history: HISTORY,
-    collateral: { deposited: 10_000_000_000n, required: 5_000_000_000n, openNotional: 2_940_000n, free: 5_000_000_000n },
+    collateral: { deposited: 10_000_000_000n, required: 5_000_000_000n, openNotional: 2_940_000n, exposure: 0n, exposureKnown: false, free: 5_000_000_000n },
     balance: 2_000_000_000n,
     allowance: 0n,
     asks: [],
@@ -626,7 +626,7 @@ describe('registry record and register form', () => {
     assert.match(out, /disabled="">Register<\/button><span class="reason">Enter the name buyers see<\/span>/);
     // Nothing typed yet: the button names the first missing field, the fields keep their hints.
     assert.ok(!out.includes('field__error'));
-    assert.match(t, /Wallets that give the same name are one entity to the index/);
+    assert.match(t, /Wallets of one operator are one entity to the index, once an attestor confirms it/);
     const typed = inApp(<RegisterForm protocol={LOCAL} params={DEFAULT_EXCHANGE_PARAMS} form={{ ...EMPTY_REGISTRATION, name: 'Lisbon Homelab' }} onChange={() => undefined} backend="ollama" onBackend={() => undefined} />);
     assert.match(typed, /<div class="field__error" id="[^"]+">Enter the operator or company name<\/div>/);
     assert.match(typed, /disabled="">Register<\/button><span class="reason">Enter the operator or company name<\/span>/);
@@ -636,7 +636,7 @@ describe('registry record and register form', () => {
     const out = inApp(<RegisterForm protocol={LOCAL} params={DEFAULT_EXCHANGE_PARAMS} form={FORM} onChange={() => undefined} backend="ollama" onBackend={() => undefined} />);
     const t = text(out);
     const entity = providerEntityId(zeroAddress, FORM.entity);
-    assert.ok(t.includes(`entity id ${entity.slice(0, 10)}…${entity.slice(-6)}: keccak256 of the lower-cased name; wallets of one entity never count as arm's-length pairs`), t);
+    assert.ok(t.includes(`entity id ${entity.slice(0, 10)}…${entity.slice(-6)}: keccak256 of the lower-cased name; it counts for the index once an attestor confirms it (qualification does)`), t);
     assert.match(t, /model digest 0x[0-9a-f]{8}…[0-9a-f]{6}: derived from the model id until you give the weights digest/);
     // Every field is valid: only the wallet is missing.
     assert.match(out, /disabled="">Register<\/button><span class="reason">Connect a wallet<\/span>/);
@@ -659,13 +659,26 @@ describe('collateral, asks and positions', () => {
     assert.match(unregistered, /Local: 20% of open notional, at least \$25\.00 · Data center: 10% of open notional, at least \$5,000\.00/);
   });
 
-  it('lists resting asks with the posted price and cancel, or where to place one', () => {
-    const ask = { id: 5n, seriesId: 7n, ticker: TICKER, source: Source.Primary, price: 2_450_000n, lots: 4n, remaining: 2n, createdAt: START - 2n * HOUR, start: START };
+  it('lists resting asks with the posted price, how much buyers can fill, and cancel, or where to place one', () => {
+    const ask = { id: 5n, seriesId: 7n, ticker: TICKER, source: Source.Primary, price: 2_450_000n, lots: 4n, remaining: 2n, createdAt: START - 2n * HOUR, start: START, lotDTok: 600_000n, reference: undefined };
     const out = inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [ask] })} />);
     assert.match(out, /href="\/series\/7"/);
     assert.match(out, /<span class="num tone-posted">\$2\.450<\/span>/);
     const t = text(out);
-    assert.ok(t.includes(`#5 ${TICKER} Primary $2.450 2 of 4 ${timeCell(START - 2n * HOUR)} Cancel Connect a wallet`), t);
+    assert.ok(t.includes(`#5 ${TICKER} Primary $2.450 2 of 4 — this deployment has no default-exposure rule ${timeCell(START - 2n * HOUR)} Cancel Connect a wallet`), t);
+    assert.ok(out.includes(dash('this deployment has no default-exposure rule')));
+    // with the rule: all, part, or none of the ask, and why
+    const reference = { price: 2_500_000n, source: 'index' as const, floorBps: 7_000n };
+    const exposed = { deposited: 10_000_000_000n, required: 5_000_000_000n, openNotional: 2_940_000n, exposure: 0n, exposureKnown: true, free: 5_000_000_000n };
+    const all = text(inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference }], collateral: exposed })} />));
+    assert.ok(all.includes(`$2.450 2 of 4 all ${timeCell(START - 2n * HOUR)}`), all);
+    // a lot here adds $0.255 of exposure: $0.30 of room fills one of the two lots left, $0.20 none
+    const part = text(inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference }], collateral: { ...exposed, deposited: 5_000_000_000n, exposure: 4_999_700_000n } })} />));
+    assert.ok(part.includes('$2.450 2 of 4 1 of 2'), part);
+    const none = text(inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference }], collateral: { ...exposed, deposited: 5_000_000_000n, exposure: 4_999_800_000n } })} />));
+    assert.ok(none.includes('$2.450 2 of 4 none: collateral does not cover the default exposure of a fill'), none);
+    const low = text(inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference: { ...reference, price: 4_000_000n } }], collateral: exposed })} />));
+    assert.match(low, /none: below 70% of the reference price now: reprice it/);
     assert.match(t, /n = 1 ask · prices \$\/M dTok/);
     const empty = inApp(<AsksTable protocol={LOCAL} data={consoleData()} />);
     assert.match(text(empty), /No resting asks Place primary asks on a series in trading from its page on Markets →/);

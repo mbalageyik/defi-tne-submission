@@ -10,8 +10,10 @@ import { keccak256, stringToBytes, zeroHash, type Address } from 'viem';
 import { DEFAULT_EXCHANGE_PARAMS, decodeProviderMetadata, ProviderKind, ProviderStatus, seriesTicker, Side, Source } from '@tne/sdk';
 import { resetLogCache } from '../src/lib/logs.js';
 import {
+  askFillOf,
   checkRegistration,
   collateralRuleText,
+  collateralToFill,
   COMMAND_WIDTH,
   commandText,
   eligibilityText,
@@ -433,7 +435,9 @@ describe('loadProviderConsole', () => {
         ['qualified', 'Qualified G2 Workhorse · D2 ZDR · Attested', 9n, head.timestamp - 62n],
       ],
     );
-    assert.deepEqual(c.collateral, { deposited: 6_000_000_000n, required: 5_000_000_000n, openNotional: 20_000_000_000n, free: 1_000_000_000n });
+    assert.deepEqual(c.collateral, { deposited: 6_000_000_000n, required: 5_000_000_000n, openNotional: 20_000_000_000n, exposure: 0n, exposureKnown: false, free: 1_000_000_000n });
+    assert.equal(c.provider?.entityConfirmed, undefined, 'a registry without entity confirmation');
+    assert.ok(c.asks.every((a) => a.reference === undefined), 'no reference price without the exposure rule');
     assert.equal(c.balance, 750_000_000n);
     assert.equal(c.allowance, 0n);
     // Active asks of this account, newest first; bids, other makers and filled or cancelled asks are left out.
@@ -459,6 +463,54 @@ describe('loadProviderConsole', () => {
     assert.equal(later?.settle.can, false);
     // Asks and positions share one series read per series.
     assert.equal(reads.filter((r) => r === 'CapacityToken.getSeries').length, 2);
+  });
+
+  it('reads the default exposure, the reference price of each key with a resting primary ask once, and whether the entity is confirmed', async () => {
+    const key = SERIES.indexKey;
+    const { client, calls } = scriptedClient({
+      head: { number: 40n, timestamp: START - 2n * HOUR },
+      reads: {
+        ProviderRegistry: {
+          getProvider: { kind: 0, status: ProviderStatus.Provisional, track: 0, grade: 0, region: 1, dataClass: 0, registeredAt: START - 86_400n, updatedAt: START - HOUR, entityId: keccak256(stringToBytes('tne.entity:kestrel compute')), modelDigest: zeroHash, teeQuoteHash: zeroHash, metadataURI: registrationMetadataURI(FORM) },
+          entityConfirmed: false,
+        },
+        CapacityExchange: {
+          params: DEFAULT_EXCHANGE_PARAMS,
+          collateralOf: [6_000_000_000n, 5_000_000_000n, 20_000_000_000n],
+          exposureOf: 1_200_000_000n,
+          referencePrice: ([k]: readonly unknown[]) => (k === key ? 2_500_000n : 0n),
+          PRIMARY_PRICE_FLOOR_BPS: 7_000,
+          getOrder: ([id]: readonly unknown[]) => orders.get(id as bigint),
+          seriesBook: book,
+          positionOf: ([id]: readonly unknown[]) => position(id === 1n ? 2n : 1n),
+        },
+        ComputePriceIndex: { latest: { period: 3n, value: 2_500_000n, vwap: 2_500_000n, publishedAt: 0n, n: 5, pairs: 3, flags: 1, volume: 1n } },
+        USDC: { balanceOf: 750_000_000n, allowance: 0n },
+        CapacityToken: { getSeries: ([id]: readonly unknown[]) => rawSeries.get(id as bigint) },
+        DeliveryOracle: { getReport: [false, { deliveredBps: 0, spotPrice: 0n, servedDTok: 0n, evidenceHash: zeroHash }] },
+      },
+      logs: [placed(10n, 7n, ME, Side.Ask), placed(14n, 11n, ME, Side.Ask), trade(15n, 1n, ME, ADDR.indie, Source.Primary)],
+    });
+    const c = await loadProviderConsole(client, P, ME);
+    assert.deepEqual([c.collateral.exposure, c.collateral.exposureKnown], [1_200_000_000n, true]);
+    assert.equal(c.provider?.entityConfirmed, false);
+    assert.deepEqual(
+      c.asks.map((a) => [a.id, a.reference?.price, a.reference?.source, a.lotDTok]),
+      [
+        [11n, 2_500_000n, 'index', SERIES.lotDTok],
+        [7n, 2_500_000n, 'index', SERIES.lotDTok],
+      ],
+    );
+    assert.equal(calls.filter((r) => r === 'CapacityExchange.referencePrice').length, 1, 'one read per key');
+    // each 1-lot ask at $2.460 adds ceil(600,000 × ($0.040 + $0.375 + $0.000001)) = $0.249001 when filled
+    assert.deepEqual(askFillOf(c.asks[0]!, c.collateral, c.params), { exposure: 249_001n, fillable: 1n, blocker: undefined });
+    // open exposure $1,200 plus both asks stays below the $5,000 requirement: nothing more to deposit
+    assert.deepEqual(collateralToFill(c), { needed: 5_000_000_000n, shortfall: 0n, asks: 2 });
+    assert.deepEqual(collateralToFill({ ...c, collateral: { ...c.collateral, required: 1_000_000_000n, deposited: 1_200_000_000n } }), {
+      needed: 1_200_498_002n,
+      shortfall: 498_002n,
+      asks: 2,
+    });
   });
 
   it('uses the clock it is given, and never counts locked collateral as free', async () => {

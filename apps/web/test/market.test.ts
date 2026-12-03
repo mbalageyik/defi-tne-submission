@@ -14,6 +14,7 @@ import {
   nameBook,
   nameOf,
   OVERVIEW_KEYS,
+  readActiveOrderIds,
   SeriesNotFoundError,
   type IndexKeySpec,
 } from '../src/lib/market.js';
@@ -159,7 +160,8 @@ describe('loadMarket', () => {
     assert.equal(row(3n).bestBid, null);
     assert.equal(row(5n).bestBid, null, 'settling series are not quoted');
     assert.equal(row(6n).bestAsk, null, 'finalized series are not quoted');
-    assert.equal(calls.get('activeOrderIds'), 3, 'only trading and delivering books are read');
+    assert.equal(calls.get('activeOrderCount'), 3, 'only trading and delivering books are read');
+    assert.equal(calls.get('activeOrderIds'), undefined, 'in pages, not with the unbounded view');
     assert.equal(calls.get('sellersOf'), 2, 'sellers are read only for ended series inside the grace period');
   });
 
@@ -336,7 +338,7 @@ describe('loadSeriesDetail', () => {
       approvedForAll: true,
       eligible: false,
       provider: undefined,
-      collateral: { deposited: 0n, required: 0n, openNotional: 0n },
+      collateral: { deposited: 0n, required: 0n, openNotional: 0n, exposure: 0n },
     });
   });
 
@@ -345,7 +347,48 @@ describe('loadSeriesDetail', () => {
     const d = await loadSeriesDetail(client, P, 1n, ADDR.brightwater);
     assert.equal(d.account?.eligible, true);
     assert.deepEqual(d.account?.provider, { kind: ProviderKind.DataCenter, status: ProviderStatus.Qualified, grade: 2, region: 1, dataClass: 2 });
-    assert.deepEqual(d.account?.collateral, { deposited: 10_000_000_000n, required: 5_000_000_000n, openNotional: 1_000_000_000n });
+    assert.deepEqual(d.account?.collateral, { deposited: 10_000_000_000n, required: 5_000_000_000n, openNotional: 1_000_000_000n, exposure: 0n });
+  });
+
+  it("reads the key's reference price and the collateral of every maker of a resting primary ask", async () => {
+    const s = detailState();
+    s.orders.set(23n, rawOrder(1n, Side.Ask, 2_450_000n, { source: Source.Primary, maker: ADDR.brightwater, lots: 3n, remaining: 3n }));
+    s.series.get(1n)!.orderIds.push(23n);
+    s.references.set(SERIES.indexKey, 2_000_000n);
+    s.index.official.set(SERIES.indexKey, { value: 2_000_000n, period: 3n });
+    s.exposure.set(ADDR.brightwater.toLowerCase(), 70_000_000n);
+    const { client } = fakeClient(s);
+    const d = await loadSeriesDetail(client, P, 1n, undefined);
+    assert.deepEqual(d.reference, { price: 2_000_000n, source: 'index', floorBps: 7_000n });
+    const primaryMakers = [...new Set(d.orders.asks.filter((o) => o.source === Source.Primary).map((o) => o.maker.toLowerCase()))].sort();
+    assert.deepEqual([...d.makers.keys()].sort(), primaryMakers);
+    assert.equal(d.makers.get(ADDR.brightwater.toLowerCase())?.exposure, 70_000_000n);
+    // a governance value while the index has none
+    s.index.official.clear();
+    const g = await loadSeriesDetail(fakeClient(s).client, P, 1n, undefined);
+    assert.equal(g.reference?.source, 'governance');
+  });
+
+  it('reads a deployment from before the review fixes without the views they added', async () => {
+    const s = { ...detailState(), legacy: true };
+    const { client, calls } = fakeClient(s);
+    const d = await loadSeriesDetail(client, P, 1n, ADDR.brightwater);
+    assert.equal(d.reference, undefined);
+    assert.equal(d.makers.size, 0);
+    assert.equal(d.account?.collateral.exposure, 0n);
+    assert.equal(calls.get('activeOrderIds'), 1, 'the one-call order list');
+    assert.ok(d.orders.asks.length + d.orders.bids.length > 0);
+  });
+
+  it('reads the active orders in pages: the count, then every page, each id once', async () => {
+    const s = detailState();
+    const ids = s.series.get(1n)!.orderIds;
+    const { client, calls } = fakeClient(s);
+    const read = await readActiveOrderIds(client, P.addresses.exchange, 1n, 2n);
+    assert.deepEqual(read, ids);
+    assert.equal(calls.get('activeOrderCount'), 1);
+    assert.equal(calls.get('activeOrderIdsPage'), Math.ceil(ids.length / 2));
+    assert.equal(calls.get('activeOrderIds'), undefined, 'the unbounded view is not read');
   });
 });
 

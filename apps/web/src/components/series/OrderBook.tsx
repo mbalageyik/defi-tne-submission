@@ -26,6 +26,11 @@ export interface OrderBookProps {
   readonly primaryOpen?: boolean;
   readonly selectedId: bigint | undefined;
   readonly onTake: (order: BookOrder) => void;
+  /**
+   * Whether a resting primary ask can be filled now (lib/ticket.ts askFill): why not, and how many lots
+   * its maker's collateral covers. Undefined: no such rules (resale asks, older deployments).
+   */
+  readonly fillOf?: (order: BookOrder) => { readonly blocker: string | undefined; readonly fillable: bigint | undefined } | undefined;
 }
 
 /** Why an order cannot be taken now, or undefined when it can. */
@@ -35,7 +40,9 @@ export function takeBlocker(o: Pick<BookOrder, 'side' | 'source'>, takeable: boo
   return undefined;
 }
 
-export function OrderBook({ protocol, book, names, account, takeable, primaryOpen = true, selectedId, onTake }: OrderBookProps) {
+export function OrderBook({ protocol, book, names, account, takeable, primaryOpen = true, selectedId, onTake, fillOf }: OrderBookProps) {
+  const fill = (o: BookOrder) => (o.side === Side.Ask ? fillOf?.(o) : undefined);
+  const blocker = (o: BookOrder): string | undefined => takeBlocker(o, takeable, primaryOpen) ?? fill(o)?.blocker;
   const mine = (o: BookOrder): boolean => account !== undefined && o.maker.toLowerCase() === account.toLowerCase();
   const columns = (side: number): Column<BookOrder>[] => [
     {
@@ -48,7 +55,26 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
       render: (o) => <span className="faint">#{String(o.id)}</span>,
     },
     { key: 'price', header: 'Price', align: 'right', width: '15%', render: (o) => <Price value={o.price} kind="posted" /> },
-    { key: 'lots', header: 'Lots', align: 'right', width: '10%', render: (o) => countText(o.remaining) },
+    {
+      key: 'lots',
+      header: 'Lots',
+      align: 'right',
+      width: '10%',
+      render: (o) => {
+        const f = fill(o);
+        if (f?.blocker) {
+          return (
+            <span className="faint" title={f.blocker}>
+              {countText(o.remaining)} · not fillable
+            </span>
+          );
+        }
+        if (f?.fillable !== undefined && f.fillable < o.remaining) {
+          return <span title={`the seller's collateral covers ${countText(f.fillable)} of these lots now`}>{`${countText(f.fillable)} of ${countText(o.remaining)}`}</span>;
+        }
+        return countText(o.remaining);
+      },
+    },
     {
       key: 'source',
       header: 'Source',
@@ -93,8 +119,8 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
           <button
             type="button"
             className="btn btn--small"
-            disabled={takeBlocker(o, takeable, primaryOpen) !== undefined}
-            title={takeBlocker(o, takeable, primaryOpen)}
+            disabled={blocker(o) !== undefined}
+            title={blocker(o)}
             aria-pressed={selectedId === o.id}
             aria-label={`${side === Side.Ask ? 'Buy' : 'Sell'} into ${side === Side.Ask ? 'ask' : 'bid'} #${o.id} at ${priceText(o.price)}`}
             onClick={() => onTake(o)}

@@ -37,6 +37,10 @@ import { TxButton } from '../TxButton.js';
 import { Missing } from '../Value.js';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
+
+/** Why the entity matters (ProviderRegistry.entityOf, security review C17). */
+const ENTITY_NOTE =
+  "Prints between wallets of one entity never count in the index. A declared entity counts only once an attestor confirms it, so nobody can split or merge identities to pass or trip the index's concentration tests.";
 const short = (h: string): string => `${h.slice(0, 10)}…${h.slice(-6)}`;
 
 export function RegistryRecordView({ record, history }: { readonly record: RegistryRecord; readonly history: readonly RegistryEvent[] }) {
@@ -81,6 +85,14 @@ export function RegistryRecordView({ record, history }: { readonly record: Regis
           <dd className="provide-registry__wrap">{meta?.models?.length ? meta.models.join(', ') : <Missing why="no model in the metadata" />}</dd>
           <dt>Entity id</dt>
           <dd title={record.entityId}>{short(record.entityId)}</dd>
+          {record.entityConfirmed !== undefined ? (
+            <>
+              <dt>Entity</dt>
+              <dd title={ENTITY_NOTE}>
+                {record.entityConfirmed ? 'confirmed by an attestor: the index counts your wallets as one entity' : 'declared, not confirmed yet: until an attestor confirms it (qualification does), the index counts this wallet as its own entity'}
+              </dd>
+            </>
+          ) : null}
           <dt>Model digest</dt>
           <dd title={record.modelDigest}>{short(record.modelDigest)}</dd>
           <dt>Registered</dt>
@@ -166,7 +178,11 @@ export function RegisterForm({ protocol, params, form, onChange, backend, onBack
           onChange={(v) => set('entity', v)}
           error={e.entity}
           placeholder="Lisbon Homelab Lda"
-          hint={entityId ? `entity id ${short(entityId)}: keccak256 of the lower-cased name; wallets of one entity never count as arm's-length pairs` : 'Wallets that give the same name are one entity to the index'}
+          hint={
+            entityId
+              ? `entity id ${short(entityId)}: keccak256 of the lower-cased name; it counts for the index once an attestor confirms it (qualification does)`
+              : 'Wallets of one operator are one entity to the index, once an attestor confirms it'
+          }
         />
       </div>
       <div className="ticket__grid">

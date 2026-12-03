@@ -380,6 +380,8 @@ describe('Assurance page with the chain read', () => {
   const SHARE = 10n ** 12n;
   const VAULT: VaultView = {
     head: HEAD,
+    now: HEAD.timestamp,
+    exitRules: { cooldown: 86_400n, window: 172_800n },
     address: A.vault,
     name: 'T&E Delivery Assurance Fund',
     symbol: 'tneDAF',

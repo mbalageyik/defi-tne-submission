@@ -28,7 +28,9 @@ import {
 } from '@tne/sdk';
 import { bpsText, dataClassText, gradeText, moneyText, regionText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
-import { readHead, readParams, readTrades, toBookData, toSeries, type ChainHead, type SeriesBookData } from './market.js';
+import { optionalRead } from './chainReads.js';
+import { fillableLots, fillExposure, clearsPriceFloor, type ReferencePrice } from './collateral.js';
+import { readHead, readParams, readReference, readSellerCollateral, readTrades, toBookData, toSeries, type ChainHead, type SeriesBookData } from './market.js';
 import type { DeployedProtocol } from './protocol.js';
 import { seriesPhase, settleAvailability, type SeriesPhase, type SettleAvailability } from './seriesState.js';
 import type { TxPlan, TxStep } from './tx.js';
@@ -53,6 +55,11 @@ export interface RegistryRecord {
   readonly metadata: ProviderMetadata | null;
   /** The data class the provider applied for (recorded in its metadata), when it gave one. */
   readonly requestedDataClass: number | null;
+  /**
+   * Whether an attestor confirmed the declared entity (qualification confirms it): only then does the
+   * index count the provider's wallets as that entity. Undefined on a registry without confirmation.
+   */
+  readonly entityConfirmed?: boolean;
 }
 
 export type RegistryEventKind = 'registered' | 'metadata' | 'qualified' | 'deranked' | 'suspended' | 'reinstated';
@@ -187,6 +194,10 @@ export interface ProviderAsk {
   readonly createdAt: bigint;
   /** Primary asks can be placed and cancelled until the series starts; this one's start. */
   readonly start: bigint;
+  /** Lot size of the series, dTok. */
+  readonly lotDTok: bigint;
+  /** The reference price of the series' key now; undefined for resale asks and deployments without one. */
+  readonly reference: ReferencePrice | undefined;
 }
 
 export interface ProviderPosition {
@@ -207,6 +218,40 @@ export interface ProviderPosition {
   readonly vaultCovered: bigint;
   readonly report: { readonly deliveredBps: number; readonly spotPrice: bigint } | undefined;
   readonly settle: SettleAvailability;
+}
+
+/** Whether buyers can fill a resting primary ask now, against the provider's collateral and the key's reference price. */
+export interface AskFill {
+  /** Default exposure the ask adds once filled in full, at the reference price of now. */
+  readonly exposure: bigint;
+  /** Lots buyers can fill now (each fill is tested on its own; asks share the same collateral). */
+  readonly fillable: bigint;
+  /** Why buyers can fill none of it, when they cannot. */
+  readonly blocker: string | undefined;
+}
+
+/** The fill state of a resting primary ask; undefined for resale asks, started series and deployments without the rule. */
+export function askFillOf(ask: ProviderAsk, collateral: ProviderConsole['collateral'], params: ExchangeParams): AskFill | undefined {
+  const ref = ask.reference;
+  if (!ref || ask.source !== Source.Primary) return undefined;
+  if (ref.price === 0n) return { exposure: 0n, fillable: 0n, blocker: 'no reference price for this key yet' };
+  if (!clearsPriceFloor(ask.price, ref)) return { exposure: 0n, fillable: 0n, blocker: `below ${Number(ref.floorBps) / 100}% of the reference price now: reprice it` };
+  const exposure = fillExposure(ask.remaining, ask.lotDTok, ask.price, ref.price, params);
+  const fillable = fillableLots(collateral, ask.remaining, ask.lotDTok, ask.price, ref.price, params);
+  return { exposure, fillable, blocker: fillable === 0n ? 'collateral does not cover the default exposure of a fill' : undefined };
+}
+
+/**
+ * What the provider's resting primary asks need to fill in full: open exposure plus each ask's exposure
+ * at the reference price of now (or the current requirement when that is higher), and how much more
+ * collateral that is. Undefined without resting primary asks the rule applies to.
+ */
+export function collateralToFill(data: Pick<ProviderConsole, 'asks' | 'collateral' | 'params'>): { readonly needed: bigint; readonly shortfall: bigint; readonly asks: number } | undefined {
+  const fills = data.asks.map((a) => askFillOf(a, data.collateral, data.params)).filter((f): f is AskFill => f !== undefined && f.exposure > 0n);
+  if (fills.length === 0) return undefined;
+  const byExposure = data.collateral.exposure + fills.reduce((t, f) => t + f.exposure, 0n);
+  const needed = byExposure > data.collateral.required ? byExposure : data.collateral.required;
+  return { needed, shortfall: needed > data.collateral.deposited ? needed - data.collateral.deposited : 0n, asks: fills.length };
 }
 
 export type OutcomeKind = 'pending' | 'settleable' | 'delivered' | 'short' | 'unreported';
@@ -252,7 +297,8 @@ export interface ProviderConsole {
   readonly provider: RegistryRecord | null;
   /** Registry events of this account, oldest first. */
   readonly history: readonly RegistryEvent[];
-  readonly collateral: { readonly deposited: bigint; readonly required: bigint; readonly openNotional: bigint; readonly free: bigint };
+  /** `exposure`: open default exposure (0 on a deployment without the rule, then `exposureKnown` is false). */
+  readonly collateral: { readonly deposited: bigint; readonly required: bigint; readonly openNotional: bigint; readonly exposure: bigint; readonly exposureKnown: boolean; readonly free: bigint };
   readonly balance: bigint;
   /** Settlement-token allowance to CapacityExchange (collateral deposits pull from it). */
   readonly allowance: bigint;
@@ -274,10 +320,10 @@ export async function loadProviderConsole(
   const { registry, exchange, usdc, token, oracle } = protocol.addresses;
   const head = await readHead(client);
   const t = now(head);
-  const [raw, params, collateral, balance, allowance, registryLogs, orderLogs, trades] = await Promise.all([
+  const [raw, params, collateral, balance, allowance, registryLogs, orderLogs, trades, entityConfirmed] = await Promise.all([
     client.readContract({ address: registry, abi: providerRegistryAbi, functionName: 'getProvider', args: [account] }),
     readParams(client, exchange),
-    client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'collateralOf', args: [account] }),
+    readSellerCollateral(client, exchange, account),
     client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'balanceOf', args: [account] }),
     client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [account, exchange] }),
     readLogs(client as never, {
@@ -297,6 +343,7 @@ export async function loadProviderConsole(
       toBlock: head.number,
     }),
     readTrades(client, protocol, head.number),
+    optionalRead(client.readContract({ address: registry, abi: providerRegistryAbi, functionName: 'entityConfirmed', args: [account] })),
   ]);
 
   const mine = registryLogs.filter((l) => same(l.args['provider'], account));
@@ -319,6 +366,17 @@ export async function loadProviderConsole(
     return s;
   };
 
+  // reference prices by index key, read once per key of a resting primary ask
+  const references = new Map<string, Promise<ReferencePrice | undefined>>();
+  const referenceOf = (key: Hex): Promise<ReferencePrice | undefined> => {
+    let r = references.get(key);
+    if (!r) {
+      r = readReference(client, protocol, key);
+      references.set(key, r);
+    }
+    return r;
+  };
+
   const askIds = orderLogs
     .filter((l) => same(l.args['maker'], account) && Number(l.args['side']) === Side.Ask)
     .map((l) => l.args['orderId'] as bigint);
@@ -328,16 +386,19 @@ export async function loadProviderConsole(
         const o = await client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'getOrder', args: [id] });
         if (!o.active) return null;
         const s = await seriesOf(o.seriesId);
+        const source = Number(o.source);
         return {
           id,
           seriesId: o.seriesId,
           ticker: seriesTicker(s),
-          source: Number(o.source),
+          source,
           price: BigInt(o.price),
           lots: BigInt(o.lots),
           remaining: BigInt(o.remaining),
           createdAt: BigInt(o.createdAt),
           start: s.start,
+          lotDTok: s.lotDTok,
+          reference: source === Source.Primary && t < s.start && collateral.exposureKnown ? await referenceOf(s.indexKey) : undefined,
         };
       }),
     )
@@ -380,15 +441,16 @@ export async function loadProviderConsole(
     }),
   );
 
-  const [deposited, required, openNotional] = collateral;
+  const { deposited, required, openNotional, exposure, exposureKnown } = collateral;
+  const record = toRegistryRecord(raw);
   return {
     head,
     now: t,
     account,
     params,
-    provider: toRegistryRecord(raw),
+    provider: record && entityConfirmed !== undefined ? { ...record, entityConfirmed } : record,
     history,
-    collateral: { deposited, required, openNotional, free: deposited > required ? deposited - required : 0n },
+    collateral: { deposited, required, openNotional, exposure, exposureKnown, free: deposited > required ? deposited - required : 0n },
     balance,
     allowance,
     asks,

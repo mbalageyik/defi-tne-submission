@@ -101,6 +101,12 @@ export interface ChainState {
   units: Map<string, bigint>;
   approvals: Set<string>;
   collateral: Map<string, [bigint, bigint, bigint]>;
+  /** Open default exposure by seller (lowercase); 0 when absent. */
+  exposure: Map<string, bigint>;
+  /** CapacityExchange.referencePrice by index key; 0 when absent. */
+  references: Map<Hex, bigint>;
+  /** A deployment from before the security review fixes: the views they added revert. */
+  legacy?: boolean;
 }
 
 export const blockHash = (n: bigint): Hex => `0x${n.toString(16).padStart(64, '0')}` as Hex;
@@ -136,6 +142,8 @@ export function emptyState(head: { number: bigint; timestamp: bigint }): ChainSt
     units: new Map(),
     approvals: new Set(),
     collateral: new Map(),
+    exposure: new Map(),
+    references: new Map(),
   };
 }
 
@@ -187,6 +195,23 @@ export function fakeClient(state: ChainState): { client: PublicClient; calls: Ma
             return series(a0).book;
           case 'activeOrderIds':
             return series(a0).orderIds;
+          case 'activeOrderCount':
+            if (state.legacy) throw new Error('execution reverted: no activeOrderCount');
+            return BigInt(series(a0).orderIds.length);
+          case 'activeOrderIdsPage': {
+            if (state.legacy) throw new Error('execution reverted: no activeOrderIdsPage');
+            const [, offset, limit] = args as [bigint, bigint, bigint];
+            return series(a0).orderIds.slice(Number(offset), Number(offset + limit));
+          }
+          case 'exposureOf':
+            if (state.legacy) throw new Error('execution reverted: no exposureOf');
+            return state.exposure.get(key(a0)) ?? 0n;
+          case 'referencePrice':
+            if (state.legacy) throw new Error('execution reverted: no referencePrice');
+            return state.references.get(a0) ?? 0n;
+          case 'PRIMARY_PRICE_FLOOR_BPS':
+            if (state.legacy) throw new Error('execution reverted: no PRIMARY_PRICE_FLOOR_BPS');
+            return 7_000;
           case 'getOrder': {
             const o = state.orders.get(a0);
             if (!o) throw new Error(`UnknownOrder(${a0})`);
@@ -224,6 +249,10 @@ export function fakeClient(state: ChainState): { client: PublicClient; calls: Ma
           }
           case 'publishedPeriods':
             return state.index.published.get(a0) ?? [];
+          case 'latest': {
+            const official = state.index.official.get(a0);
+            return { period: official?.period ?? 0n, value: official?.value ?? 0n, vwap: official?.value ?? 0n, publishedAt: 0n, n: 0, pairs: 0, flags: 0, volume: 0n };
+          }
           case 'pointAt': {
             const p = state.index.points.get(key(a0, a1));
             if (!p) throw new Error(`no point ${a1}`);

@@ -17,11 +17,13 @@ import {
   instrumentId,
   seriesTicker,
   sliceIndexKey,
+  Source,
   type ExchangeParams,
   type Series,
 } from '@tne/sdk';
 import { buildBook, toBookOrder, type Book, type BookOrder } from './book.js';
-import { readHead, type ChainHead } from './chainReads.js';
+import { optionalRead, readHead, type ChainHead } from './chainReads.js';
+import { PRIMARY_PRICE_FLOOR_BPS, toReference, type ReferencePrice, type SellerCollateral } from './collateral.js';
 
 export { loadToken, readHead, type ChainHead, type TokenInfo } from './chainReads.js';
 import { blockTimestamps, readLogs, type EventLog } from './logs.js';
@@ -160,9 +162,29 @@ function toTrade(log: EventLog): TradeEvent {
   };
 }
 
+/** Ids read per activeOrderIdsPage call. */
+export const ORDER_PAGE_SIZE = 100n;
+
+/**
+ * Ids of a series' resting orders, in pages (activeOrderCount, then activeOrderIdsPage: bounded calls
+ * whatever the book's size, security review C8); a deployment from before the paged views answers
+ * activeOrderIds in one call instead.
+ */
+export async function readActiveOrderIds(client: PublicClient, exchange: Address, seriesId: bigint, pageSize: bigint = ORDER_PAGE_SIZE): Promise<readonly bigint[]> {
+  const count = await optionalRead(client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'activeOrderCount', args: [seriesId] }));
+  if (count === undefined) return client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'activeOrderIds', args: [seriesId] });
+  const pages = await Promise.all(
+    Array.from({ length: Number((BigInt(count) + pageSize - 1n) / pageSize) }, (_, i) =>
+      client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'activeOrderIdsPage', args: [seriesId, BigInt(i) * pageSize, pageSize] }),
+    ),
+  );
+  // a fill between two pages can move an id from one page into another already read: read each once
+  return [...new Set(pages.flat())];
+}
+
 /** Resting orders of a series, as a book. */
 export async function readBook(client: PublicClient, exchange: Address, seriesId: bigint): Promise<{ book: Book; orders: BookOrder[] }> {
-  const ids = await client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'activeOrderIds', args: [seriesId] });
+  const ids = await readActiveOrderIds(client, exchange, seriesId);
   const orders = await Promise.all(
     ids.map(async (id) =>
       toBookOrder(id, await client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'getOrder', args: [id] })),
@@ -569,7 +591,8 @@ export interface AccountView {
   readonly approvedForAll: boolean;
   readonly eligible: boolean;
   readonly provider: { readonly kind: number; readonly status: number; readonly grade: number; readonly region: number; readonly dataClass: number } | undefined;
-  readonly collateral: { readonly deposited: bigint; readonly required: bigint; readonly openNotional: bigint };
+  /** `exposure` is 0 on a deployment without exposureOf (before the default-exposure rule). */
+  readonly collateral: SellerCollateral;
 }
 
 export interface SeriesDetail {
@@ -592,6 +615,37 @@ export interface SeriesDetail {
   /** When each seller's delivery report was finalized (lowercase seller → unix seconds). */
   readonly reportTimes: ReadonlyMap<string, bigint>;
   readonly account: AccountView | undefined;
+  /**
+   * The reference price primary trades of this series' key are checked against; undefined on a
+   * deployment without referencePrice (before the primary price floor).
+   */
+  readonly reference: ReferencePrice | undefined;
+  /** Collateral of each maker of a resting primary ask (lowercase address); empty without the exposure rule. */
+  readonly makers: ReadonlyMap<string, SellerCollateral>;
+}
+
+/** collateralOf and exposureOf of a seller (exposure 0 where the deployment has no exposureOf). */
+export async function readSellerCollateral(client: PublicClient, exchange: Address, seller: Address): Promise<SellerCollateral & { readonly exposureKnown: boolean }> {
+  const [c, exposure] = await Promise.all([
+    client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'collateralOf', args: [seller] }),
+    optionalRead(client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'exposureOf', args: [seller] })),
+  ]);
+  return { deposited: c[0], required: c[1], openNotional: c[2], exposure: exposure ?? 0n, exposureKnown: exposure !== undefined };
+}
+
+/**
+ * The reference price of `key` (CapacityExchange.referencePrice, labelled by whether the index has a
+ * value); undefined on a deployment without it.
+ */
+export async function readReference(client: PublicClient, protocol: DeployedProtocol, key: Hex): Promise<ReferencePrice | undefined> {
+  const { exchange, index } = protocol.addresses;
+  const [price, floorBps, latest] = await Promise.all([
+    optionalRead(client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'referencePrice', args: [key] })),
+    optionalRead(client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'PRIMARY_PRICE_FLOOR_BPS' })),
+    optionalRead(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'latest', args: [key] })),
+  ]);
+  if (price === undefined) return undefined;
+  return toReference(BigInt(price), latest ? BigInt(latest.value) : 0n, floorBps !== undefined ? BigInt(floorBps) : PRIMARY_PRICE_FLOOR_BPS);
 }
 
 export class SeriesNotFoundError extends Error {
@@ -659,6 +713,14 @@ export async function loadSeriesDetail(
   const trades = recent.map((tr) => ({ ...tr, timestamp: times.get(tr.blockNumber) ?? 0n }));
   const reportTimes = new Map(reportLogs.map((l) => [String(l.args['seller']).toLowerCase(), times.get(l.blockNumber) ?? 0n] as const));
 
+  // primary trades: the key's reference price and the collateral of every maker of a resting primary ask
+  const makerAddresses = [...new Set(orders.asks.filter((o) => o.source === Source.Primary).map((o) => o.maker.toLowerCase()))] as Address[];
+  const [reference, makerCollateral] = await Promise.all([
+    readReference(client, protocol, series.indexKey),
+    Promise.all(makerAddresses.map((m) => readSellerCollateral(client, exchange, m))),
+  ]);
+  const makers = new Map(makerCollateral.flatMap((c, i) => (c.exposureKnown ? [[makerAddresses[i]!, c] as const] : [])));
+
   let accountView: AccountView | undefined;
   if (account) {
     const [balance, allowance, units, approvedForAll, eligible, provider, collateral] = await Promise.all([
@@ -673,7 +735,7 @@ export async function loadSeriesDetail(
         args: [account, series.grade, series.region, series.dataClass],
       }),
       client.readContract({ address: registry, abi: providerRegistryAbi, functionName: 'getProvider', args: [account] }),
-      client.readContract({ address: exchange, abi: capacityExchangeAbi, functionName: 'collateralOf', args: [account] }),
+      readSellerCollateral(client, exchange, account),
     ]);
     accountView = {
       address: account,
@@ -692,7 +754,7 @@ export async function loadSeriesDetail(
               region: Number(provider.region),
               dataClass: Number(provider.dataClass),
             },
-      collateral: { deposited: collateral[0], required: collateral[1], openNotional: collateral[2] },
+      collateral: { deposited: collateral.deposited, required: collateral.required, openNotional: collateral.openNotional, exposure: collateral.exposure },
     };
   }
 
@@ -714,5 +776,7 @@ export async function loadSeriesDetail(
     volumeNotional: seriesTrades.reduce((s, tr) => s + tr.notional, 0n),
     reportTimes,
     account: accountView,
+    reference,
+    makers,
   };
 }

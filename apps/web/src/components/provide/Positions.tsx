@@ -8,7 +8,7 @@ import { Source } from '@tne/sdk';
 import { sourceChip, type Chip } from '../../lib/chips.js';
 import { bpsText, countText, lotsText, moneyText, provenanceText, timeCell } from '../../lib/format.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
-import { planCancel, planSettle, positionOutcome, type OutcomeKind, type ProviderAsk, type ProviderConsole, type ProviderPosition } from '../../lib/provide.js';
+import { askFillOf, planCancel, planSettle, positionOutcome, type OutcomeKind, type ProviderAsk, type ProviderConsole, type ProviderPosition } from '../../lib/provide.js';
 import { PHASE_INFO } from '../../lib/seriesState.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
@@ -23,6 +23,26 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
     { key: 'source', header: 'Source', render: (a) => <StatusChip chip={sourceChip(a.source)} /> },
     { key: 'price', header: 'Price', align: 'right', render: (a) => <Price value={a.price} kind="posted" /> },
     { key: 'left', header: 'Lots left', align: 'right', render: (a) => `${countText(a.remaining)} of ${countText(a.lots)}` },
+    {
+      key: 'fills',
+      header: 'Fills now',
+      align: 'right',
+      hidePhone: true,
+      render: (a) => {
+        if (a.source !== Source.Primary) return <Missing why="resale asks need no collateral" />;
+        if (data.now >= a.start) return <Missing why="delivery started: no longer fillable" />;
+        const f = askFillOf(a, data.collateral, data.params);
+        if (!f) return <Missing why="this deployment has no default-exposure rule" />;
+        if (f.blocker) return <span className="tone-critical" title={f.blocker}>none: {f.blocker}</span>;
+        return f.fillable === a.remaining ? (
+          <span title={`filling it in full adds ${moneyText(f.exposure)} of default exposure`}>all</span>
+        ) : (
+          <span className="tone-critical" title={`your collateral covers the default exposure of ${countText(f.fillable)} lots`}>
+            {countText(f.fillable)} of {countText(a.remaining)}
+          </span>
+        );
+      },
+    },
     { key: 'placed', header: 'Placed (UTC)', label: 'Placed', align: 'right', hidePhone: true, render: (a) => timeCell(a.createdAt) },
     {
       key: 'action',

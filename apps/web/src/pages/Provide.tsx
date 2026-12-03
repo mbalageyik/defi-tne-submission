@@ -99,12 +99,12 @@ function ProvideView() {
       {data ? (
         <>
           <section className="section" aria-labelledby="collateral-head">
-            {head('collateral-head', 'Collateral', 'required = max(rate × open notional, minimum); only the free part withdraws')}
+            {head('collateral-head', 'Collateral', 'required = max(minimum, rate × open notional, default exposure); only the free part withdraws')}
             <CollateralPanel protocol={protocol} data={data} symbol={symbol} />
           </section>
 
           <section className="section" aria-labelledby="asks-head">
-            {head('asks-head', 'Your asks', 'a resting primary ask reserves collateral until it fills or you cancel it')}
+            {head('asks-head', 'Your asks', 'a resting primary ask reserves collateral; each fill adds its default exposure, so buyers fill only what your collateral covers')}
             <AsksTable protocol={protocol} data={data} />
           </section>
 

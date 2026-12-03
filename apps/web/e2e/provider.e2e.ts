@@ -10,7 +10,7 @@
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { DataClass, Grade, ProviderStatus, Region, VerificationTrack, capacityExchangeAbi, providerRegistryAbi } from '@tne/sdk';
+import { DataClass, Grade, ProviderStatus, Region, VerificationTrack, capacityExchangeAbi, indexKey, providerRegistryAbi, tick as tickOf } from '@tne/sdk';
 import { Session, button, closeBrowser } from './lib/browser.js';
 import { address, allSeries, chainNow, client, eventually, sendAs, stack, persona, usdcOf } from './lib/stack.js';
 
@@ -78,6 +78,11 @@ describe('provider', () => {
         args: [me, Grade.G4, DataClass.D0, VerificationTrack.Attested, registered.modelDigest, `0x${'0'.repeat(64)}`],
       });
       assert.equal((await record(me)).status, ProviderStatus.Qualified);
+      assert.equal(
+        await client().readContract({ address: address('ProviderRegistry'), abi: providerRegistryAbi, functionName: 'entityConfirmed', args: [me] }),
+        true,
+        'qualification confirms the declared entity',
+      );
 
       const now = await chainNow();
       const target = (await allSeries())
@@ -86,11 +91,20 @@ describe('provider', () => {
       assert.ok(target, 'an upcoming DGT.G4.EUW.D0 series is listed');
       t.diagnostic(`ask on series #${target.id} ${target.ticker}`);
 
+      // a primary price must be at least 70% of the key's reference price: $0.700, or the floor when that is higher
+      const tick = tickOf(target.grade);
+      const reference = await client().readContract({ address: address('CapacityExchange'), abi: capacityExchangeAbi, functionName: 'referencePrice', args: [indexKey(target.grade, target.region, target.dataClass)] });
+      assert.ok(reference > 0n, `the seed gives ${target.label} a reference price`);
+      const floor = (((reference * 7_000n + 9_999n) / 10_000n + tick - 1n) / tick) * tick;
+      const price = floor > 700_000n ? floor : 700_000n;
+      t.diagnostic(`reference ${reference}, ask at ${price} per M dTok`);
+
       await session.step(`place an ask on series ${target.id}`, async () => {
         await session.go(`/series/${target.id}`);
         const ticket = session.page.getByRole('region', { name: 'Trade ticket' });
         await ticket.getByRole('tab', { name: 'Place ask' }).click();
-        await ticket.getByLabel('Price', { exact: true }).fill('0.700');
+        await ticket.getByText(/^Primary prices: at least \$/).first().waitFor({ state: 'visible', timeout: 15_000 });
+        await ticket.getByLabel('Price', { exact: true }).fill((Number(price) / 1e6).toFixed(3));
         await ticket.getByLabel('Lots', { exact: true }).fill('1');
         await button(ticket, /^(Approve and place ask|Place ask)$/).click();
         await eventually(
@@ -99,7 +113,7 @@ describe('provider', () => {
             const ids = await client().readContract({ address: address('CapacityExchange'), abi: capacityExchangeAbi, functionName: 'activeOrderIds', args: [target.id] });
             for (const id of ids) {
               const o = await client().readContract({ address: address('CapacityExchange'), abi: capacityExchangeAbi, functionName: 'getOrder', args: [id] });
-              if (o.maker.toLowerCase() === me.toLowerCase() && o.price === 700_000n && o.lots === 1n) return true;
+              if (o.maker.toLowerCase() === me.toLowerCase() && o.price === price && o.lots === 1n) return true;
             }
             return undefined;
           },

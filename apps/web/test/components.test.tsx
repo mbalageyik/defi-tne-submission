@@ -18,6 +18,7 @@ import { DataTable, type Column } from '../src/components/DataTable.js';
 import { OrderBook } from '../src/components/series/OrderBook.js';
 import { Settlement, shortTime } from '../src/components/series/Settlement.js';
 import { Ticket } from '../src/components/series/Ticket.js';
+import { askFill } from '../src/lib/ticket.js';
 import { Trades } from '../src/components/series/Trades.js';
 import { Sparkline, sparkSegments } from '../src/components/Sparkline.js';
 import { Stat, statCaption } from '../src/components/Stat.js';
@@ -284,6 +285,8 @@ const bookOrder = (id: bigint, side: number, price: bigint, maker: Address, sour
 
 function detail(over: Partial<SeriesDetail> = {}): SeriesDetail {
   return {
+    reference: undefined,
+    makers: new Map(),
     head: { number: 420n, timestamp: END + 600n },
     now: END + 600n,
     id: 7n,
@@ -346,7 +349,7 @@ describe('Settlement', () => {
         approvedForAll: false,
         eligible: false,
         provider: undefined,
-        collateral: { deposited: 0n, required: 0n, openNotional: 0n },
+        collateral: { deposited: 0n, required: 0n, openNotional: 0n, exposure: 0n },
       },
     });
     const t = text(inApp(<Settlement protocol={P} detail={fin} names={NAMES} account={ADDR.indie} />));
@@ -363,7 +366,7 @@ describe('Settlement', () => {
         approvedForAll: false,
         eligible: false,
         provider: undefined,
-        collateral: { deposited: 0n, required: 0n, openNotional: 0n },
+        collateral: { deposited: 0n, required: 0n, openNotional: 0n, exposure: 0n },
       },
     });
     const t = text(inApp(<Settlement protocol={P} detail={open} names={NAMES} account={ADDR.indie} />));
@@ -447,7 +450,7 @@ describe('Ticket', () => {
         approvedForAll: false,
         eligible: false,
         provider: undefined,
-        collateral: { deposited: 0n, required: 0n, openNotional: 0n },
+        collateral: { deposited: 0n, required: 0n, openNotional: 0n, exposure: 0n },
       },
     });
     const t = text(
@@ -456,5 +459,36 @@ describe('Ticket', () => {
       ),
     );
     assert.match(t, /Balance \$1,844\.56 tUSDC · allowance unlimited · you hold 0 lots/);
+  });
+
+  it('explains the primary price band, and how many lots of an ask its maker can cover', () => {
+    const reference = { price: 2_500_000n, source: 'index' as const, floorBps: 7_000n };
+    const maker = { deposited: 5_000_000_000n, required: 5_000_000_000n, openNotional: 0n, exposure: 4_999_500_000n };
+    const trading = detail({
+      now: START - 3_600n,
+      phase: 'trading',
+      orders: buildBook([bookOrder(11n, Side.Ask, 2_450_000n, ADDR.brightwater), bookOrder(12n, Side.Ask, 1_700_000n, ADDR.kestrel)]),
+      sellers: [],
+      reference,
+      makers: new Map([[ADDR.brightwater.toLowerCase(), maker]]),
+    });
+    const t = text(
+      inApp(
+        <Ticket protocol={P} detail={trading} names={NAMES} symbol="tUSDC" mode="buy" onMode={() => undefined} selectedId={11n} onSelect={() => undefined} />,
+      ),
+    );
+    assert.match(t, /Primary prices: at least \$1\.750: 70% of the reference price \$2\.500 \(the key's official index value\)\. Primary fills below it are refused/);
+    assert.match(t, /Fillable now 1 lot of 3 lots/);
+    const ask = text(
+      inApp(<Ticket protocol={P} detail={trading} names={NAMES} symbol="tUSDC" mode="ask" onMode={() => undefined} selectedId={undefined} onSelect={() => undefined} />),
+    );
+    assert.match(ask, /Primary prices: at least \$1\.750/);
+    // the book: part of an ask fillable, an ask below the floor not fillable, its Buy button disabled with the reason
+    const book = inApp(
+      <OrderBook protocol={P} book={trading.orders} names={NAMES} account={undefined} takeable selectedId={undefined} onTake={() => undefined} fillOf={(o) => askFill(trading, o)} />,
+    );
+    assert.match(text(book), /1 of 3/);
+    assert.match(text(book), /3 · not fillable/);
+    assert.match(book, /disabled="" title="This ask is below 70% of the reference price \$2\.500 now: it cannot be filled until the seller reprices"/);
   });
 });

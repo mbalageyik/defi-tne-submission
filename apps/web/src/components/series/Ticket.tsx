@@ -15,7 +15,7 @@ import { parseDecimalInput, parseIntegerInput } from '../../lib/input.js';
 import { nameOf, type SeriesDetail } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { isDemoChain, isSnapshotChain } from '../../lib/snapshot.js';
-import { planBuy, planPlaceAsk, planPlaceBid, planSell, type TicketDecision, type TicketEnv } from '../../lib/ticket.js';
+import { planBuy, planPlaceAsk, planPlaceBid, planSell, primaryBandText, type TicketDecision, type TicketEnv } from '../../lib/ticket.js';
 import type { TxPlan, TxStep } from '../../lib/tx.js';
 import { useActAs } from '../../lib/useActAs.js';
 import { AmountInput } from '../AmountInput.js';
@@ -62,6 +62,8 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
     paused: detail.paused,
     account,
     tokenSymbol: symbol,
+    reference: detail.reference,
+    makers: detail.makers,
   };
   const mine = (o: BookOrder): boolean => address !== undefined && o.maker.toLowerCase() === address.toLowerCase();
   const asks = detail.orders.asks;
@@ -156,6 +158,10 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
   };
 
   const f = decision.figures;
+  // the primary price floor matters to a primary ask or sale, to a primary ask being bought, and to bids (who can fill them)
+  const band = primaryBandText(detail.reference, detail.series.tick);
+  const primaryInPlay =
+    (mode === 'ask' && askSource === Source.Primary) || (mode === 'sell' && sellSource === Source.Primary) || (mode === 'buy' && ask?.source === Source.Primary) || mode === 'bid';
   const fee = (label: string) =>
     f.fee !== undefined ? (
       <>
@@ -299,11 +305,25 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
           />
         </div>
 
+        {band && primaryInPlay ? (
+          <p className="caption">
+            Primary prices: {band}. Primary fills below it are refused, also on asks resting from before the reference rose.
+          </p>
+        ) : null}
+
         <dl className="kv">
           {f.notional !== undefined ? (
             <>
               <dt>Notional</dt>
               <dd>{moneyText(f.notional)}</dd>
+            </>
+          ) : null}
+          {f.fillable !== undefined && mode === 'buy' && ask ? (
+            <>
+              <dt>Fillable now</dt>
+              <dd title="the most lots whose default exposure the seller's collateral covers">
+                {f.fillable === ask.remaining ? `all ${lotsText(ask.remaining)}` : `${lotsText(f.fillable)} of ${lotsText(ask.remaining)}`}
+              </dd>
             </>
           ) : null}
           {mode === 'buy' ? fee('Buyer fee') : null}
@@ -331,18 +351,35 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
               </dd>
             </>
           ) : null}
+          {f.exposure !== undefined ? (
+            <>
+              <dt title="what a total default would owe buyers at the reference price; held in collateral until the position settles">
+                {mode === 'ask' ? 'Default exposure when filled' : 'Default exposure this sale adds'}
+              </dt>
+              <dd>{moneyText(f.exposure)}</dd>
+            </>
+          ) : null}
           {f.collateralAfter !== undefined ? (
             <>
               <dt>Collateral required after</dt>
               <dd>{moneyText(f.collateralAfter)}</dd>
             </>
           ) : null}
+          {f.collateralToFill !== undefined ? (
+            <>
+              <dt>Collateral to fill it all</dt>
+              <dd>{moneyText(f.collateralToFill)}</dd>
+            </>
+          ) : null}
         </dl>
+        {decision.ok && decision.warning ? <div className="reason">{decision.warning}</div> : null}
 
         {account ? (
           <div className="caption">
             Balance {moneyText(account.balance)} {symbol} · allowance {allowanceText(account.allowance)} · you hold {lotsText(account.units)}
-            {account.provider ? ` · collateral ${moneyText(account.collateral.deposited)}, required ${moneyText(account.collateral.required)}` : ''}
+            {account.provider
+              ? ` · collateral ${moneyText(account.collateral.deposited)}, required ${moneyText(account.collateral.required)}${account.collateral.exposure > 0n ? ` (default exposure ${moneyText(account.collateral.exposure)})` : ''}`
+              : ''}
           </div>
         ) : null}
 

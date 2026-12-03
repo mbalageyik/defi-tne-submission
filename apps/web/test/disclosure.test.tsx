@@ -86,6 +86,8 @@ describe('demo activity disclosure', () => {
 
   it('shows on a series page under its figures, before the book and the trades', () => {
     const detail: SeriesDetail = {
+      reference: undefined,
+      makers: new Map(),
       head: { number: 420n, timestamp: START - 600n },
       now: START - 600n,
       id: 7n,
