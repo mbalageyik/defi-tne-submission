@@ -82,7 +82,8 @@ describe('env', () => {
 
 describe('chains', () => {
   it('offers Local devnet, Fuji and the T&E L1 with RPC overrides', () => {
-    const chains = appChains(readEnv({ VITE_LOCAL_RPC_URL: 'http://127.0.0.1:9545' }));
+    // no deployment records: chains a record describes (our Avalanche L1) follow these, see l1Network.test.ts
+    const chains = appChains(readEnv({ VITE_LOCAL_RPC_URL: 'http://127.0.0.1:9545' }), []);
     assert.deepEqual(
       chains.map((c) => c.id),
       [31337, 43113, 202612],

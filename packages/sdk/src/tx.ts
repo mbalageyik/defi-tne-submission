@@ -4,12 +4,15 @@
  * first line of viem's short message (never a multi-kilobyte dump). Browser-safe.
  */
 import { BaseError, ContractFunctionRevertedError, defineChain, type Chain, type Hex } from 'viem';
-import { getChain, withRpcUrl } from './chains.js';
+import { deploymentChain, getChain, withRpcUrl } from './chains.js';
 import type { Deployment } from './deployments.js';
 
-/** The viem chain of a deployment with `rpcUrl` as its RPC (a minimal definition for unknown chain ids). */
+/**
+ * The viem chain of a deployment with `rpcUrl` as its RPC: the SDK's own definition, else the chain the
+ * record describes (`Deployment.chain`, e.g. our Avalanche L1), else a minimal definition.
+ */
 export function chainForDeployment(deployment: Deployment, rpcUrl: string): Chain {
-  const known = getChain(deployment.chainId);
+  const known = getChain(deployment.chainId) ?? deploymentChain(deployment);
   if (known) return withRpcUrl(known, rpcUrl);
   return withRpcUrl(
     defineChain({

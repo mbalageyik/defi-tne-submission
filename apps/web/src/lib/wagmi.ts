@@ -5,15 +5,19 @@
  * the demo-accounts connector over the Hardhat node's default accounts (the node holds their keys).
  *
  * Reads batch into JSON-RPC batches on local chains (a Hardhat node has no Multicall3) and into
- * Multicall3 on Fuji. The Demo snapshot reads from its recording (lib/snapshot.ts), where the demo
+ * Multicall3 where the chain has it (Fuji, and our Avalanche L1 when its genesis preinstalled it and its
+ * record says so). The Demo snapshot reads from its recording (lib/snapshot.ts), where the demo
  * accounts connector views as a seed account without signing anything.
  */
-import { createClient, http } from 'viem';
+import { createClient, http, type Chain } from 'viem';
 import { createConfig, createStorage, injected, noopStorage } from 'wagmi';
-import { FUJI_CHAIN_ID, isLocalChain } from '@tne/sdk';
+import { isLocalChain } from '@tne/sdk';
 import { CHAINS } from './chains.js';
 import { demoAccounts } from './demoAccounts.js';
 import { isSnapshotChain, snapshotTransport } from './snapshot.js';
+
+/** Reads of `chain` batch into Multicall3 calls when the chain defines Multicall3 (and is not a local devnet). */
+export const usesMulticall = (chain: Chain): boolean => !isLocalChain(chain.id) && chain.contracts?.multicall3 !== undefined;
 
 const storage = createStorage({
   key: 'tne.wagmi',
@@ -31,7 +35,7 @@ export const wagmiConfig = createConfig({
     return createClient({
       chain,
       transport: http(chain.rpcUrls.default.http[0], { batch: local ? { batchSize: 100, wait: 4 } : false, retryCount: local ? 1 : 3 }),
-      batch: chain.id === FUJI_CHAIN_ID ? { multicall: { wait: 8 } } : undefined,
+      batch: usesMulticall(chain) ? { multicall: { wait: 8 } } : undefined,
       pollingInterval: local ? 1_000 : 4_000,
       cacheTime: local ? 500 : 2_000,
     });

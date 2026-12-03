@@ -18,25 +18,36 @@
  *     (derived from DEPLOYER_KEY) so the current index period of every KEEPER_ACTIVITY_KEYS key ends
  *     SUFFICIENT; the same engine as the market simulator (lib/activityRunner.ts), with the fewest
  *     transactions that do it. Skipped with a warning while Ops holds less native gas than
- *     KEEPER_ACTIVITY_MIN_AVAX (and than five runs at the current gas price); prints the gas it used.
+ *     KEEPER_ACTIVITY_MIN_AVAX (and than five runs for those keys at the current gas price); prints the
+ *     gas it used.
+ *
+ * A run with nothing due (the period already published, listed, settled and SUFFICIENT) sends no
+ * transaction, so running twice an hour costs nothing extra. Measured on a local chain per hourly index
+ * period: publishing the five keys and listing the next hourly series of the four DGT keys about 1.1
+ * million gas (UPKEEP_GAS_PER_PERIOD), and each activity key about 4 to 4.6 million more: its trades and
+ * the settlement of the positions they create (ACTIVITY_GAS_PER_KEY budgets 4.5 million). Each run prints
+ * what it used and what a day costs at the current gas price, and in GitHub Actions writes it to the job
+ * summary.
  *
  * Env: RPC_URL; DEPLOYER_KEY (Ops: lists series; pays gas unless KEEPER_KEY is set; on local devnets dev
  * account #0 stands in); optional KEEPER_KEY, ATTESTOR_KEY, GATEWAY_URL (gateway HTTP base URL),
  * KEEPER_HOURS_AHEAD (2), KEEPER_MAX_PUBLISH (120), KEEPER_SETTLE_BATCH (20), KEEPER_ACTIVITY (off),
- * KEEPER_ACTIVITY_KEYS (the four DGT keys), KEEPER_ACTIVITY_LOTS (1), KEEPER_ACTIVITY_MIN_AVAX (0.5),
- * KEEPER_ACTIVITY_SEED (tne-fuji), DEPLOYMENTS_FILE (default packages/sdk/deployments/<chainId>.json).
+ * KEEPER_ACTIVITY_KEYS (DGT.G1.USE.D2,DGT.G2.EUW.D2; `all` for the four DGT keys), KEEPER_ACTIVITY_LOTS (1),
+ * KEEPER_ACTIVITY_MIN_AVAX (0.05), KEEPER_ACTIVITY_SEED (tne-fuji), DEPLOYMENTS_FILE (default
+ * packages/sdk/deployments/<chainId>.json).
  * `--dry-run` reports what is due without sending transactions. Exits with code 1 when any action failed.
  */
+import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { formatEther, getAddress, isAddress, keccak256, parseEther, type Address, type Hex, type LocalAccount } from 'viem';
+import { formatEther, formatUnits, getAddress, isAddress, keccak256, parseEther, type Address, type Hex, type LocalAccount } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { accountSource, demoAccounts, parsePrivateKey, type DemoAccount } from './lib/accounts.js';
 import { selectMarkets } from './lib/activity.js';
 import { FUJI_ACTIVITY_DEFAULTS, MarketActivity, formatActivityPass, formatNative, type ActivityConfig } from './lib/activityRunner.js';
 import { chainNow, connect, errorSummary, type ChainContext } from './lib/chain.js';
 import { INDEX_KEYS } from './lib/deployAll.js';
-import { readDeployment } from './lib/deployments.js';
+import { explorerFor, readDeployment } from './lib/deployments.js';
 import { envBool, envString, envUrl, hasFlag, loadDotEnv } from './lib/env.js';
 import { Protocol } from './lib/protocol.js';
 import { broadcastLatest, keyLabelOf, publishPending, settleDue } from './lib/upkeep.js';
@@ -70,8 +81,26 @@ const FETCH_TIMEOUT_MS = 15_000;
 const SPOT_LOOKBACK_PERIODS = 48n;
 /** Below this native balance the keeper warns that it needs a top-up. */
 const LOW_BALANCE = parseEther('0.2');
-/** Gas one activity run uses at most with the defaults (four keys, measured on a local chain, with headroom). */
-export const ACTIVITY_GAS_PER_RUN = 16_000_000n;
+/**
+ * The keys the activity step keeps SUFFICIENT unless KEEPER_ACTIVITY_KEYS says otherwise: the two the app
+ * features most, DGT.G1.USE.D2 (the headline key, first on the Overview) and DGT.G2.EUW.D2 (the key the
+ * Index page and the demo script show). Every key costs about the same, so two keys cost half of four.
+ */
+export const FUJI_ACTIVITY_KEYS: readonly string[] = ['DGT.G1.USE.D2', 'DGT.G2.EUW.D2'];
+/** Below this native balance of Ops (KEEPER_ACTIVITY_MIN_AVAX unset) the activity step is skipped. */
+export const DEFAULT_ACTIVITY_MIN_AVAX = '0.05';
+/**
+ * Gas one activity key costs per index period at most, with headroom: its five to seven trades (3.4 to 4.1
+ * million measured on a local chain) and the settlement of the positions they create (about 0.6 million).
+ */
+export const ACTIVITY_GAS_PER_KEY = 4_500_000n;
+/** Gas one activity run uses at most with all four DGT keys. */
+export const ACTIVITY_GAS_PER_RUN = 4n * ACTIVITY_GAS_PER_KEY;
+/** Gas the rest of a pass costs per index period: publishing five keys, listing four hourly series (measured). */
+export const UPKEEP_GAS_PER_PERIOD = 1_100_000n;
+
+/** Gas the keeper spends in a day (24 hourly index periods) with `activityKeys` keys kept SUFFICIENT. */
+export const keeperGasPerDay = (activityKeys: number): bigint => 24n * (UPKEEP_GAS_PER_PERIOD + BigInt(activityKeys) * ACTIVITY_GAS_PER_KEY);
 
 /** The activity step (5): simulated trades between the demo accounts. */
 export interface KeeperActivityOptions {
@@ -485,7 +514,8 @@ async function runActivity(
   if (!ops) throw new Error('no demo accounts');
   const fees = await client.estimateFeesPerGas().catch(async () => ({ maxFeePerGas: await client.getGasPrice() }));
   const unit = fees.maxFeePerGas ?? (await client.getGasPrice());
-  const needed = ACTIVITY_GAS_PER_RUN * unit * 5n > a.minNative ? ACTIVITY_GAS_PER_RUN * unit * 5n : a.minNative;
+  const fiveRuns = BigInt(a.config.markets.length) * ACTIVITY_GAS_PER_KEY * unit * 5n;
+  const needed = fiveRuns > a.minNative ? fiveRuns : a.minNative;
   const balance = await client.getBalance({ address: ops.address });
   if (balance < needed) {
     const skipped = `Ops ${ops.address} holds ${formatNative(balance)} ${symbol}, below the ${formatNative(needed)} ${symbol} the activity step keeps in reserve`;
@@ -522,11 +552,18 @@ function positiveInt(name: string, fallback: number): number {
 /** The activity step's options from the environment (KEEPER_ACTIVITY_*), undefined when it is off. */
 export function activityFromEnv(argv: readonly string[], local: boolean): KeeperActivityOptions | undefined {
   if (!hasFlag(argv, 'activity') && !envBool('KEEPER_ACTIVITY', false)) return undefined;
-  const keys = (envString('KEEPER_ACTIVITY_KEYS') ?? '')
-    .split(',')
-    .map((k) => k.trim())
-    .filter((k) => k !== '');
-  const minAvax = envString('KEEPER_ACTIVITY_MIN_AVAX') ?? '0.5';
+  const raw = envString('KEEPER_ACTIVITY_KEYS');
+  // unset: the featured keys; `all`: the four DGT keys (selectMarkets([]))
+  const keys =
+    raw === undefined
+      ? [...FUJI_ACTIVITY_KEYS]
+      : raw.toLowerCase() === 'all'
+        ? []
+        : raw
+            .split(',')
+            .map((k) => k.trim())
+            .filter((k) => k !== '');
+  const minAvax = envString('KEEPER_ACTIVITY_MIN_AVAX') ?? DEFAULT_ACTIVITY_MIN_AVAX;
   if (!/^\d+(\.\d+)?$/.test(minAvax)) throw new Error(`KEEPER_ACTIVITY_MIN_AVAX must be an amount like 0.5, got ${JSON.stringify(minAvax)}`);
   return {
     accounts: demoAccounts(accountSource(local, envString('DEPLOYER_KEY'))),
@@ -567,6 +604,49 @@ async function main(): Promise<void> {
     dryRun: hasFlag(argv, 'dry-run'),
   });
   if (result.failures.length > 0) process.exitCode = 1;
+
+  // what a day costs at this gas price, and how long the deployer's balance lasts
+  const client = ctx.publicClient;
+  const [balance, fees] = await Promise.all([client.getBalance({ address: ops.address }), client.estimateFeesPerGas().catch(() => undefined)]);
+  const gasPrice = fees?.maxFeePerGas ?? (await client.getGasPrice());
+  const keys = activity ? activity.config.markets.map((m) => m.label) : [];
+  const budget = keeperBudget(balance, gasPrice, keys.length);
+  const symbol = ctx.chain.nativeCurrency.symbol;
+  const line =
+    `  budget: about ${formatNative(budget.perDay)} ${symbol} a day at ${formatUnits(gasPrice, 9)} n${symbol} per gas ` +
+    `(${keys.length > 0 ? `activity on ${keys.length} key${keys.length === 1 ? '' : 's'}` : 'activity off'}); ` +
+    `${ops.address} holds ${formatNative(balance)} ${symbol}${budget.days !== undefined ? `, about ${budget.days.toFixed(1)} days` : ''}`;
+  console.log(line);
+  const summary = envString('GITHUB_STEP_SUMMARY');
+  if (summary !== undefined) {
+    const explorer = explorerFor(ctx.chainId);
+    const who = explorer ? `[\`${ops.address}\`](${explorer}/address/${ops.address})` : `\`${ops.address}\``;
+    appendFileSync(
+      summary,
+      [
+        `### Keeper pass on chain ${ctx.chainId}${hasFlag(argv, 'dry-run') ? ' (dry run)' : ''}`,
+        '',
+        '| | |',
+        '|---|---|',
+        `| Deployer (Ops) | ${who} |`,
+        `| Balance | ${formatNative(balance)} ${symbol} |`,
+        `| This run | ${ctx.stats.txs} transactions, ${ctx.stats.gasUsed.toLocaleString('en-US')} gas, ${formatNative(ctx.stats.fees)} ${symbol} |`,
+        `| Index | ${result.published} periods published, ${result.settled} positions settled, ${result.listed.length} series listed |`,
+        `| Activity keys | ${keys.length > 0 ? keys.join(', ') : 'off'}${result.activity?.skipped ? ` (skipped: ${result.activity.skipped})` : ''} |`,
+        `| A day at ${formatUnits(gasPrice, 9)} n${symbol} per gas | about ${formatNative(budget.perDay)} ${symbol} (${(Number(budget.gasPerDay) / 1e6).toFixed(0)} million gas) |`,
+        `| Balance lasts | ${budget.days !== undefined ? `about ${budget.days.toFixed(1)} days` : 'indefinitely at this price'} |`,
+        ...(result.failures.length > 0 ? [`| Failures | ${result.failures.length}: ${result.failures.slice(0, 3).join('; ').replace(/\|/g, '/')} |`] : []),
+        '',
+      ].join('\n'),
+    );
+  }
+}
+
+/** What the keeper costs a day at `gasPrice` with `activityKeys` keys, and how many days `balance` lasts. */
+export function keeperBudget(balance: bigint, gasPrice: bigint, activityKeys: number): { gasPerDay: bigint; perDay: bigint; days: number | undefined } {
+  const gasPerDay = keeperGasPerDay(activityKeys);
+  const perDay = gasPerDay * gasPrice;
+  return { gasPerDay, perDay, days: perDay === 0n ? undefined : Number((balance * 1000n) / perDay) / 1000 };
 }
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

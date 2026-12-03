@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createPublicClient, custom, decodeFunctionResult, encodeFunctionData, encodeFunctionResult, type Address } from 'viem';
 import { capacityTokenAbi, FUJI_CHAIN_ID, LOCALHOST_CHAIN_ID } from '@tne/sdk';
-import { CHAINS, networkInfo } from '../src/lib/chains.js';
+import { CHAINS, DESCRIBED_CHAIN_IDS, networkInfo } from '../src/lib/chains.js';
 import { readEnv } from '../src/lib/env.js';
 import { chainFromUrl } from '../src/lib/network.js';
 import { activityDisclosure } from '../src/lib/disclosure.js';
@@ -258,7 +258,8 @@ describe('snapshot: build settings', () => {
 describe('snapshot: the network', () => {
   it('sits after Fuji in the selector, with its own chain id', () => {
     const ids = CHAINS.map((c) => c.id);
-    assert.deepEqual(ids, [LOCALHOST_CHAIN_ID, FUJI_CHAIN_ID, SNAPSHOT_CHAIN_ID, 202612]);
+    // then the chains deployment records describe (our Avalanche L1, once its record is committed)
+    assert.deepEqual(ids, [LOCALHOST_CHAIN_ID, FUJI_CHAIN_ID, SNAPSHOT_CHAIN_ID, 202612, ...DESCRIBED_CHAIN_IDS]);
     assert.notEqual(SNAPSHOT_CHAIN_ID, LOCALHOST_CHAIN_ID);
     assert.equal(networkInfo(SNAPSHOT_CHAIN_ID).name, 'Demo snapshot');
     assert.equal(networkInfo(SNAPSHOT_CHAIN_ID).short, `SNAPSHOT ${SNAPSHOT_CHAIN_ID}`);

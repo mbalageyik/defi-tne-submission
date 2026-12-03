@@ -69,6 +69,34 @@ export interface DeploymentParams {
   readonly [name: string]: number | string | boolean | undefined;
 }
 
+/** Avalanche identity of a chain that is an Avalanche L1 (CB58 IDs, as the P-Chain and the Builder Console show them). */
+export interface AvalancheL1Info {
+  /** The Avalanche network the L1 is registered on. */
+  readonly network?: 'fuji' | 'mainnet';
+  readonly subnetId?: string;
+  readonly blockchainId?: string;
+}
+
+/**
+ * The chain itself, for a chain the SDK does not define (`chains.ts`): our Avalanche L1 on Fuji, recorded
+ * next to its deployment by the deploy-l1 workflow (`scripts/chain-meta.ts`). The SDK and the web app
+ * turn it into a viem chain (`deploymentChain`), so the network appears without a code change. The block
+ * explorer is the document's `explorer`.
+ */
+export interface DeploymentChain {
+  /** Display name, e.g. "T&E Compute L1 (Fuji)". */
+  readonly name: string;
+  /** The gas token. */
+  readonly nativeCurrency: { readonly name: string; readonly symbol: string; readonly decimals: number };
+  /** Public JSON-RPC URLs (http(s) or ws(s)); the first http(s) one is the default. */
+  readonly rpcUrls: readonly string[];
+  /** A test network: its tokens have no value. */
+  readonly testnet: boolean;
+  /** Multicall3, when the chain has it (e.g. preinstalled by the genesis). */
+  readonly multicall3?: Address;
+  readonly avalanche?: AvalancheL1Info;
+}
+
 export interface Deployment {
   readonly chainId: number;
   readonly network: string;
@@ -86,7 +114,14 @@ export interface Deployment {
   readonly icm: IcmInfo | null;
   readonly accounts: DeploymentAccounts;
   readonly params: DeploymentParams;
+  /** The chain's own description, for a chain the SDK does not define (absent otherwise). */
+  readonly chain?: DeploymentChain;
 }
+
+/** CB58 text of an Avalanche ID (subnet, blockchain): base58 alphabet, the length of a 32-byte ID with its checksum. */
+export const CB58_ID_RE = /^[1-9A-HJ-NP-Za-km-z]{40,60}$/;
+/** Gas token symbols the chain metadata accepts (the Builder Console allows up to 10 upper-case letters and digits). */
+export const NATIVE_SYMBOL_RE = /^[A-Za-z0-9]{1,10}$/;
 
 export class DeploymentError extends Error {
   constructor(message: string) {
@@ -185,6 +220,9 @@ export function parseDeployment(input: unknown, source = 'deployment'): Deployme
     if (params[name] !== undefined) int(params[name], `params.${name}`, 1);
   }
 
+  const chainRaw = d['chain'] ?? null;
+  const chain = chainRaw === null ? undefined : parseChain(chainRaw, fail, address, str);
+
   return {
     chainId: int(d['chainId'], 'chainId', 1),
     network: str(d['network'], 'network'),
@@ -198,5 +236,64 @@ export function parseDeployment(input: unknown, source = 'deployment'): Deployme
     icm,
     accounts: accounts as DeploymentAccounts,
     params: params as DeploymentParams,
+    ...(chain ? { chain } : {}),
+  };
+}
+
+/** Validates the `chain` section (see DeploymentChain). */
+function parseChain(
+  input: unknown,
+  fail: (path: string, what: string) => never,
+  address: (v: unknown, path: string) => Address,
+  str: (v: unknown, path: string) => string,
+): DeploymentChain {
+  if (!isObject(input)) return fail('chain', 'must be null or an object');
+  const c = input;
+  const name = str(c['name'], 'chain.name');
+  if (name.length > 64) fail('chain.name', 'is longer than 64 characters');
+
+  if (!isObject(c['nativeCurrency'])) fail('chain.nativeCurrency', 'is not an object');
+  const cur = c['nativeCurrency'] as Json;
+  const symbol = str(cur['symbol'], 'chain.nativeCurrency.symbol');
+  if (!NATIVE_SYMBOL_RE.test(symbol)) fail('chain.nativeCurrency.symbol', 'must be 1 to 10 letters or digits');
+  const currencyName = str(cur['name'], 'chain.nativeCurrency.name');
+  const decimals = cur['decimals'] ?? 18;
+  if (typeof decimals !== 'number' || !Number.isSafeInteger(decimals) || decimals < 0 || decimals > 36) {
+    fail('chain.nativeCurrency.decimals', 'is not an integer from 0 to 36');
+  }
+
+  const rpcRaw = c['rpcUrls'];
+  if (!Array.isArray(rpcRaw) || rpcRaw.length === 0) fail('chain.rpcUrls', 'is not a non-empty array');
+  const rpcUrls = (rpcRaw as unknown[]).map((u, i) =>
+    typeof u === 'string' && /^(https?|wss?):\/\/[^\s]+$/.test(u) ? u : fail(`chain.rpcUrls[${i}]`, 'is not an http(s) or ws(s) URL'),
+  );
+  if (!rpcUrls.some((u) => /^https?:\/\//.test(u))) fail('chain.rpcUrls', 'has no http(s) URL');
+
+  const testnet = c['testnet'] ?? false;
+  if (typeof testnet !== 'boolean') fail('chain.testnet', 'must be true or false');
+
+  const multicall3 = c['multicall3'] === undefined || c['multicall3'] === null ? undefined : address(c['multicall3'], 'chain.multicall3');
+
+  let avalanche: AvalancheL1Info | undefined;
+  if (c['avalanche'] !== undefined && c['avalanche'] !== null) {
+    if (!isObject(c['avalanche'])) fail('chain.avalanche', 'is not an object');
+    const a = c['avalanche'] as Json;
+    const network = a['network'];
+    if (network !== undefined && network !== 'fuji' && network !== 'mainnet') fail('chain.avalanche.network', 'must be fuji or mainnet');
+    const id = (v: unknown, path: string): string => (typeof v === 'string' && CB58_ID_RE.test(v) ? v : fail(path, 'is not a CB58 ID'));
+    avalanche = {
+      ...(network !== undefined ? { network: network as 'fuji' | 'mainnet' } : {}),
+      ...(a['subnetId'] !== undefined ? { subnetId: id(a['subnetId'], 'chain.avalanche.subnetId') } : {}),
+      ...(a['blockchainId'] !== undefined ? { blockchainId: id(a['blockchainId'], 'chain.avalanche.blockchainId') } : {}),
+    };
+  }
+
+  return {
+    name,
+    nativeCurrency: { name: currencyName, symbol, decimals: decimals as number },
+    rpcUrls,
+    testnet: testnet as boolean,
+    ...(multicall3 ? { multicall3 } : {}),
+    ...(avalanche ? { avalanche } : {}),
   };
 }

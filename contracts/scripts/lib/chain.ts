@@ -145,17 +145,27 @@ export class ScriptTxError extends Error {
 
 // ── transactions ────────────────────────────────────────────────────────────────────────
 
-/** Waits for the receipt of `hash` (polls quickly on local nodes, which mine on submission). */
-export async function waitReceipt(ctx: ChainContext, hash: Hash): Promise<TransactionReceipt> {
-  const deadline = Date.now() + (ctx.local ? 60_000 : 300_000);
+/**
+ * Waits for the receipt of `hash` (polls quickly on local nodes, which mine on submission). On live
+ * networks an RPC error while polling (rate limit, timeout, a node restart) does not end the wait: the
+ * transaction is already sent, and giving up would stop a deploy or seed half-way for a hiccup.
+ */
+export async function waitReceipt(ctx: ChainContext, hash: Hash, timeoutMs: number = ctx.local ? 60_000 : 300_000): Promise<TransactionReceipt> {
+  const deadline = Date.now() + timeoutMs;
   const pause = ctx.local ? 10 : 1_000;
+  let lastError: unknown;
   for (;;) {
     try {
       return await ctx.publicClient.getTransactionReceipt({ hash });
     } catch (error) {
-      if (!(error instanceof TransactionReceiptNotFoundError)) throw error;
+      if (!(error instanceof TransactionReceiptNotFoundError)) {
+        if (ctx.local) throw error;
+        lastError = error;
+      }
     }
-    if (Date.now() > deadline) throw new Error(`no receipt for ${hash} after ${ctx.local ? 60 : 300} s`);
+    if (Date.now() > deadline) {
+      throw new Error(`no receipt for ${hash} after ${Math.round(timeoutMs / 1000)} s${lastError === undefined ? '' : ` (last RPC error: ${errorSummary(lastError)})`}`);
+    }
     await sleep(pause);
   }
 }

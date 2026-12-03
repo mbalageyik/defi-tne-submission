@@ -2,25 +2,32 @@ name: Fuji keeper
 
 # Keeps the public testnet market moving without a server: settles ended series (attestor-signed reports),
 # publishes ended index periods, lists the next series and, with the activity step, makes the demo accounts
-# trade so every DGT index key publishes a SUFFICIENT point each hour (simulated activity between fictional
-# demo accounts, disclosed as such in the app). Runs when the repository variable FUJI_KEEPER_ENABLED is
-# "true", or on demand.
+# trade so the featured DGT index keys publish a SUFFICIENT point each hour (simulated activity between
+# fictional demo accounts, disclosed as such in the app).
+#
+# It runs by itself as soon as main records a Fuji deployment (packages/sdk/deployments/43113.json, written
+# by the Deploy to Fuji workflow); without a record or without the FUJI_DEPLOYER_KEY secret a run ends with
+# a notice. Off switch: repository variable FUJI_KEEPER_ENABLED = false (scheduled runs are skipped; a manual
+# run still works).
 #
 # Twice an hour (:07 and :37): GitHub delays or drops scheduled runs under load, and every index period
-# (1 h) needs one run while it is open. The second run of a period finds it SUFFICIENT and sends nothing.
+# (1 h) needs one run while it is open. A run with nothing due sends no transaction (checked on a local
+# chain), so the second run of a period costs nothing.
 #
-# Expected cost (activity on, defaults: four keys, one lot per trade), measured over six hourly runs on a
-# local chain: about 12.5 million gas per index period for the activity (22 trades, 41-54 transactions)
-# and about 3 million for publishing, listing and settling the positions it creates: about 15.5 million
-# gas per period, 370 million a day:
-#   at  1 nAVAX per gas ≈ 0.37 AVAX a day
-#   at  5 nAVAX per gas ≈ 1.9 AVAX a day
-#   at 25 nAVAX per gas ≈ 9.3 AVAX a day
-# Each run prints its gas and AVAX. Check the Fuji base fee on the explorer and keep FUJI_DEPLOYER_KEY's
-# wallet funded for a few days at that rate; below FUJI_KEEPER_ACTIVITY_MIN_AVAX (default 0.5 AVAX, and
-# below five runs at the current gas price) the activity step is skipped with a warning and the rest of the
-# keeper still runs. To spend less, narrow FUJI_KEEPER_ACTIVITY_KEYS (cost scales with the number of keys)
-# or set FUJI_KEEPER_ACTIVITY to 0.
+# Cost, measured on a local chain over 19 hourly index periods: publishing the five keys and listing the
+# next hourly series of the four DGT keys about 1 million gas per period, plus about 4 million per activity
+# key (its 5-7 trades and the settlement of the positions they create). Defaults: two activity keys
+# (DGT.G1.USE.D2, DGT.G2.EUW.D2), about 9.3 million gas per period, 225 million a day:
+#   at  1 nAVAX per gas ≈ 0.23 AVAX a day   (one key ≈ 0.12, four keys ≈ 0.42)
+#   at  5 nAVAX per gas ≈ 1.1 AVAX a day
+#   at 25 nAVAX per gas ≈ 5.6 AVAX a day
+# The Fuji gas tracker read about 0 nAVAX on 31 Oct 2026 (far below 1 nAVAX, where all of this costs next
+# to nothing), but validators vote the minimum gas price, so read the summary of each run: it prints the gas
+# price, what a day costs at it and how long the deployer's balance lasts. Below
+# FUJI_KEEPER_ACTIVITY_MIN_AVAX (default 0.05 AVAX, and below five runs at the current gas price) the
+# activity step is skipped with a warning and the rest of the keeper still runs. To spend less, set
+# FUJI_KEEPER_ACTIVITY_KEYS to one key (DGT.G1.USE.D2) or FUJI_KEEPER_ACTIVITY to 0; `all` keeps the four
+# DGT keys active.
 on:
   schedule:
     - cron: "7,37 * * * *"
@@ -28,6 +35,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # to see a Deploy to Fuji run in progress
 
 concurrency:
   group: fuji-keeper
@@ -35,25 +43,55 @@ concurrency:
 
 jobs:
   keeper:
-    if: ${{ github.event_name == 'workflow_dispatch' || vars.FUJI_KEEPER_ENABLED == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.FUJI_KEEPER_ENABLED != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       RPC_URL: ${{ vars.FUJI_RPC_URL || 'https://api.avax-test.network/ext/bc/C/rpc' }}
       DEPLOYER_KEY: ${{ secrets.FUJI_DEPLOYER_KEY }}
       KEEPER_ACTIVITY: ${{ vars.FUJI_KEEPER_ACTIVITY || '1' }}
-      KEEPER_ACTIVITY_KEYS: ${{ vars.FUJI_KEEPER_ACTIVITY_KEYS || '' }}
+      KEEPER_ACTIVITY_KEYS: ${{ vars.FUJI_KEEPER_ACTIVITY_KEYS || 'DGT.G1.USE.D2,DGT.G2.EUW.D2' }}
       KEEPER_ACTIVITY_LOTS: ${{ vars.FUJI_KEEPER_ACTIVITY_LOTS || '1' }}
-      KEEPER_ACTIVITY_MIN_AVAX: ${{ vars.FUJI_KEEPER_ACTIVITY_MIN_AVAX || '0.5' }}
+      KEEPER_ACTIVITY_MIN_AVAX: ${{ vars.FUJI_KEEPER_ACTIVITY_MIN_AVAX || '0.05' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check for a Fuji deployment, the deployer key and a deploy in progress
+        id: ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f packages/sdk/deployments/43113.json ]; then
+            echo "::notice title=Fuji keeper idle::No Fuji deployment is recorded on ${GITHUB_REF_NAME} yet (packages/sdk/deployments/43113.json). Run the Deploy to Fuji workflow on main; the keeper starts by itself."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$DEPLOYER_KEY" ]; then
+            echo "::notice title=Fuji keeper idle::The FUJI_DEPLOYER_KEY repository secret is not set, so there is no key to send the keeper's transactions."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # a deploy and its seed send from the same key: two senders at once would race for nonces
+          deploying=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy-fuji.yml --json status --jq '[.[] | select(.status != "completed")] | length' 2>/dev/null || echo "unknown")
+          if [ "$deploying" = "unknown" ]; then
+            echo "::warning::Could not list Deploy to Fuji runs; going on."
+          elif [ "$deploying" != "0" ]; then
+            echo "::notice title=Fuji keeper paused::A Deploy to Fuji run is in progress and sends from the same key; this run skips."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v4
+        if: steps.ready.outputs.ready == 'true'
         with:
           version: 10.28.0
       - uses: actions/setup-node@v4
+        if: steps.ready.outputs.ready == 'true'
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @tne/contracts build
-      - run: pnpm --filter @tne/contracts keeper:fuji
+      - if: steps.ready.outputs.ready == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.ready.outputs.ready == 'true'
+        run: pnpm --filter @tne/contracts build
+      - if: steps.ready.outputs.ready == 'true'
+        run: pnpm --filter @tne/contracts keeper:fuji

@@ -19,6 +19,10 @@
  * desk RECORDER_ROLE on the index. The consent authority signs for the instrument family
  * PTU.AZURE-OPENAI. Index keys of SPEC §9 are labelled (which makes them known to the index) and get an
  * IndexFeed each.
+ *
+ * Resuming: with a DeployJournal (deploy.ts keeps one in a file on live networks), a run that stopped
+ * half-way (out of gas, an RPC failure) is simply run again: every contract it deployed is reused and every
+ * write it completed is not sent again, so only the remaining steps cost gas.
  */
 import {
   getAddress,
@@ -121,6 +125,53 @@ export interface DeployTarget {
   readonly wallet: Wallet;
 }
 
+/** A contract an earlier run deployed in a journaled step. */
+export interface JournalDeployment {
+  readonly address: Address;
+  /** Block of its deployment transaction. */
+  readonly blockNumber: number;
+}
+
+/**
+ * The steps a deployment has completed, so that running it again after a failure resumes it. A step is
+ * named by its chain, contract, bytecode (deployments) or address and function (writes), and arguments
+ * (journalStep), so only the same step of the same plan matches; a changed contract or setting is deployed
+ * or sent anew.
+ */
+export interface DeployJournal {
+  /** The contract an earlier run deployed in `step`, if any. */
+  deployed(step: string): JournalDeployment | undefined;
+  /** Whether an earlier run completed the write `step`. */
+  wrote(step: string): boolean;
+  /** Records a completed step (with the contract, for a deployment). */
+  record(step: string, deployed?: JournalDeployment): void;
+}
+
+/** A journal held in memory (tests; deploy.ts keeps a FileDeployJournal on live networks). */
+export class MemoryDeployJournal implements DeployJournal {
+  readonly steps = new Map<string, JournalDeployment | true>();
+
+  deployed(step: string): JournalDeployment | undefined {
+    const v = this.steps.get(step);
+    return v === undefined || v === true ? undefined : v;
+  }
+
+  wrote(step: string): boolean {
+    return this.steps.get(step) === true;
+  }
+
+  record(step: string, deployed?: JournalDeployment): void {
+    this.steps.set(step, deployed ?? true);
+  }
+}
+
+const stableJson = (value: unknown): string => JSON.stringify(value, (_, v: unknown) => (typeof v === 'bigint' ? v.toString() : v));
+
+/** The journal name of one step: "<chainId> <what> <hash of its code and arguments>". */
+export function journalStep(chainId: number, what: string, ...parts: readonly unknown[]): string {
+  return `${chainId} ${what} ${keccak256(stringToBytes(stableJson(parts))).slice(0, 18)}`;
+}
+
 export interface DeployOptions {
   readonly mode: DeploymentMode;
   readonly accounts: DeployAccounts;
@@ -139,6 +190,8 @@ export interface DeployOptions {
    * the deploy before anything is sent.
    */
   readonly blockchainIDs?: { readonly core?: Hex; readonly cchain?: Hex };
+  /** Resume from (and record into) this journal: steps it holds are not sent again. */
+  readonly journal?: DeployJournal;
   readonly log?: (line: string) => void;
 }
 
@@ -188,11 +241,13 @@ class ChainDeployer {
   readonly target: DeployTarget;
   readonly log: (line: string) => void;
   private readonly tag: string;
+  private readonly journal: DeployJournal | undefined;
 
-  constructor(target: DeployTarget, log: (line: string) => void, tag: string) {
+  constructor(target: DeployTarget, log: (line: string) => void, tag: string, journal?: DeployJournal) {
     this.target = target;
     this.log = log;
     this.tag = tag;
+    this.journal = journal;
   }
 
   get ctx(): ChainContext {
@@ -207,25 +262,52 @@ class ChainDeployer {
     return this.target.wallet.account.address;
   }
 
-  /** Deploys `name` with `args`; records it under `record` (default: the contract name). */
+  /**
+   * Deploys `name` with `args`; records it under `record` (default: the contract name). With a journal, the
+   * contract an earlier run deployed with the same bytecode and arguments is reused when it has code.
+   */
   async deploy<N extends DeployableName>(name: N, args: ContractConstructorArgs<Abis[N]>, record: string | null = name): Promise<Address> {
     const { abi, bytecode } = artifact(name);
-    const receipt = await send(this.ctx, `deploy ${name} on chain ${this.ctx.chainId}`, () =>
-      this.wallet.deployContract({ abi: abi as Abi, bytecode, args: args as readonly unknown[] }),
-    );
-    if (!receipt.contractAddress) throw new Error(`deploy ${name}: the receipt has no contract address`);
-    const address = getAddress(receipt.contractAddress);
-    if (this.firstBlock === undefined || receipt.blockNumber < this.firstBlock) this.firstBlock = receipt.blockNumber;
+    const step = journalStep(this.ctx.chainId, `deploy ${name}`, keccak256(bytecode), args);
+    const earlier = this.journal?.deployed(step);
+    let address: Address;
+    let block: bigint;
+    let note = '';
+    if (earlier !== undefined && (await this.hasCode(earlier.address))) {
+      address = getAddress(earlier.address);
+      block = BigInt(earlier.blockNumber);
+      note = ' (deployed by an earlier run)';
+    } else {
+      const receipt = await send(this.ctx, `deploy ${name} on chain ${this.ctx.chainId}`, () =>
+        this.wallet.deployContract({ abi: abi as Abi, bytecode, args: args as readonly unknown[] }),
+      );
+      if (!receipt.contractAddress) throw new Error(`deploy ${name}: the receipt has no contract address`);
+      address = getAddress(receipt.contractAddress);
+      block = receipt.blockNumber;
+      this.journal?.record(step, { address, blockNumber: Number(block) });
+    }
+    if (this.firstBlock === undefined || block < this.firstBlock) this.firstBlock = block;
     if (record) this.contracts[record] = address;
-    this.log(`  ${this.tag} ${(record ?? name).padEnd(24)} ${address}`);
+    this.log(`  ${this.tag} ${(record ?? name).padEnd(24)} ${address}${note}`);
     return address;
   }
 
-  /** Sends a write to a deployed contract, typed by the SDK ABI of `name`. */
+  /**
+   * Sends a write to a deployed contract, typed by the SDK ABI of `name`; skipped when the journal holds it
+   * (every write of the deployment is idempotent, so one sent again after a lost journal entry is harmless).
+   */
   async write<N extends DeployableName>(name: N, address: Address, functionName: string, args: readonly unknown[]): Promise<void> {
+    const step = journalStep(this.ctx.chainId, `${name}.${functionName}`, address, args);
+    if (this.journal?.wrote(step)) return;
     await send(this.ctx, `${name}.${functionName} on chain ${this.ctx.chainId}`, () =>
       this.wallet.writeContract({ address, abi: abiOf(name) as Abi, functionName, args }),
     );
+    this.journal?.record(step);
+  }
+
+  private async hasCode(address: Address): Promise<boolean> {
+    const code = await this.ctx.publicClient.getCode({ address });
+    return code !== undefined && code !== '0x';
   }
 
   async grant<N extends DeployableName>(name: N, address: Address, role: keyof typeof Roles, to: Address): Promise<void> {
@@ -355,7 +437,7 @@ export async function deployAll(targets: { readonly core: DeployTarget; readonly
   const reportGrace = opts.reportGrace ?? 3_600n;
   if (indexPeriod <= 0n) throw new Error('indexPeriod must be positive');
   if (reportGrace > 30n * 86_400n) throw new Error('reportGrace must be at most 30 days');
-  const core = new ChainDeployer(targets.core, log, `[${targets.core.ctx.chainId}]`);
+  const core = new ChainDeployer(targets.core, log, `[${targets.core.ctx.chainId}]`, opts.journal);
   const accounts = {
     ops: core.deployer,
     attestors: [...opts.accounts.attestors],
@@ -383,7 +465,7 @@ export async function deployAll(targets: { readonly core: DeployTarget; readonly
 
   // ── l1 / multichain-local ──
   if (!targets.cchain) throw new Error(`${opts.mode} mode needs a C-Chain target`);
-  const cchain = new ChainDeployer(targets.cchain, log, `[${targets.cchain.ctx.chainId}]`);
+  const cchain = new ChainDeployer(targets.cchain, log, `[${targets.cchain.ctx.chainId}]`, opts.journal);
   if (cchain.ctx.chainId === core.ctx.chainId) throw new Error(`C-Chain and the T&E L1 must be different chains (both are ${core.ctx.chainId})`);
   const relayers = [...new Set([...(opts.accounts.relayers ?? [])].map((a) => getAddress(a)))];
 

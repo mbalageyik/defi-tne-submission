@@ -5,6 +5,10 @@
  *
  *   tsx scripts/gen-deployments.ts            regenerate
  *   tsx scripts/gen-deployments.ts --check    exit 1 if the index is out of date
+ *   tsx scripts/gen-deployments.ts --dir <deployments dir> --out <index.ts>
+ *                                             another directory of records and index file (e.g. a
+ *                                             throwaway deployment's DEPLOYMENTS_OUT_DIR); relative paths
+ *                                             are taken from the directory the command was started in
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -97,12 +101,30 @@ export function generateDeploymentsIndex(options: GenerateDeploymentsOptions = {
 
 const isMain = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
+/** `--name value` or `--name=value` from `argv`. */
+function argValue(argv: readonly string[], name: string): string | undefined {
+  const i = argv.indexOf(`--${name}`);
+  if (i >= 0) return argv[i + 1];
+  const eq = argv.find((a) => a.startsWith(`--${name}=`));
+  return eq?.slice(name.length + 3);
+}
+
 if (isMain) {
-  const check = process.argv.includes('--check');
+  const argv = process.argv.slice(2);
+  const check = argv.includes('--check');
+  // pnpm runs package scripts in the package directory and passes the caller's directory as INIT_CWD
+  const base = process.env['INIT_CWD'] ?? process.cwd();
+  const dirArg = argValue(argv, 'dir');
+  const outArg = argValue(argv, 'out');
+  const indexFile = outArg !== undefined ? resolve(base, outArg) : DEFAULT_INDEX_FILE;
   try {
-    const { files, changed } = generateDeploymentsIndex({ check });
+    const { files, changed } = generateDeploymentsIndex({
+      check,
+      indexFile,
+      ...(dirArg !== undefined ? { deploymentsDir: resolve(base, dirArg) } : {}),
+    });
     const summary = files.length === 0 ? 'no deployments' : files.map((f) => `${f.chainId} (${f.network}, ${f.mode})`).join(', ');
-    const where = relative(process.cwd(), DEFAULT_INDEX_FILE) || DEFAULT_INDEX_FILE;
+    const where = relative(process.cwd(), indexFile) || indexFile;
     if (check && changed) {
       console.error(`${where} is out of date (${summary}); run: pnpm --filter @tne/sdk gen:deployments`);
       process.exitCode = 1;

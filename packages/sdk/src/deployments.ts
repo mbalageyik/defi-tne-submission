@@ -4,7 +4,8 @@
  * `src/deployments/index.ts`, which imports each one statically so the same code works in Node (tsx)
  * and in the browser (Vite). Documents are validated on first use.
  */
-import type { Address } from 'viem';
+import type { Address, Chain } from 'viem';
+import { deploymentChain, getChain } from './chains.js';
 import { RAW_DEPLOYMENTS } from './deployments/index.js';
 import { DeploymentError, parseDeployment, type Deployment, type DeploymentContractName } from './deployments/schema.js';
 
@@ -54,6 +55,22 @@ export const requireDeployment = (chainId: number): Deployment => registry().req
 
 /** Every bundled deployment, ascending by chain id. */
 export const listDeployments = (): readonly Deployment[] => registry().list();
+
+/**
+ * The chains that only deployment records describe (`Deployment.chain`, e.g. our Avalanche L1 on Fuji):
+ * every record of `deployments` (default: the bundled ones) with a chain description whose chain id the
+ * SDK does not define itself, as viem chains, ascending by chain id. Apps list these next to the built-in
+ * networks, so a new L1 appears once its record is committed.
+ */
+export function listDeploymentChains(deployments: readonly Deployment[] = listDeployments()): readonly Chain[] {
+  return [...deployments]
+    .sort((a, b) => a.chainId - b.chainId)
+    .flatMap((d) => {
+      if (getChain(d.chainId)) return [];
+      const chain = deploymentChain(d);
+      return chain ? [chain] : [];
+    });
+}
 
 /** Address of a named contract in a deployment; throws when that chain does not have it. */
 export function contractAddress(deployment: Deployment, name: DeploymentContractName | (string & {})): Address {

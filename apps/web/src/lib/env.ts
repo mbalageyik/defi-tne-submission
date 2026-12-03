@@ -2,7 +2,7 @@
  * Build-time configuration from VITE_* variables (.env.example documents them). Parsed by a pure
  * function so tests can feed it any environment; `appEnv` is the parsed build environment.
  */
-import { FUJI_CHAIN_ID, LOCALHOST_CHAIN_ID, TNE_L1_CHAIN_ID, isSupportedChainId } from '@tne/sdk';
+import { FUJI_CHAIN_ID, LOCALHOST_CHAIN_ID, TNE_L1_CHAIN_ID, isSupportedChainId, listDeploymentChains, listDeployments } from '@tne/sdk';
 import { SNAPSHOT_CHAIN_ID } from './snapshotReplay.js';
 
 export interface AppEnv {
@@ -43,16 +43,26 @@ const url = (env: RawEnv, name: string): string | undefined => {
   return v.replace(/\/+$/, '');
 };
 
-/** Parses VITE_* settings. Throws a TypeError naming the variable when one is malformed. */
-export function readEnv(env: RawEnv): AppEnv {
+/** Chains a bundled deployment record describes (our Avalanche L1): they are networks of the app too. */
+const describedChainIds = (): readonly number[] => listDeploymentChains(listDeployments()).map((c) => c.id);
+
+/** `VITE_RPC_URL_<chainId>`: the RPC of any one chain, e.g. a new node of our Avalanche L1. */
+const RPC_URL_VAR = /^VITE_RPC_URL_(\d+)$/;
+
+/**
+ * Parses VITE_* settings. Throws a TypeError naming the variable when one is malformed. `described` are
+ * the chain ids deployment records add (default: this build's), which VITE_DEFAULT_CHAIN_ID may name too.
+ */
+export function readEnv(env: RawEnv, described: readonly number[] = describedChainIds()): AppEnv {
   const chainText = text(env, 'VITE_DEFAULT_CHAIN_ID');
   // Unset: a production (static) build follows the default-network rule; the dev server and tests start on the local devnet.
   let defaultChainId: number | null = env['PROD'] === true ? null : LOCALHOST_CHAIN_ID;
   if (chainText !== undefined) {
     const id = Number(chainText);
-    if (!Number.isSafeInteger(id) || !(isSupportedChainId(id) || id === SNAPSHOT_CHAIN_ID)) {
+    if (!Number.isSafeInteger(id) || !(isSupportedChainId(id) || id === SNAPSHOT_CHAIN_ID || described.includes(id))) {
+      const more = described.length > 0 ? `, ${described.join(', ')}` : '';
       throw new TypeError(
-        `VITE_DEFAULT_CHAIN_ID must be ${LOCALHOST_CHAIN_ID}, ${FUJI_CHAIN_ID}, ${TNE_L1_CHAIN_ID} or ${SNAPSHOT_CHAIN_ID} (Demo snapshot), got ${JSON.stringify(chainText)}`,
+        `VITE_DEFAULT_CHAIN_ID must be ${LOCALHOST_CHAIN_ID}, ${FUJI_CHAIN_ID}, ${TNE_L1_CHAIN_ID}${more} or ${SNAPSHOT_CHAIN_ID} (Demo snapshot), got ${JSON.stringify(chainText)}`,
       );
     }
     defaultChainId = id;
@@ -74,6 +84,11 @@ export function readEnv(env: RawEnv): AppEnv {
   if (local) rpcUrls[LOCALHOST_CHAIN_ID] = local;
   if (fuji) rpcUrls[FUJI_CHAIN_ID] = fuji;
   if (l1) rpcUrls[TNE_L1_CHAIN_ID] = l1;
+  for (const name of Object.keys(env).sort()) {
+    const m = RPC_URL_VAR.exec(name);
+    const u = m ? url(env, name) : undefined;
+    if (m && u) rpcUrls[Number(m[1])] = u;
+  }
   return {
     defaultChainId,
     rpcUrls,

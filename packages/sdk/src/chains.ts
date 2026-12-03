@@ -5,9 +5,13 @@
  *  - `tneL1Local` 202612: the T&E Compute L1 run locally (subnet-evm, or the second Hardhat node of
  *    multichain-local mode), gas token TNEG, default RPC http://127.0.0.1:8546
  * Override RPC URLs with `withRpcUrl` (e.g. from RPC_URL / L1_RPC_URL / VITE_* settings).
+ *
+ * Any other chain is described by its deployment record (`Deployment.chain`, written by the deploy-l1
+ * workflow for our Avalanche L1 on Fuji): `deploymentChain` turns that description into a viem chain.
  */
 import { defineChain, type Chain } from 'viem';
 import { avalancheFuji } from 'viem/chains';
+import type { Deployment } from './deployments/schema.js';
 
 export { avalancheFuji };
 
@@ -48,6 +52,27 @@ export function getChain(chainId: number): SupportedChain | undefined {
 /** Local development chains (no public explorer, time travel allowed). */
 export function isLocalChain(chainId: number): boolean {
   return chainId === LOCALHOST_CHAIN_ID || chainId === TNE_L1_CHAIN_ID;
+}
+
+/**
+ * The viem chain a deployment record describes (`chain`: name, gas token, RPC URLs, Multicall3; the
+ * record's `explorer` as block explorer), or undefined when the record has no description. Chains the
+ * SDK defines (`getChain`) keep their own definition: use this for the others.
+ */
+export function deploymentChain(deployment: Pick<Deployment, 'chainId' | 'explorer' | 'chain'>): Chain | undefined {
+  const c = deployment.chain;
+  if (!c) return undefined;
+  const http = c.rpcUrls.filter((u) => /^https?:\/\//.test(u));
+  const webSocket = c.rpcUrls.filter((u) => /^wss?:\/\//.test(u));
+  return defineChain({
+    id: deployment.chainId,
+    name: c.name,
+    nativeCurrency: { ...c.nativeCurrency },
+    rpcUrls: { default: { http, ...(webSocket.length > 0 ? { webSocket } : {}) } },
+    ...(deployment.explorer ? { blockExplorers: { default: { name: 'Explorer', url: deployment.explorer.replace(/\/+$/, '') } } } : {}),
+    ...(c.multicall3 ? { contracts: { multicall3: { address: c.multicall3 } } } : {}),
+    testnet: c.testnet,
+  });
 }
 
 /** A copy of `chain` whose default (and public) RPC is `url`. */
