@@ -7,8 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p e2e/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p e2e/tsconfig.json && tsc --noEmit -p scripts/tsconfig.json",
     "test": "tsx --tsconfig tsconfig.node.json --test test/*.test.ts test/*.test.tsx",
+    "test:snapshot": "tsx --tsconfig tsconfig.node.json --test test/snapshotSite.e2e.ts",
+    "snapshot": "tsx scripts/record-snapshot.ts",
     "screenshots": "node scripts/screenshots.cjs"
   },
   "dependencies": {

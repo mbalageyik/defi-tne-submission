@@ -34,9 +34,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @tne/contracts build && pnpm --filter @tne/sdk gen
-      - name: Build web app (Fuji by default)
-        env:
-          VITE_DEFAULT_CHAIN_ID: "43113"
+      # No VITE_DEFAULT_CHAIN_ID: the build opens on Fuji when it carries a Fuji deployment, else on the
+      # Demo snapshot (apps/web/public/snapshot, a read-only recording of a local run); both are offered.
+      - name: Build web app (Fuji when deployed, else the Demo snapshot)
         run: pnpm --filter @tne/web build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

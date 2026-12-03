@@ -44,6 +44,17 @@ export class SnapshotMissError extends BaseError {
   }
 }
 
+/**
+ * Keys of the requests the recording did not hold, in this page (the first 200): the static-site check
+ * reads them through `globalThis.__tneSnapshotMisses` to prove every route was recorded.
+ */
+export const snapshotMisses: string[] = [];
+(globalThis as { __tneSnapshotMisses?: string[] }).__tneSnapshotMisses = snapshotMisses;
+
+const missed = (key: string): void => {
+  if (snapshotMisses.length < 200) snapshotMisses.push(key);
+};
+
 // ── Recordings ───────────────────────────────────────────────────────────────────────────
 
 export interface RecordedRpcError {
@@ -55,7 +66,7 @@ export interface RecordedRpcError {
 /** The node's answer to one call: its result, or its JSON-RPC error (a revert, for example). */
 export type RecordedRpc = { readonly result: unknown } | { readonly error: RecordedRpcError };
 
-/** rpc.json: every distinct call the app made, as [method, params, answer], sorted by key. */
+/** rpc.json.gz: every distinct call the app made, as [method, params, answer], sorted by key (gzip-compressed JSON). */
 export interface RpcRecording {
   readonly version: 1;
   readonly chainId: number;
@@ -153,7 +164,7 @@ export interface RpcIndex {
 }
 
 export function indexRpc(recording: RpcRecording): RpcIndex {
-  if (recording.version !== 1 || !Array.isArray(recording.entries)) throw new TypeError('snapshot rpc.json: unsupported format');
+  if (recording.version !== 1 || !Array.isArray(recording.entries)) throw new TypeError('snapshot rpc.json.gz: unsupported format');
   const calls = new Map<string, RecordedRpc>();
   for (const [method, params, answer] of recording.entries) calls.set(requestKey(method, params), answer);
   return { chainId: recording.chainId, calls };
@@ -169,8 +180,12 @@ export function replayCall(index: RpcIndex, method: string, params: unknown): un
   if (method === 'net_version') return String(index.chainId);
   if (method === 'eth_accounts') return [];
   if (isWriteMethod(method)) throw new SnapshotReadOnlyError(method);
-  const answer = index.calls.get(requestKey(method, params));
-  if (!answer) throw new SnapshotMissError(method);
+  const key = requestKey(method, params);
+  const answer = index.calls.get(key);
+  if (!answer) {
+    missed(key);
+    throw new SnapshotMissError(method);
+  }
   if ('error' in answer) throw new RpcRequestError({ body: { method, params }, error: answer.error, url: 'snapshot' });
   return answer.result;
 }
@@ -265,5 +280,6 @@ export function replayHttp(index: HttpIndex, url: string, method = 'GET'): Recor
   const verb = method.toUpperCase();
   if (verb !== 'GET' && verb !== 'HEAD') return { status: 405, body: { error: { message: SNAPSHOT_READ_ONLY } } };
   const hit = index.responses.get(httpKey(target.service, 'GET', target.path));
+  if (!hit) missed(httpKey(target.service, 'GET', target.path));
   return hit ?? { status: 404, body: { error: { message: `Not in the demo snapshot: GET ${target.path} on the ${target.service} was not recorded` } } };
 }

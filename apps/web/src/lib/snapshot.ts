@@ -3,7 +3,7 @@
  * written by `pnpm --filter @tne/web snapshot`), offered next to Fuji and the local devnet so the
  * static site shows a full market with no chain, gateway or keeper behind it.
  *
- *  - Reads: a custom EIP-1193 transport answers from rpc.json (lib/snapshotReplay.ts); the gateway's
+ *  - Reads: a custom EIP-1193 transport answers from rpc.json.gz (lib/snapshotReplay.ts); the gateway's
  *    GETs come from http.json through `snapshot://` URLs, which a fetch shim answers in the page.
  *  - Time: the app's clock for the snapshot is frozen at the recorded chain time, so every query that
  *    depends on "now" asks exactly what was recorded.
@@ -53,7 +53,7 @@ export function snapshotChain(env: AppEnv = appEnv): Chain {
     id: SNAPSHOT_CHAIN_ID,
     name: 'Demo snapshot',
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-    rpcUrls: { default: { http: [env.snapshotRecord?.rpc ?? 'snapshot/rpc.json'] } },
+    rpcUrls: { default: { http: [env.snapshotRecord?.rpc ?? 'snapshot/rpc.json.gz'] } },
     testnet: true,
   });
 }
@@ -69,7 +69,16 @@ export const snapshotAsset = (name: string, version?: string): string =>
 async function getFile(url: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(url, init);
   if (!response.ok) throw new Error(`The demo snapshot file ${url} answered HTTP ${response.status}`);
-  return response.json() as Promise<unknown>;
+  return parseMaybeGzip(new Uint8Array(await response.arrayBuffer()));
+}
+
+/** JSON from bytes that may be gzip (the recording is stored compressed; a server may also have unpacked it already). */
+export async function parseMaybeGzip(bytes: Uint8Array): Promise<unknown> {
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return JSON.parse(await new Response(stream).text()) as unknown;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
 }
 
 export interface SnapshotMeta {
@@ -135,13 +144,17 @@ export const snapshotNowMs = (): number | undefined => (meta ? meta.manifest.cha
 
 // ── Transport ────────────────────────────────────────────────────────────────────────────
 
+/** An absolute path on the page's own origin as a full URL (the recorder's proxies); URLs stay as they are. */
+const onPageOrigin = (urlOrPath: string): string =>
+  urlOrPath.startsWith('/') && typeof location !== 'undefined' ? `${location.origin}${urlOrPath}` : urlOrPath;
+
 let rpcLoad: Promise<RpcRecording> | undefined;
 let httpLoad: Promise<HttpIndex> | undefined;
 
 const versioned = async (name: string): Promise<unknown> => getFile(snapshotAsset(name, (await loadSnapshotMeta()).manifest.recordedAt));
 
 function loadRpc(): Promise<RpcRecording> {
-  rpcLoad ??= versioned('rpc.json') as Promise<RpcRecording>;
+  rpcLoad ??= versioned('rpc.json.gz') as Promise<RpcRecording>;
   rpcLoad.catch(() => {
     rpcLoad = undefined;
   });
@@ -161,7 +174,7 @@ function loadHttp(): Promise<HttpIndex> {
  * like the local devnet's. No retries: a request the recording lacks fails at once.
  */
 export function snapshotTransport(env: AppEnv = appEnv): Transport {
-  if (env.snapshotRecord) return http(env.snapshotRecord.rpc, { batch: { batchSize: 100, wait: 4 }, retryCount: 0 });
+  if (env.snapshotRecord) return http(onPageOrigin(env.snapshotRecord.rpc), { batch: { batchSize: 100, wait: 4 }, retryCount: 0 });
   return custom(createReplayProvider({ chainId: SNAPSHOT_CHAIN_ID, load: loadRpc }), { retryCount: 0 });
 }
 

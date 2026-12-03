@@ -15,6 +15,7 @@ import { explainError } from '../lib/errors.js';
 import { useSelectedChainId } from '../lib/network.js';
 import { addChainToWallet, injectedWallet } from '../lib/walletChain.js';
 import { useProtocol } from '../lib/protocol.js';
+import { isSnapshotChain } from '../lib/snapshot.js';
 import { useToasts } from './Toast.js';
 
 /** Avalanche Fuji's public faucet: test AVAX to pay gas. */
@@ -163,7 +164,8 @@ export function SwitchNetworkButton() {
   const { connector, chainId: walletChainId, isConnected } = useAccount();
   const { switchChainAsync, isPending } = useSwitchChain();
   const toasts = useToasts();
-  if (!isConnected || isDemoConnector(connector) || walletChainId === undefined || walletChainId === chainId || protocol.status !== 'deployed') return null;
+  // (the Demo snapshot is read-only: no wallet is asked to switch to it)
+  if (!isConnected || isDemoConnector(connector) || walletChainId === undefined || walletChainId === chainId || protocol.status !== 'deployed' || isSnapshotChain(chainId)) return null;
   return (
     <button
       type="button"

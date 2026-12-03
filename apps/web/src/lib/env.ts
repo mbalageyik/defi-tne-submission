@@ -20,7 +20,8 @@ export interface AppEnv {
   readonly keeperUrl: string;
   /**
    * Recording builds only (apps/web/scripts/record-snapshot.ts): the Demo snapshot reads through the
-   * recorder's JSON-RPC proxy (`rpc`) and its gateway and keeper proxies under `http`, instead of replaying.
+   * recorder's JSON-RPC proxy (`rpc`) and its gateway and keeper proxies under `http` (URLs, or paths on
+   * the page's own origin), instead of replaying.
    */
   readonly snapshotRecord: { readonly rpc: string; readonly http: string } | null;
 }
@@ -56,8 +57,13 @@ export function readEnv(env: RawEnv): AppEnv {
     }
     defaultChainId = id;
   }
-  const recordRpc = url(env, 'VITE_SNAPSHOT_RECORD_RPC');
-  const recordHttp = url(env, 'VITE_SNAPSHOT_RECORD_HTTP');
+  // The recorder serves the app and its proxies from one origin per browser context: absolute paths are allowed here.
+  const recordUrl = (name: string): string | undefined => {
+    const v = text(env, name);
+    return v !== undefined && /^\/[^\s]*$/.test(v) ? v.replace(/\/+$/, '') : url(env, name);
+  };
+  const recordRpc = recordUrl('VITE_SNAPSHOT_RECORD_RPC');
+  const recordHttp = recordUrl('VITE_SNAPSHOT_RECORD_HTTP');
   if ((recordRpc === undefined) !== (recordHttp === undefined)) {
     throw new TypeError('VITE_SNAPSHOT_RECORD_RPC and VITE_SNAPSHOT_RECORD_HTTP are set together (the snapshot recorder sets both)');
   }
