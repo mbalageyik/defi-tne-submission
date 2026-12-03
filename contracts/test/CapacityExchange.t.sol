@@ -1397,3 +1397,712 @@ contract CapacityExchangeTradingTest is ExchangeTestBase {
         assertTrue(exchange.getOrder(askId).active, "trade rolled back");
     }
 }
+
+contract CapacityExchangeSettlementTest is ExchangeTestBase {
+    uint64 internal constant SPOT_260 = 2_600_000;
+    uint64 internal constant SPOT_065 = 650_000;
+
+    function setUp() public override {
+        super.setUp();
+        _depositCollateral(dcG2, 5_000 * USD);
+        _depositCollateral(dcG1, 5_000 * USD);
+    }
+
+    function _claim(uint256 seriesId, address seller) internal pure returns (bytes32) {
+        return keccak256(abi.encode(seriesId, seller));
+    }
+
+    /// @dev localG4 sells 500 lots of hG4 at $0.62 ($186 notional) to `buyer`, posting exactly the 20%
+    ///      requirement ($37.20) as collateral.
+    function _localBigTrade(address buyer) internal {
+        _depositCollateral(localG4, 37_200_000);
+        _trade(localG4, hG4, P062, 500, buyer);
+        assertEq(_required(localG4), 37_200_000, "fully used collateral");
+    }
+
+    // ── Rulebook settlements ────────────────────────────────────────────────────────────
+
+    function test_settle_fullDelivery() public {
+        _trade(dcG2, h, P245, 10, buyer1); // $14.70 notional
+        _warpToEnd(h);
+        _report(h, dcG2, 10_000, P245);
+        uint256 treasuryBefore = _bal(treasury);
+        uint256 leviesBefore = vault.totalLevies();
+
+        // payout = $14.70 − 3% = $14.259; levy 40 bps = $0.0588; treasury $0.3822
+        vm.expectEmit(true, true, false, true, address(exchange));
+        emit ICapacityExchange.SellerSettled(h, dcG2, 10_000, 14_259_000, 0, 0, 0, 0, 0, false);
+        vm.expectEmit(true, false, false, true, address(exchange));
+        emit ICapacityExchange.SeriesFinalized(h, 0, 10);
+        vm.prank(stranger); // settlement is permissionless; the payout still goes to the seller
+        exchange.settleSeller(h, dcG2);
+
+        assertEq(_bal(dcG2), 14_259_000, "seller paid delivered - fee");
+        assertEq(_bal(stranger), 0, "caller gets nothing");
+        assertEq(_bal(treasury) - treasuryBefore, 382_200, "treasury");
+        assertEq(vault.totalLevies() - leviesBefore, 58_800, "seller-fee levy");
+        Position memory p = _position(h, dcG2);
+        assertTrue(p.settled, "settled");
+        assertFalse(p.defaulted, "reported");
+        assertEq(uint256(p.deliveredBps), 10_000, "d");
+        assertEq(uint256(p.sellerPayout), 14_259_000, "payout");
+        assertEq(uint256(p.refund) + p.imbalance + p.collateralSlashed + p.vaultCovered, 0, "nothing owed");
+        SeriesBook memory b = _book(h);
+        assertEq(uint256(b.escrow), 0, "escrow released");
+        assertEq(uint256(b.buyerPool), 0, "nothing for holders");
+        assertEq(uint256(b.settledLots), 10, "settled lots");
+        assertEq(uint256(b.settledSellers), 1, "settled sellers");
+        assertTrue(b.finalized, "finalized");
+        assertEq(_open(dcG2), 0, "obligation closed");
+        assertEq(_deposited(dcG2), 5_000 * USD, "collateral intact");
+        assertEq(_redeem(buyer1, h, 10), 0, "redeems for nothing");
+        assertEq(_units(buyer1, h), 0, "units burned");
+    }
+
+    function test_settle_partialDelivery_collateralPaysTheImbalance() public {
+        _trade(dcG2, h, P245, 10, buyer1); // $14.70 at VWAP $2.45
+        _warpToEnd(h);
+        _report(h, dcG2, 8_200, SPOT_260);
+        // delivered $12.054, refund $2.646, fee 3% = $0.36162 (levy $0.048216), payout $11.69238
+        // shortfall 18% × 6,000,000 = 1,080,000 dTok; A = max(15% × $2.60, $0.25) = $0.39;
+        // IP = ($2.60 − $2.45) + $0.39 = $0.54 → imbalance $0.5832, all from collateral
+        vm.expectEmit(true, true, false, true, address(exchange));
+        emit ICapacityExchange.SellerSettled(h, dcG2, 8_200, 11_692_380, 2_646_000, 583_200, 583_200, 0, 0, false);
+        _settle(h, dcG2);
+
+        assertEq(_bal(dcG2), 11_692_380, "payout");
+        assertEq(_deposited(dcG2), 5_000 * USD - 583_200, "collateral slashed");
+        SeriesBook memory b = _book(h);
+        assertEq(uint256(b.buyerPool), 3_229_200, "refund + imbalance");
+        assertEq(vault.totalCovered(), 0, "the fund was not needed");
+        (bool processed,) = vault.claimOf(_claim(h, dcG2));
+        assertFalse(processed, "no claim filed");
+        Position memory p = _position(h, dcG2);
+        assertEq(uint256(p.refund), 2_646_000, "refund");
+        assertEq(uint256(p.imbalance), 583_200, "imbalance");
+        assertEq(uint256(p.collateralSlashed), 583_200, "slashed");
+        assertEq(_redeem(buyer1, h, 10), 3_229_200, "holder receives refund + imbalance");
+        assertEq(_bal(buyer1), 3_229_200, "paid");
+    }
+
+    function test_settle_collateralExhausted_vaultCovers() public {
+        _fundVault(lp, 50_000 * USD);
+        _localBigTrade(buyer1);
+        _warpToEnd(hG4);
+        _report(hG4, localG4, 4_000, SPOT_065);
+        // delivered $74.40, refund $111.60, fee $2.232 (levy $0.2976), payout $72.168;
+        // shortfall 60% × 300,000,000 = 180,000,000 dTok; A = max(15% × $0.65, $0.25) = $0.25 (floor);
+        // IP = ($0.65 − $0.62) + $0.25 = $0.28 → imbalance $50.40: collateral $37.20, fund $13.20
+        vm.expectEmit(true, true, false, true, address(vault));
+        emit IAssuranceVault.Covered(_claim(hG4, localG4), address(exchange), 13_200_000, 13_200_000);
+        vm.expectEmit(true, true, false, true, address(exchange));
+        emit ICapacityExchange.SellerSettled(
+            hG4, localG4, 4_000, 72_168_000, 111_600_000, 50_400_000, 37_200_000, 13_200_000, 0, false
+        );
+        _settle(hG4, localG4);
+
+        assertEq(_deposited(localG4), 0, "collateral exhausted");
+        assertEq(uint256(_book(hG4).buyerPool), 162_000_000, "refund + collateral + cover");
+        assertEq(vault.totalCovered(), 13_200_000, "fund paid the rest");
+        (bool processed, uint256 paid) = vault.claimOf(_claim(hG4, localG4));
+        assertTrue(processed, "claim processed");
+        assertEq(paid, 13_200_000, "claim amount");
+        assertEq(uint256(_position(hG4, localG4).vaultCovered), 13_200_000, "recorded");
+        assertEq(_bal(address(vault)), 50_000 * USD + 744_000 - 13_200_000 + 297_600, "fund: levies in, cover out");
+        assertEq(_redeem(buyer1, hG4, 500), 162_000_000, "holder made whole for the imbalance");
+    }
+
+    function test_settle_smallFund_leavesAnUncoveredRemainder() public {
+        _fundVault(lp, 40 * USD);
+        _localBigTrade(buyer1);
+        // fund = $40 + $0.744 buyer-fee levy = $40.744 → cap 15% = $6.1116 < $13.20 requested
+        assertEq(vault.coverCap(), 6_111_600, "cap");
+        _warpToEnd(hG4);
+        _report(hG4, localG4, 4_000, SPOT_065);
+        vm.expectEmit(true, true, false, true, address(exchange));
+        emit ICapacityExchange.SellerSettled(
+            hG4, localG4, 4_000, 72_168_000, 111_600_000, 50_400_000, 37_200_000, 6_111_600, 7_088_400, false
+        );
+        _settle(hG4, localG4);
+        assertEq(uint256(_book(hG4).buyerPool), 154_911_600, "uncovered part is not in the pool");
+        Position memory p = _position(hG4, localG4);
+        assertEq(uint256(p.imbalance), 50_400_000, "owed in full");
+        assertEq(uint256(p.vaultCovered), 6_111_600, "covered up to the cap");
+        assertEq(vault.totalCovered(), 6_111_600, "fund");
+    }
+
+    function test_settle_levyOnlyFund_coversUpToItsCap() public {
+        _localBigTrade(buyer1);
+        _warpToEnd(hG4);
+        _report(hG4, localG4, 0, SPOT_065);
+        _settle(hG4, localG4);
+        // nothing delivered: IP = ($0.65 − $0.62) + $0.25 on 300,000,000 dTok = $84; collateral pays $37.20;
+        // only the buyer-fee levy ($0.744) sits in the fund: cap 15% = $0.1116; $46.6884 stays uncovered
+        Position memory p = _position(hG4, localG4);
+        assertEq(uint256(p.imbalance), 84_000_000, "imbalance");
+        assertEq(uint256(p.collateralSlashed), 37_200_000, "collateral exhausted");
+        assertEq(uint256(p.vaultCovered), 111_600, "cap on the levy-only fund");
+        assertEq(uint256(p.imbalance) - p.collateralSlashed - p.vaultCovered, 46_688_400, "uncovered");
+        assertEq(uint256(_book(hG4).buyerPool), 186_000_000 + 37_200_000 + 111_600, "refund + collateral + cover");
+        assertTrue(_book(hG4).finalized, "finalized regardless");
+    }
+
+    function test_settle_mixedSeries_100_82_40() public {
+        // SPEC §9 step 3: one series, three sellers, two buyers
+        _fundVault(lp, 50_000 * USD);
+        _trade(dcG2, hG4, P062, 100, buyer1); // $37.20
+        _trade(dcG1, hG4, 630_000, 100, buyer2); // $37.80
+        _depositCollateral(localG4, 37_200_000);
+        uint256 localAsk = _placeAsk(localG4, hG4, P062, 500); // $186
+        _buy(buyer1, localAsk, 300);
+        _buy(buyer2, localAsk, 200);
+        assertEq(exchange.sellersOf(hG4).length, 3, "three sellers");
+
+        _warpToEnd(hG4);
+        _report(hG4, dcG2, 10_000, SPOT_065);
+        _report(hG4, dcG1, 8_200, SPOT_065);
+        _report(hG4, localG4, 4_000, SPOT_065);
+
+        _settle(hG4, dcG2);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.NotFinalized.selector, hG4));
+        vm.prank(buyer1);
+        exchange.redeem(hG4, 1);
+        _settle(hG4, dcG1);
+        assertFalse(_book(hG4).finalized, "one seller left");
+        _settle(hG4, localG4);
+
+        // dcG1: refund $6.804; IP = ($0.65 − $0.63) + $0.25 = $0.27 on 10,800,000 dTok = $2.916 (collateral)
+        Position memory p1 = _position(hG4, dcG1);
+        assertEq(uint256(p1.refund), 6_804_000, "dcG1 refund");
+        assertEq(uint256(p1.imbalance), 2_916_000, "dcG1 imbalance");
+        assertEq(uint256(p1.collateralSlashed), 2_916_000, "dcG1 paid from collateral");
+        Position memory pl = _position(hG4, localG4);
+        assertEq(uint256(pl.collateralSlashed), 37_200_000, "local collateral exhausted");
+        assertEq(uint256(pl.vaultCovered), 13_200_000, "fund covered the rest");
+
+        SeriesBook memory b = _book(hG4);
+        assertTrue(b.finalized, "finalized");
+        assertEq(uint256(b.buyerPool), 171_720_000, "pool");
+        assertEq(uint256(b.primaryLots), 700, "lots");
+        // pro rata over the series: buyer1 holds 400, buyer2 300
+        assertEq(_redeem(buyer1, hG4, 400), 98_125_714, "buyer1 = floor(pool * 400 / 700)");
+        assertEq(_redeem(buyer2, hG4, 300), 73_594_285, "buyer2 = floor(pool * 300 / 700)");
+        b = _book(hG4);
+        assertEq(uint256(b.redeemedLots), 700, "all redeemed");
+        assertEq(uint256(b.redeemedAmount), 171_719_999, "1 base unit of dust stays");
+        assertEq(token.totalSupply(hG4), 0, "burned");
+    }
+
+    function test_settle_spotBelowContractPrice_chargesTheAdderOnly() public {
+        _trade(dcG2, h, P245, 10, buyer1);
+        _warpToEnd(h);
+        _report(h, dcG2, 8_200, 2_000_000);
+        _settle(h, dcG2);
+        // A = max(15% × $2.00, $0.25) = $0.30; IP = 0 + $0.30 on 1,080,000 dTok = $0.324
+        assertEq(uint256(_position(h, dcG2).imbalance), 324_000, "adder only");
+    }
+
+    function test_settle_zeroDelivery() public {
+        _trade(dcG2, h, P245, 10, buyer1);
+        _warpToEnd(h);
+        _report(h, dcG2, 0, P245);
+        _settle(h, dcG2);
+        // nothing delivered: no payout, no seller fee; A = 15% × $2.45 = $0.3675 on 6,000,000 dTok = $2.205
+        Position memory p = _position(h, dcG2);
+        assertEq(uint256(p.sellerPayout), 0, "no payout");
+        assertEq(uint256(p.refund), 14_700_000, "full refund");
+        assertEq(uint256(p.imbalance), 2_205_000, "imbalance on all of it");
+        assertEq(_bal(dcG2), 0, "nothing paid");
+        assertEq(uint256(_book(h).buyerPool), 16_905_000, "pool");
+    }
+
+    function test_settle_usesParametersInForceAtSettlement() public {
+        _trade(dcG2, h, P245, 10, buyer1);
+        ExchangeParams memory p = _defaultExchangeParams();
+        p.primarySellerFeeBps = 200;
+        _setParams(p);
+        _warpToEnd(h);
+        _report(h, dcG2, 10_000, P245);
+        _settle(h, dcG2);
+        assertEq(_bal(dcG2), 14_700_000 - 294_000, "2% seller fee");
+    }
+
+    // ── Timing and defaults ─────────────────────────────────────────────────────────────
+
+    function test_settle_windowNotEnded() public {
+        _trade(dcG2, h, P245, 1, buyer1);
+        vm.warp(_series(h).end - 1);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.WindowNotEnded.selector, h));
+        exchange.settleSeller(h, dcG2);
+    }
+
+    function test_settle_defaultAfterGrace_asFullDelivery() public {
+        _trade(dcG2, h, P245, 10, buyer1);
+        uint256 end = _series(h).end;
+        vm.warp(end);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.ReportPending.selector, h, dcG2, end + 1 hours));
+        exchange.settleSeller(h, dcG2);
+        vm.warp(end + 1 hours - 1);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.ReportPending.selector, h, dcG2, end + 1 hours));
+        exchange.settleSeller(h, dcG2);
+        vm.warp(end + 1 hours);
+        vm.expectEmit(true, true, false, true, address(exchange));
+        emit ICapacityExchange.SellerSettled(h, dcG2, 10_000, 14_259_000, 0, 0, 0, 0, 0, true);
+        exchange.settleSeller(h, dcG2);
+        Position memory p = _position(h, dcG2);
+        assertTrue(p.defaulted, "settled by grace expiry");
+        assertEq(uint256(p.deliveredBps), 10_000, "treated as full delivery");
+        assertEq(_bal(dcG2), 14_259_000, "paid as delivered");
+    }
+
+    function test_settle_lateReportStillWins() public {
+        _trade(dcG2, h, P245, 10, buyer1);
+        vm.warp(_series(h).end + 2 hours);
+        _report(h, dcG2, 5_000, P245);
+        _settle(h, dcG2);
+        Position memory p = _position(h, dcG2);
+        assertFalse(p.defaulted, "report present");
+        assertEq(uint256(p.deliveredBps), 5_000, "report used");
+    }
+
+    function test_settle_graceFollowsTheParameters() public {
+        ExchangeParams memory p = _defaultExchangeParams();
+        p.reportGrace = 3 days; // mainnet value
+        _setParams(p);
+        _trade(dcG2, h, P245, 1, buyer1);
+        uint256 end = _series(h).end;
+        vm.warp(end + 3 days - 1);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.ReportPending.selector, h, dcG2, end + 3 days));
+        exchange.settleSeller(h, dcG2);
+        vm.warp(end + 3 days);
+        exchange.settleSeller(h, dcG2);
+    }
+
+    function test_settle_reverts() public {
+        _trade(dcG2, h, P245, 1, buyer1);
+        _warpToEnd(h);
+        _report(h, dcG2, 10_000, P245);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.NoPosition.selector, h, stranger));
+        exchange.settleSeller(h, stranger);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityToken.UnknownSeries.selector, 999));
+        exchange.settleSeller(999, dcG2);
+        _settle(h, dcG2);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.AlreadySettled.selector, h, dcG2));
+        exchange.settleSeller(h, dcG2);
+    }
+
+    // ── Redemption ──────────────────────────────────────────────────────────────────────
+
+    function test_redeem_proRataExact() public {
+        uint256 askId = _placeAsk(dcG2, h, P245, 10);
+        _buy(buyer1, askId, 3);
+        _buy(buyer2, askId, 7);
+        _warpToEnd(h);
+        _report(h, dcG2, 8_200, SPOT_260);
+        _settle(h, dcG2);
+        // pool $3.2292 over 10 lots
+        vm.expectEmit(true, true, false, true, address(exchange));
+        emit ICapacityExchange.Redeemed(h, buyer1, 3, 968_760);
+        assertEq(_redeem(buyer1, h, 3), 968_760, "3/10");
+        assertEq(_redeem(buyer2, h, 7), 2_260_440, "7/10");
+        SeriesBook memory b = _book(h);
+        assertEq(uint256(b.redeemedAmount), uint256(b.buyerPool), "no dust");
+        assertEq(uint256(b.redeemedLots), 10, "all lots");
+    }
+
+    function test_redeem_dustIsBoundedByTheNumberOfRedemptions() public {
+        uint256 askId = _placeAsk(dcG2, h, P245, 3);
+        _buy(buyer1, askId, 1);
+        _buy(buyer2, askId, 1);
+        _buy(buyer3, askId, 1);
+        _warpToEnd(h);
+        _report(h, dcG2, 8_201, SPOT_260);
+        _settle(h, dcG2);
+        // refund 793,359 + imbalance floor(323,820 × 0.54) = 174,862 → pool 968,221 = 3 × 322,740 + 1
+        assertEq(uint256(_book(h).buyerPool), 968_221, "pool");
+        assertEq(_redeem(buyer1, h, 1), 322_740, "floor");
+        assertEq(_redeem(buyer2, h, 1), 322_740, "floor");
+        assertEq(_redeem(buyer3, h, 1), 322_740, "floor");
+        SeriesBook memory b = _book(h);
+        assertEq(uint256(b.buyerPool) - b.redeemedAmount, 1, "dust < number of redemptions");
+        assertEq(
+            _bal(address(exchange)) - _deposited(dcG2) - _deposited(dcG1), 1, "beyond collateral, only the dust is left"
+        );
+    }
+
+    function test_redeem_inParts_tracksLotsAndAmount() public {
+        _trade(dcG2, h, P245, 10, buyer1);
+        _warpToEnd(h);
+        _report(h, dcG2, 8_200, SPOT_260);
+        _settle(h, dcG2);
+        _redeem(buyer1, h, 4);
+        SeriesBook memory b = _book(h);
+        assertEq(uint256(b.redeemedLots), 4, "redeemed lots");
+        assertEq(uint256(b.redeemedAmount), 1_291_680, "4/10 of the pool");
+        assertEq(token.totalSupply(h) + b.redeemedLots, b.primaryLots, "supply + redeemed == primary lots");
+        _redeem(buyer1, h, 6);
+        b = _book(h);
+        assertEq(token.totalSupply(h) + b.redeemedLots, b.primaryLots, "still");
+        assertEq(uint256(b.redeemedAmount), 3_229_200, "everything");
+    }
+
+    function test_redeem_reverts() public {
+        _trade(dcG2, h, P245, 3, buyer1);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.NotFinalized.selector, h));
+        vm.prank(buyer1);
+        exchange.redeem(h, 1);
+        _warpToEnd(h);
+        _report(h, dcG2, 9_000, P245);
+        _settle(h, dcG2);
+        vm.expectRevert(ICapacityExchange.ZeroAmount.selector);
+        vm.prank(buyer1);
+        exchange.redeem(h, 0);
+        vm.expectRevert(abi.encodeWithSelector(IERC1155Errors.ERC1155InsufficientBalance.selector, buyer1, 3, 4, h));
+        vm.prank(buyer1);
+        exchange.redeem(h, 4);
+        vm.expectRevert(abi.encodeWithSelector(IERC1155Errors.ERC1155InsufficientBalance.selector, stranger, 0, 1, h));
+        vm.prank(stranger);
+        exchange.redeem(h, 1);
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.NotFinalized.selector, hG4));
+        vm.prank(buyer1);
+        exchange.redeem(hG4, 1); // a series without trades never finalizes
+    }
+
+    function test_redeem_byWhoeverHoldsTheUnits() public {
+        _trade(dcG2, h, P245, 5, buyer1);
+        vm.prank(buyer1);
+        token.safeTransferFrom(buyer1, buyer3, h, 2, "");
+        // units sitting in a resale ask come back on cancel and redeem like any other
+        uint256 resaleId = _placeResaleAsk(buyer1, h, 2_500_000, 3);
+        _warpToEnd(h);
+        _report(h, dcG2, 8_000, P245);
+        _settle(h, dcG2);
+        uint256 pool = _book(h).buyerPool;
+        assertEq(_redeem(buyer3, h, 2), (pool * 2) / 5, "transferee redeems");
+        vm.prank(buyer1);
+        exchange.cancel(resaleId);
+        assertEq(_redeem(buyer1, h, 3), (pool * 3) / 5, "escrowed units after cancel");
+    }
+
+    // ── Pause semantics ─────────────────────────────────────────────────────────────────
+
+    function test_pause_blocksOnlyNewRisk() public {
+        uint256 askId = _placeAsk(dcG2, h, P245, 4);
+        _buy(buyer1, askId, 2);
+        uint256 bidId = _placeBid(buyer2, h, P245, 1);
+        vm.prank(admin);
+        exchange.pause();
+
+        // new risk is refused
+        vm.startPrank(dcG2);
+        vm.expectRevert(Pausable.EnforcedPause.selector);
+        exchange.placeAsk(h, P245, 1, Source.Primary);
+        vm.expectRevert(Pausable.EnforcedPause.selector);
+        exchange.sell(bidId, 1, Source.Primary);
+        vm.stopPrank();
+        vm.startPrank(buyer1);
+        vm.expectRevert(Pausable.EnforcedPause.selector);
+        exchange.placeBid(h, P245, 1);
+        vm.expectRevert(Pausable.EnforcedPause.selector);
+        exchange.buy(askId, 1, 10 * USD);
+        vm.stopPrank();
+
+        // every exit still works
+        vm.prank(dcG2);
+        exchange.cancel(askId);
+        vm.prank(buyer2);
+        exchange.cancel(bidId);
+        assertEq(_bal(buyer2), 1_558_200, "bid refunded");
+        _depositCollateral(dcG2, 1 * USD);
+        vm.prank(dcG2);
+        exchange.withdrawCollateral(1 * USD);
+        _warpToEnd(h);
+        _report(h, dcG2, 9_000, P245);
+        _settle(h, dcG2);
+        assertTrue(_book(h).finalized, "settled while paused");
+        assertGt(_redeem(buyer1, h, 2), 0, "redeemed while paused");
+        assertTrue(exchange.paused(), "still paused");
+    }
+
+    // ── Accounting ──────────────────────────────────────────────────────────────────────
+
+    function test_accounting_balanceCoversEveryClaim() public {
+        _fundVault(lp, 1_000 * USD);
+        _depositCollateral(localG4, 37_200_000);
+        uint256 ask1 = _placeAsk(dcG2, h, P245, 6);
+        _buy(buyer1, ask1, 4);
+        _trade(localG4, hG4, P062, 500, buyer2);
+        uint256 bid = _placeBid(buyer3, h, 2_400_000, 5);
+        _sell(dcG1, bid, 2, Source.Primary);
+        uint256 resale = _placeResaleAsk(buyer1, h, 2_500_000, 1);
+        _buy(buyer3, resale, 1);
+
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = h;
+        ids[1] = hG4;
+        address[] memory sellers = new address[](3);
+        sellers[0] = dcG2;
+        sellers[1] = dcG1;
+        sellers[2] = localG4;
+        assertEq(_bal(address(exchange)), _accounted(ids, sellers), "exact before settlement");
+
+        _warpToEnd(h);
+        _report(h, dcG2, 7_500, 2_700_000);
+        _report(h, dcG1, 10_000, 2_700_000);
+        _report(hG4, localG4, 4_000, SPOT_065);
+        _settle(h, dcG2);
+        _settle(h, dcG1);
+        _settle(hG4, localG4);
+        assertEq(_bal(address(exchange)), _accounted(ids, sellers), "exact after settlement");
+        _redeem(buyer1, h, 3);
+        _redeem(buyer2, hG4, 500);
+        // redemption dust stays inside the unredeemed pool, so the books stay exact
+        assertEq(_bal(address(exchange)), _accounted(ids, sellers), "exact after redemptions");
+    }
+
+    // ── Fuzz ────────────────────────────────────────────────────────────────────────────
+
+    function testFuzz_primaryTrade_moneyFlows(uint256 priceSeed, uint256 lotsSeed) public {
+        uint64 price = uint64(bound(priceSeed, 1, 4_000)) * 5_000; // $0.005 .. $20 on the G2 tick
+        uint64 lots = uint64(bound(lotsSeed, 1, 1_000));
+        uint256 n = DGT.notional(price, lots, H_LOT_DTOK);
+        _depositCollateral(dcG2, n); // ≥ 10% of the ask, never below $5,000 + n
+        uint256 askId = _placeAsk(dcG2, h, price, lots);
+        uint256 exchangeBefore = _bal(address(exchange));
+        uint256 total = _buy(buyer1, askId, lots);
+        uint256 fee = (n * 600) / 10_000;
+        uint256 levy = (n * 40) / 10_000;
+        assertEq(total, n + fee, "buyer pays notional + 6%");
+        assertEq(_bal(address(exchange)) - exchangeBefore, n, "notional escrowed");
+        assertEq(_bal(address(vault)), levy, "levy");
+        assertEq(_bal(treasury), fee - levy, "treasury");
+        assertEq(uint256(_book(h).escrow), n, "book escrow");
+        assertEq((uint256(price) * lots * H_LOT_DTOK) % 1e6, 0, "notional is exact");
+    }
+
+    function testFuzz_settlement_waterfall(
+        uint256 dSeed,
+        uint256 spotSeed,
+        uint256 collateralSeed,
+        uint256 fundSeed
+    ) public {
+        uint16 d = uint16(bound(dSeed, 0, 10_000));
+        uint64 spot = uint64(bound(spotSeed, 0, 5_000_000));
+        uint256 collateral = bound(collateralSeed, 37_200_000, 120 * USD);
+        uint256 fund = bound(fundSeed, 0, 2_000 * USD);
+        if (fund > 0) _fundVault(lp, fund);
+        _depositCollateral(localG4, collateral);
+        _trade(localG4, hG4, P062, 500, buyer1);
+        _warpToEnd(hG4);
+        _report(hG4, localG4, d, spot);
+
+        SettlementMath.Outcome memory want = new SettlementMathHarness().assess(
+            _params(),
+            SettlementMath.Inputs({
+                notional: 186_000_000,
+                lots: 500,
+                lotDTok: H_LOT_DTOK,
+                deliveredBps: d,
+                spotPrice: spot,
+                collateral: collateral
+            })
+        );
+        uint256 capBefore = vault.coverCap();
+        uint256 exchangeBefore = _bal(address(exchange));
+        _settle(hG4, localG4);
+        Position memory p = _position(hG4, localG4);
+
+        assertEq(uint256(p.sellerPayout) + want.sellerFee + p.refund, 186_000_000, "payout + fee + refund = notional");
+        assertLe(uint256(p.sellerPayout), 186_000_000, "never more than the notional");
+        assertEq(uint256(p.imbalance), want.imbalance, "imbalance");
+        assertEq(uint256(p.collateralSlashed), want.imbalance < collateral ? want.imbalance : collateral, "slash");
+        uint256 rest = want.imbalance - p.collateralSlashed;
+        uint256 expectedCover = rest < capBefore ? rest : capBefore;
+        assertEq(uint256(p.vaultCovered), expectedCover, "cover = min(rest, cap)");
+        SeriesBook memory b = _book(hG4);
+        assertEq(uint256(b.buyerPool), uint256(p.refund) + p.collateralSlashed + p.vaultCovered, "pool");
+        assertLe(uint256(b.buyerPool), 186_000_000 + want.imbalance, "pool <= escrowed notional + imbalance");
+        assertEq(_deposited(localG4), collateral - p.collateralSlashed, "collateral left");
+        assertEq(
+            _bal(address(exchange)),
+            exchangeBefore + p.vaultCovered - p.sellerPayout - want.sellerFee,
+            "cash: cover in, payout and seller fee out"
+        );
+    }
+
+    function testFuzz_redeem_proRata(uint256 aSeed, uint256 bSeed, uint256 dSeed) public {
+        uint64 a = uint64(bound(aSeed, 1, 300));
+        uint64 b = uint64(bound(bSeed, 1, 300));
+        uint256 askId = _placeAsk(dcG2, h, P245, a + b);
+        _buy(buyer1, askId, a);
+        _buy(buyer2, askId, b);
+        _warpToEnd(h);
+        _report(h, dcG2, uint16(bound(dSeed, 0, 10_000)), SPOT_260);
+        _settle(h, dcG2);
+        uint256 pool = _book(h).buyerPool;
+        uint256 pa = _redeem(buyer1, h, a);
+        uint256 pb = _redeem(buyer2, h, b);
+        assertEq(pa, (pool * a) / (a + b), "buyer1 pro rata");
+        assertEq(pb, (pool * b) / (a + b), "buyer2 pro rata");
+        assertLe(pa + pb, pool, "never more than the pool");
+        assertLe(pool - pa - pb, 1, "dust < 2 redemptions");
+    }
+
+    function testFuzz_bidLock_everyFillSequenceReturnsTheWholeLock(uint256 seed) public {
+        ExchangeParams memory p = _defaultExchangeParams();
+        p.primaryBuyerFeeBps = uint16(bound(seed, 50, 1_000));
+        p.resaleFeeBps = uint16(bound(seed >> 16, 40, p.primaryBuyerFeeBps));
+        _setParams(p);
+        _depositCollateral(localG4, 1_000 * USD);
+        _trade(dcG2, hG4, 1_000, 200, buyer2); // resale inventory for buyer2
+        uint64 lots = uint64(bound(seed >> 32, 1, 60));
+        uint64 price = uint64(bound(seed >> 48, 1, 5_000)) * 1_000;
+        uint256 bidId = _placeBid(buyer1, hG4, price, lots);
+        uint256 lock = exchange.bidLock(bidId);
+        uint256 paid;
+        uint64 remaining = lots;
+        uint256 step;
+        while (remaining > 0) {
+            uint256 r = uint256(keccak256(abi.encode(seed, step++)));
+            uint64 take = uint64(bound(r, 1, remaining));
+            bool resale = (r >> 128) % 2 == 1;
+            uint256 n = DGT.notional(price, take, H_LOT_DTOK);
+            paid += n + DGT.bps(n, resale ? p.resaleFeeBps : p.primaryBuyerFeeBps);
+            _sell(resale ? buyer2 : localG4, bidId, take, resale ? Source.Resale : Source.Primary);
+            remaining -= take;
+        }
+        assertEq(exchange.bidLock(bidId), 0, "lock used up");
+        assertEq(_bal(buyer1), lock - paid, "every unused base unit came back");
+        assertEq(_units(buyer1, hG4), lots, "every lot delivered");
+    }
+}
+
+contract SettlementMathTest is ExchangeTestBase {
+    SettlementMathHarness internal harness;
+
+    function setUp() public override {
+        super.setUp();
+        harness = new SettlementMathHarness();
+    }
+
+    function test_matchesTheSdkVectors() public view {
+        // packages/sdk/test/dgt.test.ts › settlement: "partial delivery covered by collateral"
+        SettlementMath.Outcome memory o = harness.assess(
+            _defaultExchangeParams(),
+            SettlementMath.Inputs({
+                notional: 18_000_000,
+                lots: 10,
+                lotDTok: H_LOT_DTOK,
+                deliveredBps: 8_200,
+                spotPrice: 3_000_000,
+                collateral: 25_000_000
+            })
+        );
+        assertEq(o.delivered, 14_760_000, "delivered");
+        assertEq(o.refund, 3_240_000, "refund");
+        assertEq(o.sellerFee, 442_800, "seller fee");
+        assertEq(o.levy, 59_040, "levy");
+        assertEq(o.sellerPayout, 14_317_200, "payout");
+        assertEq(o.shortfallDTok, 1_080_000, "shortfall");
+        assertEq(o.imbalance, 486_000, "imbalance");
+        assertEq(o.slashed, 486_000, "slashed");
+
+        // "total failure: collateral first, then the fund, then uncovered"
+        o = harness.assess(
+            _defaultExchangeParams(),
+            SettlementMath.Inputs({
+                notional: 1_296_000_000,
+                lots: 1,
+                lotDTok: 432_000_000,
+                deliveredBps: 0,
+                spotPrice: 4_000_000,
+                collateral: 25_000_000
+            })
+        );
+        assertEq(o.delivered, 0, "delivered");
+        assertEq(o.sellerPayout, 0, "payout");
+        assertEq(o.refund, 1_296_000_000, "refund");
+        assertEq(o.shortfallDTok, 432_000_000, "shortfall");
+        assertEq(o.imbalance, 691_200_000, "imbalance");
+        assertEq(o.slashed, 25_000_000, "slashed");
+
+        // "settlement by grace expiry: full delivery at the position VWAP"
+        o = harness.assess(
+            _defaultExchangeParams(),
+            SettlementMath.Inputs({
+                notional: 18_000_000,
+                lots: 10,
+                lotDTok: H_LOT_DTOK,
+                deliveredBps: 10_000,
+                spotPrice: 3_000_000,
+                collateral: 0
+            })
+        );
+        assertEq(o.refund, 0, "refund");
+        assertEq(o.sellerFee, 540_000, "seller fee");
+        assertEq(o.levy, 72_000, "levy");
+        assertEq(o.sellerPayout, 17_460_000, "payout");
+        assertEq(o.imbalance, 0, "imbalance");
+    }
+
+    function testFuzz_identities(uint256 nSeed, uint256 lotsSeed, uint256 dSeed, uint256 spotSeed, uint256 cSeed)
+        public
+        view
+    {
+        uint256 lots = bound(lotsSeed, 1, 1e9);
+        uint256 notional = bound(nSeed, 1, 1e15);
+        uint256 d = bound(dSeed, 0, 10_000);
+        uint256 collateral = bound(cSeed, 0, 1e15);
+        SettlementMath.Outcome memory o = harness.assess(
+            _defaultExchangeParams(),
+            SettlementMath.Inputs({
+                notional: notional,
+                lots: lots,
+                lotDTok: H_LOT_DTOK,
+                deliveredBps: d,
+                spotPrice: bound(spotSeed, 0, type(uint64).max),
+                collateral: collateral
+            })
+        );
+        assertEq(o.sellerPayout + o.sellerFee + o.refund, notional, "conservation");
+        assertLe(o.levy, o.sellerFee, "levy within fee");
+        assertLe(o.slashed, o.imbalance, "slash within imbalance");
+        assertLe(o.slashed, collateral, "slash within collateral");
+        if (d == 10_000) assertEq(o.imbalance, 0, "full delivery owes nothing");
+    }
+}
+
+/// @notice Settlement against a settlement token that can refuse transfers (USDC-style blocklist).
+contract CapacityExchangeBlocklistTest is ExchangeTestBase {
+    function _deployUsdc() internal override {
+        vm.prank(admin);
+        usdc = new BlocklistUSDC();
+    }
+
+    function test_settle_refusedPayoutIsCreditedToCollateral() public {
+        _depositCollateral(dcG2, 5_000 * USD);
+        _depositCollateral(dcG1, 5_000 * USD);
+        _trade(dcG2, h, P245, 10, buyer1);
+        _trade(dcG1, h, P245, 10, buyer2);
+        BlocklistUSDC(address(usdc)).setBlocked(dcG2, true);
+        _warpToEnd(h);
+        _report(h, dcG2, 10_000, P245);
+        _report(h, dcG1, 8_200, SPOT);
+
+        vm.expectEmit(true, true, false, true, address(exchange));
+        emit CapacityExchange.PayoutCredited(h, dcG2, 14_259_000);
+        _settle(h, dcG2);
+        _settle(h, dcG1);
+        assertTrue(_book(h).finalized, "a blocked seller cannot hold the series hostage");
+        assertEq(_deposited(dcG2), 5_000 * USD + 14_259_000, "payout kept for the seller as collateral");
+        assertGt(_redeem(buyer2, h, 10), 0, "holders redeem");
+
+        // once unblocked, the seller withdraws it (nothing is open any more)
+        BlocklistUSDC(address(usdc)).setBlocked(dcG2, false);
+        vm.prank(dcG2);
+        exchange.withdrawCollateral(5_000 * USD + 14_259_000);
+        assertEq(_bal(dcG2), 5_000 * USD + 14_259_000, "withdrawn");
+    }
+
+    uint64 internal constant SPOT = 2_600_000;
+}
