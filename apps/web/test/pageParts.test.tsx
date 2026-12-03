@@ -103,7 +103,7 @@ const text = (markup: string): string =>
 const attr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
 
 /** The em dash with its reason as the title. */
-const dash = (why: string): string => `<span class="ghost" title="${attr(why)}">—</span>`;
+const dash = (why: string): string => `<span class="ghost" title="${attr(why)}"><span aria-hidden="true">—</span><span class="visually-hidden">${attr(why)}</span></span>`;
 
 const count = (markup: string, needle: string): number => markup.split(needle).length - 1;
 
@@ -1051,9 +1051,10 @@ describe('network panels', () => {
 describe('code blocks and the connect prompt', () => {
   it('shows a labelled snippet with its note and a copy button, escaping the code', () => {
     const out = inApp(<CodeBlock label="1 · Serve" note="runs in the foreground" code={'echo "<hi>" && exit'} />);
-    assert.match(out, /<span class="codeblock__label">1 · Serve<\/span><button type="button" class="btn btn--small" title="Copy to the clipboard" aria-live="polite">Copy<\/button>/);
+    // The copy button names what it copies; the block takes focus so the keyboard can scroll long lines.
+    assert.match(out, /<span class="codeblock__label">1 · Serve<\/span><button type="button" class="btn btn--small" title="Copy to the clipboard" aria-label="Copy 1 · Serve" aria-live="polite">Copy<\/button>/);
     assert.match(out, /<p class="codeblock__note">runs in the foreground<\/p>/);
-    assert.ok(out.includes('<pre class="code"><code>echo &quot;&lt;hi&gt;&quot; &amp;&amp; exit</code></pre>'));
+    assert.ok(out.includes('<pre class="code" tabindex="0"><code>echo &quot;&lt;hi&gt;&quot; &amp;&amp; exit</code></pre>'));
     assert.ok(!inApp(<CodeBlock label="x" code="y" />).includes('codeblock__note'));
   });
 

@@ -5,11 +5,15 @@
 import { shortAddress } from '@tne/sdk';
 import { priceText } from '../lib/format.js';
 
-/** The em dash in --ghost, with a title saying why the value is missing. */
+/**
+ * The em dash in --ghost, with a title saying why the value is missing; screen readers hear the
+ * reason instead of "dash".
+ */
 export function Missing({ why }: { readonly why: string }) {
   return (
     <span className="ghost" title={why}>
-      —
+      <span aria-hidden="true">—</span>
+      <span className="visually-hidden">{why}</span>
     </span>
   );
 }

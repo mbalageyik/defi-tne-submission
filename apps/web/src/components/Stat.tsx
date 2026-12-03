@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import { annotate, type IntLike } from '@tne/sdk';
+import { Missing } from './Value.js';
 
 export type StatTone = 'transacted' | 'posted' | 'neutral' | 'ok' | 'critical';
 
@@ -30,9 +31,7 @@ export function Stat({ label, value, unit, at, n, tone = 'neutral', note, missin
       <div className="stat__label">{label}</div>
       <div className="stat__value">
         {value === null ? (
-          <span className="ghost" title={missing}>
-            —
-          </span>
+          <Missing why={missing} />
         ) : (
           <>
             <span className={`tone-${tone}`}>{value}</span>

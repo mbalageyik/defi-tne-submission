@@ -60,7 +60,7 @@ export function OrderBook({ protocol, book, names, account, takeable, selectedId
     },
     {
       key: 'action',
-      header: '',
+      header: <span className="visually-hidden">Action</span>,
       label: 'Action',
       align: 'right',
       width: '13%',
@@ -87,6 +87,7 @@ export function OrderBook({ protocol, book, names, account, takeable, selectedId
             disabled={!takeable}
             title={takeable ? undefined : 'This series no longer trades'}
             aria-pressed={selectedId === o.id}
+            aria-label={`${side === Side.Ask ? 'Buy' : 'Sell'} into ${side === Side.Ask ? 'ask' : 'bid'} #${o.id} at ${priceText(o.price)}`}
             onClick={() => onTake(o)}
           >
             {side === Side.Ask ? 'Buy' : 'Sell'}

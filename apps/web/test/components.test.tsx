@@ -84,7 +84,7 @@ describe('Stat', () => {
 
   it('renders a missing value as the em dash, titled with the reason', () => {
     const out = html(<Stat label="Best bid" value={null} missing="no resting bid" />);
-    assert.match(out, /<span class="ghost" title="no resting bid">—<\/span>/);
+    assert.ok(out.includes('<span class="ghost" title="no resting bid"><span aria-hidden="true">—</span><span class="visually-hidden">no resting bid</span></span>'), out);
     assert.doesNotMatch(out, /stat__caption/);
   });
 
@@ -107,8 +107,9 @@ describe('StatusChip and values', () => {
   it('shows prices in the transacted or posted tone, and the em dash without one', () => {
     assert.equal(html(<Price value={2_455_000n} kind="transacted" />), '<span class="num tone-transacted">$2.455</span>');
     assert.equal(html(<Price value={2_450_000n} kind="posted" />), '<span class="num tone-posted">$2.450</span>');
-    assert.equal(html(<Price value={null} kind="posted" why="no resting bid" />), '<span class="ghost" title="no resting bid">—</span>');
-    assert.equal(html(<Missing why="known after settlement" />), '<span class="ghost" title="known after settlement">—</span>');
+    assert.equal(html(<Price value={null} kind="posted" why="no resting bid" />), '<span class="ghost" title="no resting bid"><span aria-hidden="true">—</span><span class="visually-hidden">no resting bid</span></span>');
+    // The reason is also read out (visually hidden); the dash itself is not.
+    assert.equal(html(<Missing why="known after settlement" />), '<span class="ghost" title="known after settlement"><span aria-hidden="true">—</span><span class="visually-hidden">known after settlement</span></span>');
   });
 
   it('names accounts when known, else shows the short address, with the full address as title', () => {

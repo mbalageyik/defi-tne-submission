@@ -227,9 +227,9 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           note={h.official ? `period ${h.official.period.text} · ${h.official.age}` : `${h.none?.title ?? 'No official value yet'}: ${h.none?.detail ?? ''}`}
         />
         <Stat
-          label="Latest period"
+          label="Latest period · UTC"
           size="m"
-          value={h.latest ? h.latest.period.text : null}
+          value={h.latest ? h.latest.period.text.replace(/ UTC$/, '') : null}
           missing="no period published yet"
           at={latest?.publishedAt}
           n={latest ? [latest.n, latest.n === 1 ? 'print' : 'prints'] : undefined}

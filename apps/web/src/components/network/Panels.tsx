@@ -44,7 +44,7 @@ export function ContractsTable({ deployment, explorer, live }: { readonly deploy
               {r.address}
             </span>
           )}
-          <CopyButton text={r.address} />
+          <CopyButton text={r.address} what={`${r.name} address`} />
         </span>
       ),
     },

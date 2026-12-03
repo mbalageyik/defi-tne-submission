@@ -6,10 +6,11 @@ export function CodeBlock({ code, label, note }: { readonly code: string; readon
     <div className="codeblock">
       <div className="codeblock__head">
         <span className="codeblock__label">{label}</span>
-        <CopyButton text={code} />
+        <CopyButton text={code} what={label} />
       </div>
       {note ? <p className="codeblock__note">{note}</p> : null}
-      <pre className="code">
+      {/* Long lines scroll sideways: the block takes focus so the keyboard can scroll it too. */}
+      <pre className="code" tabIndex={0}>
         <code>{code}</code>
       </pre>
     </div>

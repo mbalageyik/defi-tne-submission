@@ -5,7 +5,32 @@
  * blocks of two label-value pairs per line (for rows of short figures); `scroll` keeps the grid and
  * scrolls inside its container.
  */
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
+
+/** Puts `el` in the tab order while its content overflows it sideways, and takes it out otherwise. */
+export function syncScrollFocus(el: Pick<HTMLElement, 'scrollWidth' | 'clientWidth' | 'setAttribute' | 'removeAttribute'>): void {
+  if (el.scrollWidth > el.clientWidth + 1) el.setAttribute('tabindex', '0');
+  else el.removeAttribute('tabindex');
+}
+
+/**
+ * A container that scrolls sideways takes keyboard focus (tabindex 0) while its content is wider than
+ * it is, so the keyboard can scroll it too; otherwise it stays out of the tab order.
+ */
+export function useFocusWhenScrolling<E extends HTMLElement>() {
+  const ref = useRef<E | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const update = (): void => syncScrollFocus(el);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
+  return ref;
+}
 
 export interface Column<T> {
   readonly key: string;
@@ -82,6 +107,7 @@ export function TableRow<T>({ columns, row, index, className }: { readonly colum
 
 export function DataTable<T>(props: DataTableProps<T>) {
   const { columns, rows, rowKey, loading, error, empty, caption, mobile = 'stack', dense, rowClass, label, after } = props;
+  const wrap = useFocusWhenScrolling<HTMLDivElement>();
   const stateRow = (content: ReactNode) => (
     <tbody className="table-state">
       <tr>
@@ -103,7 +129,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
     );
   return (
     <div>
-      <div className="table-wrap">
+      <div className="table-wrap" ref={wrap}>
         <table
           className={`table ${mobile === 'stack2' ? 'table--stack table--stack2' : `table--${mobile}`}${dense ? ' table--dense' : ''}`}
           aria-label={label}

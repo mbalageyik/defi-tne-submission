@@ -71,7 +71,7 @@ function NetworkView() {
               {r.address}
             </span>
           )}
-          <CopyButton text={r.address} />
+          <CopyButton text={r.address} what={`${r.name} feed address`} />
         </span>
       ),
     },

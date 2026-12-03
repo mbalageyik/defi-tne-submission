@@ -9,7 +9,7 @@ import { ActivityNote } from '../components/ActivityNote.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { Empty, ErrorState } from '../components/States.js';
 import { StatusChip } from '../components/StatusChip.js';
-import { Price } from '../components/Value.js';
+import { Missing, Price } from '../components/Value.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { lotsText, moneyText, provenanceText, timeCell, windowLengthText } from '../lib/format.js';
@@ -89,9 +89,7 @@ function SeriesTable() {
       nowrap: true,
       render: (r) =>
         r.trades === 0 ? (
-          <span className="ghost" title="no trade yet">
-            —
-          </span>
+          <Missing why="no trade yet" />
         ) : (
           <span title={`${moneyText(r.volumeNotional)} ${symbol} in ${r.trades === 1 ? '1 trade' : `${r.trades} trades`}`}>
             {lotsText(r.volumeLots)} <span className="faint">· {moneyText(r.volumeNotional)}</span>

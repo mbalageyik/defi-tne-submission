@@ -29,7 +29,11 @@ export function copyLabel(state: CopyState, label: string): string {
   return label;
 }
 
-export function CopyButton({ text, label = 'Copy', title }: { readonly text: string; readonly label?: string; readonly title?: string }) {
+/**
+ * `what` names the copied thing for screen readers ("Copy CapacityExchange address"), so a page with
+ * many copy buttons does not offer a row of identical "Copy" buttons.
+ */
+export function CopyButton({ text, label = 'Copy', title, what }: { readonly text: string; readonly label?: string; readonly title?: string; readonly what?: string }) {
   const [state, setState] = useState<CopyState>('idle');
   useEffect(() => {
     if (state === 'idle') return undefined;
@@ -41,6 +45,7 @@ export function CopyButton({ text, label = 'Copy', title }: { readonly text: str
       type="button"
       className="btn btn--small"
       title={title ?? 'Copy to the clipboard'}
+      aria-label={what && state === 'idle' ? `${label} ${what}` : undefined}
       aria-live="polite"
       onClick={() => void copyText(text).then((ok) => setState(ok ? 'copied' : 'failed'))}
     >

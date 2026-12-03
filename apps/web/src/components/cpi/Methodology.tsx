@@ -70,7 +70,7 @@ export function FeedsTable({ protocol }: { readonly protocol: DeployedProtocol }
                 {r.address}
               </span>
             )}
-            <CopyButton text={r.address} />
+            <CopyButton text={r.address} what={`${r.label} feed address`} />
           </span>
         );
       },

@@ -1,6 +1,7 @@
 /**
- * Toasts (docs/DESIGN.md §5, §7): a polite live region at the bottom right (full width on phones).
- * Pending and failed toasts stay until replaced or closed; confirmed and info toasts leave after 8 s.
+ * Toasts (docs/DESIGN.md §5, §7): a polite live region at the bottom right (full width on phones); a
+ * failed transaction is an alert, announced at once. Pending and failed toasts stay until replaced or
+ * closed; confirmed and info toasts leave after 8 s.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
@@ -118,7 +119,8 @@ export function ToastRegion({ toasts, onDismiss }: { readonly toasts: readonly T
   return (
     <div className="toasts" role="status" aria-live="polite">
       {toasts.map((t) => (
-        <div key={t.id} className={`toast toast--${t.kind}`}>
+        // A failure interrupts (role alert); pending, confirmed and notes wait for a pause (the polite region).
+        <div key={t.id} className={`toast toast--${t.kind}`} role={t.kind === 'error' ? 'alert' : undefined}>
           <div className="toast__head">
             <span className="toast__title">{KIND_LABEL[t.kind]}</span>
             <button type="button" className="toast__close" onClick={() => onDismiss(t.id)} aria-label="Close notification">

@@ -79,7 +79,7 @@ const text = (markup: string): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const dash = (why: string): string => `<span class="ghost" title="${why.replace(/'/g, '&#x27;')}">—</span>`;
+const dash = (why: string): string => `<span class="ghost" title="${why.replace(/'/g, '&#x27;')}"><span aria-hidden="true">—</span><span class="visually-hidden">${why.replace(/'/g, '&#x27;')}</span></span>`;
 const count = (markup: string, needle: string): number => markup.split(needle).length - 1;
 
 const DAY = 86_400n;
@@ -324,7 +324,7 @@ describe('Index pages with the chain read', () => {
     assert.match(t, new RegExp(`^Index / ${LABEL.replace(/\./g, '\\.')} ${LABEL.replace(/\./g, '\\.')} graded throughput, \\$/M dTok period 3,600 s 3 published points key ${KEY.slice(0, 10)}…`));
     const span = `${timeCell(START - HOUR)}–${timeCell(START).split(' ').pop()} UTC`;
     assert.ok(t.includes(`Official value $2.460 /M dTok period ${span} · 30 min ago ${timeText(START + 30n)} · n = 12 prints`), t);
-    assert.ok(t.includes(`Latest period ${span} Sufficient ${timeText(START + 30n)} · n = 12 prints`), t);
+    assert.ok(t.includes(`Latest period · UTC ${span.replace(/ UTC$/, '')} Sufficient ${timeText(START + 30n)} · n = 12 prints`), t);
     assert.match(t, /This period so far \$2\.455 \/M dTok 1 pair · ends/);
     // Three published values; the carried one dashes its segment.
     assert.match(out, /<svg class="spark tone-transacted"[^>]*role="img" aria-label="3 published values, from \$2\.400 to \$2\.460 \/M dTok"/);
@@ -363,8 +363,8 @@ describe('Index pages with the chain read', () => {
     assert.ok(none.includes(dash("no arm's-length print this period")));
     assert.ok(!none.includes('<svg'));
     // No official value: said in words, not only with a dash.
-    assert.ok(t.includes('Official value — No official value yet: no period published yet'), t);
-    assert.ok(t.includes('Latest period — '), t);
+    assert.ok(t.includes('Official value — no official value yet No official value yet: no period published yet'), t);
+    assert.ok(t.includes('Latest period · UTC — no period published yet'), t);
     const empty = text(page(`/index/${LABEL}`, '/index/:label', <IndexKeyPage />, seed({ ...base, feed: { address: FEED, description: LABEL, decimals: 6, latest: null } })));
     assert.match(empty, /latestRoundData\(\) reverts NoData\(\): no official value yet/);
   });

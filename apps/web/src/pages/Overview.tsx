@@ -12,6 +12,7 @@ import { ErrorState } from '../components/States.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { Sparkline } from '../components/Sparkline.js';
 import { Stat } from '../components/Stat.js';
+import { Missing } from '../components/Value.js';
 import { indexFlagChips } from '../lib/chips.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { demoAccountAt } from '../lib/demoAccounts.js';
@@ -296,9 +297,7 @@ function WhereToStart() {
       nowrap: true,
       render: (r) =>
         r.demo === null ? (
-          <span className="ghost" title="no wallet needed to read">
-            —
-          </span>
+          <Missing why="no wallet needed to read" />
         ) : (
           <button type="button" className="btn btn--small" onClick={() => void actAs(r.demo!)}>
             {demoAccountAt(r.demo).name.replace(/ \(.*\)$/, '')}
