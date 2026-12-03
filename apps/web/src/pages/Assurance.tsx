@@ -25,9 +25,10 @@ export function AssurancePage() {
       <h1 className="page-title">Delivery Assurance Fund</h1>
       <p className="lede">
         When a seller delivers short and its collateral does not cover the imbalance, the fund pays the rest to the series' buyers,
-        up to a cap per claim. It is filled by a levy on trade fees and by deposits, which carry the risk of those payments.
+        up to a cap per claim. It is filled by a levy on trade fees and by deposits, which carry the risk of those payments and
+        leave in two steps: request an exit, then withdraw inside its window.
       </p>
-      <Glossary terms={['imbalance', 'levy', 'cover']} />
+      <Glossary terms={['imbalance', 'levy', 'cover', 'exit']} />
       <ProtocolGate inline>
         <AssuranceView />
       </ProtocolGate>

@@ -32,3 +32,11 @@ export async function loadToken(client: PublicClient, usdc: Address): Promise<To
   ]);
   return { symbol, decimals: Number(decimals), faucetLimit };
 }
+
+/**
+ * A read of a view added after a deployment may have been made (a review fix, for example): undefined
+ * when the call fails, so a page still renders against older contracts and recordings and shows what
+ * the newer view would add only where it exists. Use it only for such views; a failing RPC fails the
+ * required reads beside it anyway.
+ */
+export const optionalRead = <T>(read: Promise<T>): Promise<T | undefined> => read.catch(() => undefined);

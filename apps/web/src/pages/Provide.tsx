@@ -29,7 +29,7 @@ export function ProvidePage() {
         from the attested delivery report; a shortfall is paid from your collateral first, then the{' '}
         <Link to="/assurance">Delivery Assurance Fund</Link>.
       </p>
-      <Glossary terms={['grade', 'collateral', 'imbalance']} />
+      <Glossary terms={['grade', 'collateral', 'exposure', 'imbalance']} />
       <ProtocolGate inline>
         <ProvideView />
       </ProtocolGate>

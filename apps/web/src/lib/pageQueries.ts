@@ -130,7 +130,7 @@ export function useVault(protocol: DeployedProtocol, account: Address | undefine
     queryKey: [protocol.chainId, 'vault', protocol.addresses.vault, account],
     enabled: client !== undefined,
     refetchInterval: refreshMs(protocol.chainId) * 2,
-    queryFn: () => loadVault(client!, protocol, account),
+    queryFn: () => loadVault(client!, protocol, account, observeHead(protocol.chainId)),
   });
 }
 

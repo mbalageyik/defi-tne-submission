@@ -1,13 +1,28 @@
 /**
- * Delivery Assurance Fund panels (docs/DESIGN.md §9.8): the connected account's shares with deposit,
- * withdraw and redeem-all (ERC-4626, approving the fund first when needed), levies by source, and the
- * cover log: every claim the fund paid, by series and seller.
+ * Delivery Assurance Fund panels (docs/DESIGN.md §9.8): the connected account's shares with deposit and
+ * the two-step exit (request an exit, wait for the cooldown, then withdraw or redeem inside the window;
+ * ERC-4626, approving the fund first when needed), levies by source, and the cover log: every claim the
+ * fund paid, by series and seller.
  */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { explorerUrl, formatDecimal } from '@tne/sdk';
-import { planVaultDeposit, planVaultRedeemAll, planVaultWithdraw, previewDepositShares, previewWithdrawShares, type CoverEntry, type LevySource, type VaultView } from '../../lib/assurance.js';
-import { allowanceText, countText, moneyText, noun, provenanceText, timeCell } from '../../lib/format.js';
+import {
+  exitStatus,
+  exitText,
+  planRequestExit,
+  planVaultDeposit,
+  planVaultRedeemAll,
+  planVaultWithdraw,
+  previewDepositShares,
+  previewWithdrawShares,
+  type CoverEntry,
+  type ExitStatus,
+  type LevySource,
+  type VaultView,
+} from '../../lib/assurance.js';
+import { useChainNow } from '../../lib/clock.js';
+import { allowanceText, countText, moneyText, noun, provenanceText, timeCell, timeText } from '../../lib/format.js';
 import { parseDecimalInput } from '../../lib/input.js';
 import { nameOf } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
@@ -22,27 +37,66 @@ export const sharesText = (shares: bigint, decimals: number, symbol: string): st
 
 const plain = (amount: bigint): string => moneyText(amount).replace(/^\$/, '').replace(/,/g, '');
 
+/** The exit row of the account's figures: the phase in a few words. */
+export function exitSummary(status: ExitStatus): string {
+  switch (status.phase) {
+    case 'free':
+      return 'not needed';
+    case 'none':
+      return 'not requested';
+    case 'cooldown':
+      return `requested · window opens ${status.opensAt !== null ? timeText(status.opensAt) : ''}`;
+    case 'open':
+      return `window open until ${status.closesAt !== null ? timeText(status.closesAt) : ''}`;
+    case 'closed':
+      return `window closed ${status.closesAt !== null ? timeText(status.closesAt) : ''}`;
+  }
+}
+
 export function YourShare({ protocol, view, symbol }: { readonly protocol: DeployedProtocol; readonly view: VaultView; readonly symbol: string }) {
   const [depositText, setDepositText] = useState('');
   const [withdrawText, setWithdrawText] = useState('');
+  const clock = useChainNow(protocol.chainId, 5_000);
+  const now = clock > view.now ? clock : view.now;
   const a = view.account;
+  const status = a ? exitStatus(view, a, now) : undefined;
   const dep = parseDecimalInput(depositText, 6);
   const wd = parseDecimalInput(withdrawText, 6);
   const depPlan = planVaultDeposit(protocol, { amount: dep.value, account: a, symbol });
-  const wdPlan = planVaultWithdraw(protocol, { amount: wd.value, account: a, symbol });
-  const redeem = planVaultRedeemAll(protocol, a, symbol);
+  const request = planRequestExit(protocol, a, status);
+  const wdPlan = planVaultWithdraw(protocol, { amount: wd.value, account: a, symbol, status });
+  const redeem = planVaultRedeemAll(protocol, a, symbol, status);
   const mintPreview = dep.value ? previewDepositShares(dep.value, view.totalAssets, view.totalSupply) : null;
   const burnPreview = wd.value ? previewWithdrawShares(wd.value, view.totalAssets, view.totalSupply) : null;
+  const twoStep = status !== undefined && status.phase !== 'free';
+  const pending = status !== undefined && (status.phase === 'cooldown' || status.phase === 'open');
+  // Redeeming is offered where it can run: inside an open window with covered shares (or on a fund without exits).
+  const redeemable = !status || status.phase === 'free' || (status.phase === 'open' && status.covered > 0n);
   return (
     <div className="stack">
-      {a ? (
+      {a && status ? (
         <dl className="kv">
           <dt>Shares</dt>
           <dd>{sharesText(a.shares, view.decimals, view.symbol)}</dd>
-          <dt>Redeemable now</dt>
+          <dt>Worth now</dt>
           <dd>
             {moneyText(a.assets)} {symbol}
           </dd>
+          {twoStep ? (
+            <>
+              <dt>Exit</dt>
+              <dd>{exitSummary(status)}</dd>
+              {a.exit ? (
+                <>
+                  <dt>Covered by the request</dt>
+                  <dd>
+                    {sharesText(status.covered, view.decimals, view.symbol)}
+                    {status.uncovered > 0n ? ` · ${sharesText(status.uncovered, view.decimals, view.symbol)} not covered` : ''}
+                  </dd>
+                </>
+              ) : null}
+            </>
+          ) : null}
           <dt>Withdrawable now</dt>
           <dd>
             {moneyText(a.maxWithdraw)} {symbol}
@@ -66,8 +120,24 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
             hint={mintPreview !== null ? `mints about ${sharesText(mintPreview, view.decimals, view.symbol)}` : 'mints shares at the current share price'}
           />
           <TxButton protocol={protocol} label={depPlan.plan && depPlan.plan.steps.length > 1 ? 'Approve and deposit' : 'Deposit'} plan={depPlan.plan} reason={dep.error ?? depPlan.reason} />
+          {pending ? <p className="caption">Shares you deposit now are not covered by your pending exit: they need a request of their own.</p> : null}
         </div>
-        <div className="ticket stack">
+        <div className="ticket stack" aria-label="Exit and withdraw">
+          {twoStep && status ? (
+            <>
+              <p className="caption" role="status">
+                {exitText(status, view.exitRules, now)}
+              </p>
+              <TxButton
+                protocol={protocol}
+                variant={status.phase === 'none' || status.phase === 'closed' ? 'primary' : 'secondary'}
+                label={status.phase === 'none' || status.phase === 'closed' ? 'Request exit' : 'Request a new exit'}
+                plan={request.plan}
+                reason={request.reason}
+                note={request.note}
+              />
+            </>
+          ) : null}
           <AmountInput
             label={`Withdraw · ${symbol}`}
             value={withdrawText}
@@ -76,21 +146,39 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
             error={wd.error}
             placeholder="0.00"
             onMax={a && a.maxWithdraw > 0n ? () => setWithdrawText(plain(a.maxWithdraw)) : undefined}
-            hint={burnPreview !== null ? `burns about ${sharesText(burnPreview, view.decimals, view.symbol)}` : 'burns shares at the current share price'}
+            hint={burnPreview !== null ? `burns about ${sharesText(burnPreview, view.decimals, view.symbol)}` : twoStep ? 'inside your exit window, up to the shares it covers' : 'burns shares at the current share price'}
           />
           <span className="row">
             <TxButton protocol={protocol} variant="secondary" label="Withdraw" plan={wdPlan.plan} reason={wd.error ?? wdPlan.reason} />
-            <TxButton protocol={protocol} variant="secondary" small label="Redeem all" plan={redeem.plan} reason={redeem.reason} />
+            {redeemable ? (
+              <TxButton
+                protocol={protocol}
+                variant="secondary"
+                small
+                label={status && status.uncovered > 0n ? 'Redeem covered shares' : 'Redeem all'}
+                plan={redeem.plan}
+                reason={redeem.reason}
+              />
+            ) : null}
           </span>
         </div>
       </div>
       <p className="caption">
         Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it. Withdrawals are
-        limited to assets the fund holds idle.
+        limited to assets the fund holds idle
+        {view.exitRules
+          ? `, and take two steps: request an exit, then withdraw in a ${timeSpan(view.exitRules.window, true)} window that opens ${timeSpan(view.exitRules.cooldown)} later. Shares keep bearing cover in the meantime, so nobody can leave between a delivery report and the settlement that draws on the fund.`
+          : '.'}
       </p>
     </div>
   );
 }
+
+/** "2 days", or as an adjective "2-day"; hours when not whole days. */
+const timeSpan = (seconds: bigint, adjective = false): string => {
+  const [n, unit] = seconds % 86_400n === 0n ? [seconds / 86_400n, 'day'] : seconds % 3_600n === 0n ? [seconds / 3_600n, 'hour'] : [seconds, 'second'];
+  return adjective ? `${n}-${unit}` : `${n} ${unit}${n === 1n ? '' : 's'}`;
+};
 
 export function LevyTable({ protocol, view, symbol }: { readonly protocol: DeployedProtocol; readonly view: VaultView; readonly symbol: string }) {
   const columns: Column<LevySource>[] = [

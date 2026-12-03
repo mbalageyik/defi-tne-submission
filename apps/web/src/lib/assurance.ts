@@ -3,12 +3,17 @@
  * cover cap, the levies by source, the cover log (each claim traced back to the series and seller it
  * settled) and an account's shares, with the deposit and withdrawal plans. The share figures use the
  * vault's own rounding (OpenZeppelin ERC-4626 with a decimals offset of 6), so previews match the chain.
+ *
+ * Exits take two steps (security review C3, C18, C21): requestExit covers the shares the account holds
+ * then; after the cooldown a window opens in which at most those shares can be withdrawn or redeemed.
+ * Shares received later need a request of their own, and a new request replaces a pending one.
  */
 import { encodeAbiParameters, keccak256, type Address, type Hex, type PublicClient } from 'viem';
 import { assuranceVaultAbi, capacityExchangeAbi, capacityTokenAbi, coverCap, mockUsdcAbi, seriesTicker } from '@tne/sdk';
 import { bytes32Text } from './bytes.js';
-import { moneyText } from './format.js';
+import { durationText, moneyText, relativeText, timeText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
+import { optionalRead } from './chainReads.js';
 import { readHead, toSeries, type ChainHead } from './market.js';
 import type { DeployedProtocol } from './protocol.js';
 import type { TxPlan, TxStep } from './tx.js';
@@ -70,12 +75,31 @@ export interface CoverEntry {
   readonly ticker: string | undefined;
 }
 
+/** An account's exit request: its window [opensAt, closesAt) and the shares it still covers. */
+export interface ExitRequest {
+  readonly opensAt: bigint;
+  readonly closesAt: bigint;
+  /** Shares the request covers: those held at the request less those that left since (null on a vault without exitSharesOf). */
+  readonly shares: bigint | null;
+}
+
+/** The fund's exit timing: the wait from a request to its window, and the window's length (seconds). */
+export interface ExitRules {
+  readonly cooldown: bigint;
+  readonly window: bigint;
+}
+
 export interface VaultAccount {
   readonly address: Address;
   readonly shares: bigint;
   /** The shares' worth in the settlement token now. */
   readonly assets: bigint;
+  /** What the account can withdraw now (0 outside its exit window). */
   readonly maxWithdraw: bigint;
+  /** Shares the account can redeem now (0 outside its exit window). */
+  readonly maxRedeem: bigint;
+  /** The account's exit request, or null without one (and on a vault without two-step exits). */
+  readonly exit: ExitRequest | null;
   /** Settlement-token balance and allowance to the fund. */
   readonly balance: bigint;
   readonly allowance: bigint;
@@ -83,6 +107,10 @@ export interface VaultAccount {
 
 export interface VaultView {
   readonly head: ChainHead;
+  /** Chain time of the read. */
+  readonly now: bigint;
+  /** Two-step exits: cooldown and window; null on a vault without them (withdrawals open at any time). */
+  readonly exitRules: ExitRules | null;
   readonly address: Address;
   readonly name: string;
   readonly symbol: string;
@@ -104,10 +132,16 @@ export interface VaultView {
   readonly account: VaultAccount | undefined;
 }
 
-/** The fund's totals, levies by source, cover log and (optionally) one account's position. */
-export async function loadVault(client: PublicClient, protocol: DeployedProtocol, account: Address | undefined): Promise<VaultView> {
+/** The fund's totals, levies by source, cover log, exit rules and (optionally) one account's position. */
+export async function loadVault(
+  client: PublicClient,
+  protocol: DeployedProtocol,
+  account: Address | undefined,
+  now: (head: ChainHead) => bigint = (h) => h.timestamp,
+): Promise<VaultView> {
   const { vault, exchange, token, usdc } = protocol.addresses;
   const head = await readHead(client);
+  const t = now(head);
   const read = <F extends 'name' | 'symbol' | 'decimals' | 'totalAssets' | 'totalSupply' | 'totalLevies' | 'totalCovered' | 'coverCap' | 'capAbsolute' | 'capBps'>(functionName: F) =>
     client.readContract({ address: vault, abi: assuranceVaultAbi, functionName });
   const [name, symbol, decimals, totalAssets, totalSupply, totalLevies, totalCovered, cap, capAbsolute, capBps] = await Promise.all([
@@ -123,8 +157,10 @@ export async function loadVault(client: PublicClient, protocol: DeployedProtocol
     read('capBps'),
   ]);
   const shareUnit = 10n ** BigInt(decimals);
-  const [sharePrice, vaultLogs, settledLogs] = await Promise.all([
+  const [sharePrice, cooldown, window, vaultLogs, settledLogs] = await Promise.all([
     client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'convertToAssets', args: [shareUnit] }),
+    optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitCooldown' })),
+    optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitWindow' })),
     readLogs(client as never, { chainId: protocol.chainId, address: vault, abi: assuranceVaultAbi, eventNames: ['LevyReceived', 'Covered'], fromBlock: protocol.fromBlock, toBlock: head.number }),
     readLogs(client as never, { chainId: protocol.chainId, address: exchange, abi: capacityExchangeAbi, eventNames: ['SellerSettled'], fromBlock: protocol.fromBlock, toBlock: head.number }),
   ]);
@@ -179,20 +215,29 @@ export async function loadVault(client: PublicClient, protocol: DeployedProtocol
     })
     .reverse();
 
+  const exitRules: ExitRules | null = cooldown !== undefined && window !== undefined ? { cooldown: BigInt(cooldown), window: BigInt(window) } : null;
+
   let accountView: VaultAccount | undefined;
   if (account) {
-    const [shares, maxWithdraw, balance, allowance] = await Promise.all([
+    const [shares, maxWithdraw, maxRedeem, balance, allowance, exitWindow, exitShares] = await Promise.all([
       client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'balanceOf', args: [account] }),
       client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'maxWithdraw', args: [account] }),
+      client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'maxRedeem', args: [account] }),
       client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'balanceOf', args: [account] }),
       client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [account, vault] }),
+      exitRules ? optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitWindowOf', args: [account] })) : Promise.resolve(undefined),
+      exitRules ? optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitSharesOf', args: [account] })) : Promise.resolve(undefined),
     ]);
     const assets = shares === 0n ? 0n : await client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'convertToAssets', args: [shares] });
-    accountView = { address: account, shares, assets, maxWithdraw, balance, allowance };
+    const [opensAt, closesAt] = exitWindow ?? [0n, 0n];
+    const exit: ExitRequest | null = BigInt(closesAt) === 0n ? null : { opensAt: BigInt(opensAt), closesAt: BigInt(closesAt), shares: exitShares ?? null };
+    accountView = { address: account, shares, assets, maxWithdraw, maxRedeem, exit, balance, allowance };
   }
 
   return {
     head,
+    now: t,
+    exitRules,
     address: vault,
     name,
     symbol,
@@ -218,11 +263,78 @@ export function capText(v: Pick<VaultView, 'capAbsolute' | 'capBps' | 'totalAsse
   return `min(${moneyText(v.capAbsolute)}, ${(v.capBps / 100).toFixed(2)}% of ${moneyText(v.totalAssets)}) = ${moneyText(now)}`;
 }
 
+// ── Exits ─────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Where an account's exit stands at `now`: none requested, cooling down, window open or window
+ * closed. `free`: a vault without two-step exits (withdrawals open at any time).
+ */
+export type ExitPhase = 'free' | 'none' | 'cooldown' | 'open' | 'closed';
+
+export interface ExitStatus {
+  readonly phase: ExitPhase;
+  readonly opensAt: bigint | null;
+  readonly closesAt: bigint | null;
+  /** Shares the request still covers (all the account's shares on a vault without two-step exits). */
+  readonly covered: bigint;
+  /** Shares the request does not cover (received after it, or never requested). */
+  readonly uncovered: bigint;
+}
+
+export function exitStatus(view: Pick<VaultView, 'exitRules'>, account: Pick<VaultAccount, 'shares' | 'exit'>, now: bigint): ExitStatus {
+  if (!view.exitRules) return { phase: 'free', opensAt: null, closesAt: null, covered: account.shares, uncovered: 0n };
+  const e = account.exit;
+  if (!e) return { phase: 'none', opensAt: null, closesAt: null, covered: 0n, uncovered: account.shares };
+  const requested = e.shares ?? account.shares;
+  const covered = requested < account.shares ? requested : account.shares;
+  const phase: ExitPhase = now < e.opensAt ? 'cooldown' : now < e.closesAt ? 'open' : 'closed';
+  return { phase, opensAt: e.opensAt, closesAt: e.closesAt, covered, uncovered: account.shares - covered };
+}
+
+/** Where the exit stands, in a sentence with its times (chain time, UTC) and the next step. */
+export function exitText(status: ExitStatus, rules: ExitRules | null, now: bigint): string {
+  const at = (ts: bigint | null): string => (ts === null ? '' : `${timeText(ts)} (${relativeText(ts, now)})`);
+  switch (status.phase) {
+    case 'free':
+      return 'This fund lets shares out at any time.';
+    case 'none':
+      return rules
+        ? `No exit requested. Request one: after a cooldown of ${durationText(rules.cooldown)}, a window of ${durationText(rules.window)} opens in which you can withdraw.`
+        : 'No exit requested.';
+    case 'cooldown':
+      return `Exit requested: your window opens ${at(status.opensAt)} and closes ${at(status.closesAt)}. Until then your shares keep bearing cover the fund pays.`;
+    case 'open':
+      return status.covered === 0n
+        ? `Your window is open until ${at(status.closesAt)}, but the shares it covered have left. Request a new exit for the shares you hold now.`
+        : `Your exit window is open until ${at(status.closesAt)}: withdraw or redeem the shares it covers before then.`;
+    case 'closed':
+      return `Your exit window closed ${at(status.closesAt)}. Request a new exit to withdraw: a new cooldown starts.`;
+  }
+}
+
+/** Why the account cannot withdraw now, by its exit phase; undefined when the window is open with shares in it. */
+function exitBlocker(status: ExitStatus): string | undefined {
+  switch (status.phase) {
+    case 'none':
+      return 'Request an exit first: withdrawals open in its window after the cooldown';
+    case 'cooldown':
+      return `Your exit window opens ${status.opensAt !== null ? timeText(status.opensAt) : 'after the cooldown'}`;
+    case 'closed':
+      return 'Your exit window has closed: request a new exit';
+    case 'open':
+      return status.covered === 0n ? 'The shares your request covered have left: request a new exit' : undefined;
+    case 'free':
+      return undefined;
+  }
+}
+
 // ── Plans ─────────────────────────────────────────────────────────────────────────────────
 
 export interface VaultDecision {
   readonly plan: TxPlan | null;
   readonly reason: string | undefined;
+  /** A warning to show with the action (a new request replaces a pending one). */
+  readonly note?: string;
 }
 
 const deny = (reason: string): VaultDecision => ({ plan: null, reason });
@@ -250,14 +362,34 @@ export function planVaultDeposit(
   return { plan: { steps }, reason: undefined };
 }
 
-/** Withdraw `amount` of the settlement token to the account (up to maxWithdraw). */
+/** Request an exit for every share the account holds now (the first of the two steps). */
+export function planRequestExit(protocol: DeployedProtocol, account: Pick<VaultAccount, 'shares'> | undefined, status: ExitStatus | undefined): VaultDecision {
+  if (!account) return deny('Connect a wallet');
+  if (account.shares === 0n) return deny('This account holds no shares');
+  if (!status || status.phase === 'free') return deny('This fund lets shares out without a request');
+  const note =
+    status.phase === 'open'
+      ? 'A new request closes your open window and starts a new cooldown.'
+      : status.phase === 'cooldown'
+        ? 'A new request restarts the cooldown, covering every share you hold now.'
+        : undefined;
+  return {
+    plan: { steps: [{ label: 'Request exit', request: { address: protocol.addresses.vault, abi: assuranceVaultAbi, functionName: 'requestExit', args: [] } }] },
+    reason: undefined,
+    ...(note ? { note } : {}),
+  };
+}
+
+/** Withdraw `amount` of the settlement token to the account (inside the exit window, up to maxWithdraw). */
 export function planVaultWithdraw(
   protocol: DeployedProtocol,
-  input: { readonly amount: bigint | undefined; readonly account: Pick<VaultAccount, 'address' | 'maxWithdraw'> | undefined; readonly symbol: string },
+  input: { readonly amount: bigint | undefined; readonly account: Pick<VaultAccount, 'address' | 'maxWithdraw'> | undefined; readonly symbol: string; readonly status?: ExitStatus | undefined },
 ): VaultDecision {
-  const { amount, account, symbol } = input;
-  if (amount === undefined || amount === 0n) return deny('Enter an amount');
+  const { amount, account, symbol, status } = input;
   if (!account) return deny('Connect a wallet');
+  const blocker = status ? exitBlocker(status) : undefined;
+  if (blocker) return deny(blocker);
+  if (amount === undefined || amount === 0n) return deny('Enter an amount');
   if (amount > account.maxWithdraw) return deny(`At most ${moneyText(account.maxWithdraw)} ${symbol} can be withdrawn now`);
   return {
     plan: {
@@ -272,16 +404,29 @@ export function planVaultWithdraw(
   };
 }
 
-/** Redeem every share the account holds (withdraws everything, including the last fractions of a cent). */
-export function planVaultRedeemAll(protocol: DeployedProtocol, account: Pick<VaultAccount, 'address' | 'shares' | 'assets'> | undefined, symbol: string): VaultDecision {
+/**
+ * Redeem every share the window lets out (maxRedeem: the shares the exit request covers), including the
+ * last fractions of a cent; on a vault without two-step exits, every share.
+ */
+export function planVaultRedeemAll(
+  protocol: DeployedProtocol,
+  account: Pick<VaultAccount, 'address' | 'shares' | 'assets' | 'maxRedeem'> | undefined,
+  symbol: string,
+  status?: ExitStatus,
+): VaultDecision {
   if (!account) return deny('Connect a wallet');
   if (account.shares === 0n) return deny('This account holds no shares');
+  const blocker = status ? exitBlocker(status) : undefined;
+  if (blocker) return deny(blocker);
+  const shares = account.maxRedeem < account.shares ? account.maxRedeem : account.shares;
+  if (shares === 0n) return deny('Nothing can be redeemed now');
+  const worth = shares === account.shares ? account.assets : (account.assets * shares) / account.shares;
   return {
     plan: {
       steps: [
         {
-          label: `Redeem all shares (≈ ${moneyText(account.assets)} ${symbol})`,
-          request: { address: protocol.addresses.vault, abi: assuranceVaultAbi, functionName: 'redeem', args: [account.shares, account.address, account.address] },
+          label: `Redeem ${shares === account.shares ? 'all shares' : 'the covered shares'} (≈ ${moneyText(worth)} ${symbol})`,
+          request: { address: protocol.addresses.vault, abi: assuranceVaultAbi, functionName: 'redeem', args: [shares, account.address, account.address] },
         },
       ],
     },

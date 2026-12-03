@@ -929,8 +929,11 @@ const cover = (over: Partial<CoverEntry> = {}): CoverEntry => ({
   ticker: TICKER,
   ...over,
 });
+const EXIT_RULES = { cooldown: 86_400n, window: 172_800n };
 const VAULT: VaultView = {
   head: HEAD,
+  now: HEAD.timestamp,
+  exitRules: EXIT_RULES,
   address: CONTRACTS.AssuranceVault,
   name: 'T&E Delivery Assurance Fund',
   symbol: 'tneDAF',
@@ -949,20 +952,58 @@ const VAULT: VaultView = {
   ],
   levyCount: 7,
   covers: [cover(), cover({ claimId: `0x${'ef'.repeat(32)}`, requested: 300_000_000n, paid: 150_000_000n, shortfall: 150_000_000n, transactionHash: tx(31), seriesId: undefined, seller: undefined, ticker: undefined })],
-  account: { address: ADDR.ops, shares: 50_000n * SHARE, assets: 50_000_000_000n, maxWithdraw: 40_000_000_000n, balance: 5_000_000_000n, allowance: maxUint256 },
+  // inside an exit window requested a day ago: open for two more days, covering 40,000 of 50,000 shares
+  account: {
+    address: ADDR.ops,
+    shares: 50_000n * SHARE,
+    assets: 50_000_000_000n,
+    maxWithdraw: 40_000_000_000n,
+    maxRedeem: 40_000n * SHARE,
+    exit: { opensAt: HEAD.timestamp - 60n, closesAt: HEAD.timestamp - 60n + 172_800n, shares: 40_000n * SHARE },
+    balance: 5_000_000_000n,
+    allowance: maxUint256,
+  },
 };
 
 describe('assurance fund', () => {
-  it("shows the account's shares, what they redeem for and the forms with share previews", () => {
+  it("shows the account's shares, its exit window and what it covers, and the forms with share previews", () => {
     const t = text(inApp(<YourShare protocol={LOCAL} view={VAULT} symbol={SYM} />));
-    assert.match(t, /Shares 50,000\.00 tneDAF Redeemable now \$50,000\.00 tUSDC Withdrawable now \$40,000\.00 tUSDC Wallet \$5,000\.00 tUSDC · allowance to the fund unlimited/);
+    const closes = timeText(HEAD.timestamp - 60n + 172_800n);
+    assert.ok(
+      t.includes(
+        `Shares 50,000.00 tneDAF Worth now $50,000.00 tUSDC Exit window open until ${closes} Covered by the request 40,000.00 tneDAF · 10,000.00 tneDAF not covered Withdrawable now $40,000.00 tUSDC Wallet $5,000.00 tUSDC · allowance to the fund unlimited`,
+      ),
+      t,
+    );
+    assert.ok(t.includes(`Your exit window is open until ${closes} (in 1 d 23 h): withdraw or redeem the shares it covers before then.`), t);
+    assert.match(t, /Request a new exit/);
+    assert.match(t, /Shares you deposit now are not covered by your pending exit: they need a request of their own\./);
     assert.match(t, /mints shares at the current share price/);
-    assert.match(t, /burns shares at the current share price/);
     assert.match(t, /Deposit Enter an amount/);
-    assert.match(t, /Redeem all/);
-    assert.match(t, /Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it\./);
+    assert.match(t, /Redeem covered shares/);
+    assert.match(t, /Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it\. Withdrawals are limited to assets the fund holds idle, and take two steps: request an exit, then withdraw in a 2-day window that opens 1 day later\./);
     const anon = text(inApp(<YourShare protocol={LOCAL} view={{ ...VAULT, account: undefined }} symbol={SYM} />));
-    assert.ok(!anon.includes('Redeemable now'));
+    assert.ok(!anon.includes('Worth now'));
+  });
+
+  it('asks for an exit first, then counts down the cooldown, and offers no redemption until the window opens', () => {
+    const none = { ...VAULT, account: { ...VAULT.account!, maxWithdraw: 0n, maxRedeem: 0n, exit: null } };
+    const out = inApp(<YourShare protocol={LOCAL} view={none} symbol={SYM} />);
+    const t = text(out);
+    assert.match(t, /Exit not requested/);
+    assert.match(t, /No exit requested\. Request one: after a cooldown of 1 d, a window of 2 d opens in which you can withdraw\. Request exit/);
+    assert.match(t, /Withdraw Request an exit first: withdrawals open in its window after the cooldown/);
+    assert.ok(!t.includes('Redeem'), 'no redeem button outside a window');
+    const opens = HEAD.timestamp + 3_600n;
+    const cooling = { ...none, account: { ...none.account, exit: { opensAt: opens, closesAt: opens + 172_800n, shares: 50_000n * SHARE } } };
+    const c = text(inApp(<YourShare protocol={LOCAL} view={cooling} symbol={SYM} />));
+    assert.ok(c.includes(`Exit requested · window opens ${timeText(opens)}`), c);
+    assert.ok(c.includes(`Exit requested: your window opens ${timeText(opens)} (in 1 h) and closes ${timeText(opens + 172_800n)} (in 2 d 1 h).`), c);
+    assert.match(c, /Withdraw Your exit window opens /);
+    // a fund without two-step exits (an older deployment) keeps the one-step form
+    const free = text(inApp(<YourShare protocol={LOCAL} view={{ ...none, exitRules: null }} symbol={SYM} />));
+    assert.ok(!free.includes('Request exit') && !free.includes('Exit not requested'), free);
+    assert.match(free, /Redeem all/);
   });
 
   it('lists levies by source with the raw tag as the tooltip', () => {
