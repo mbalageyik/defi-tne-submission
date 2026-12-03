@@ -161,22 +161,25 @@ describe('the static site on the Demo snapshot', { skip }, () => {
     assert.match(text, new RegExp(`block ${manifest!.block.toLocaleString('en-US')}`), `${route} does not show the recorded head`);
   };
 
+  /** Every page, series, slice and index key of the recording. */
+  const allRoutes = (): string[] => [
+    '/',
+    '/markets',
+    '/provide',
+    '/use',
+    '/desk',
+    '/index',
+    '/assurance',
+    '/network',
+    ...Array.from({ length: manifest!.crawl.series }, (_, i) => `/series/${i + 1}`),
+    ...Array.from({ length: manifest!.crawl.slices }, (_, i) => `/desk/${i + 1}`),
+    ...feeds.map((k) => `/index/${encodeURIComponent(k)}`),
+  ];
+
   it('opens on the Demo snapshot by default, says it is a recording, and visits every route without leaving the site', async () => {
     const { context, page, requests, errors } = await visitor();
     try {
-      const routes = [
-        '/',
-        '/markets',
-        '/provide',
-        '/use',
-        '/desk',
-        '/index',
-        '/assurance',
-        '/network',
-        ...Array.from({ length: manifest!.crawl.series }, (_, i) => `/series/${i + 1}`),
-        ...Array.from({ length: manifest!.crawl.slices }, (_, i) => `/desk/${i + 1}`),
-        ...feeds.map((k) => `/index/${encodeURIComponent(k)}`),
-      ];
+      const routes = allRoutes();
       const first = await open(page, '/');
       assert.match(first, /Demo snapshot/);
       assert.match(first, /Recorded from a local run of these contracts on \d{1,2} [A-Z][a-z]{2} \d{4}, block [\d,]+\. Read-only\./);
@@ -220,6 +223,20 @@ describe('the static site on the Demo snapshot', { skip }, () => {
         );
         assert.deepEqual(errors, []);
         assert.deepEqual(await misses(page), [], `requests the recording does not hold, as ${name}`);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  it('answers every route as every demo account (SNAPSHOT_SITE_ALL=1)', { skip: process.env['SNAPSHOT_SITE_ALL'] === '1' ? false : 'set SNAPSHOT_SITE_ALL=1 to visit every route as every demo account' }, async () => {
+    const personas = (JSON.parse(readFileSync(join(SNAPSHOT_DIR, 'manifest.json'), 'utf8')) as { crawl: { accounts: number } }).crawl.accounts;
+    for (let persona = 0; persona < personas; persona++) {
+      const { context, page, errors } = await visitor(persona);
+      try {
+        for (const route of allRoutes()) clean(await open(page, route), `${route} as #${persona}`);
+        assert.deepEqual(await misses(page), [], `requests the recording does not hold, as #${persona}`);
+        assert.deepEqual(errors, [], `console errors as #${persona}`);
       } finally {
         await context.close();
       }

@@ -53,8 +53,8 @@ Files, in `public/snapshot/` (served next to the app):
 
 ### Recording it again
 
-Record again after a change to the contracts, the seed or the data the pages read, then run the check
-and commit `public/snapshot/`:
+Record again after a change to the contracts, the seed or the data the pages read (a page that asks
+something new shows "Not in the demo snapshot" until then), run the check and commit `public/snapshot/`:
 
 ```sh
 pnpm --filter @tne/web snapshot            # about 15–25 minutes
@@ -82,4 +82,5 @@ the files with a plain static server, and visits every route on the Demo snapsho
 running. It fails on a request to any other origin (a local chain, gateway or keeper included), a
 console error, an error state, a request the recording does not hold, or a page without recorded data;
 it also views as a buyer and a provider and checks that their writes say they cannot run.
-`SNAPSHOT_SITE_DIST=<dir>` checks an existing build instead.
+`SNAPSHOT_SITE_DIST=<dir>` checks an existing build instead; `SNAPSHOT_SITE_ALL=1` also visits every
+route as every demo account (about 7 minutes).

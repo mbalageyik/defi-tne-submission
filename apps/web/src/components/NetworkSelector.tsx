@@ -17,9 +17,9 @@ const hasMarket = (chainId: number): boolean => {
   return d !== undefined && MARKET_CONTRACTS.every((name) => d.contracts[name] !== undefined);
 };
 
-/** A network as the selector lists it: "Avalanche Fuji · 43113", with "no market" where nothing is deployed; "Demo snapshot · read-only". */
+/** A network as the selector lists it: "Avalanche Fuji · 43113", with "no market" where nothing is deployed; the snapshot by its name (its id is the app's own). */
 export function networkOptionText(chainId: number, name: string, deployed: boolean): string {
-  if (isSnapshotChain(chainId)) return `${name} · read-only`;
+  if (isSnapshotChain(chainId)) return name;
   return `${name.replace(/^T&E Compute L1/, 'T&E L1')} · ${chainId}${deployed ? '' : ' · no market'}`;
 }
 

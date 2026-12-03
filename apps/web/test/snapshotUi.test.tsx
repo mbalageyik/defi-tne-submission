@@ -62,9 +62,9 @@ describe('the Demo snapshot in the UI', () => {
     assert.doesNotMatch(t, /Connect a wallet/);
   });
 
-  it('says what the banner says, and lists the snapshot as read-only in the selector', () => {
+  it('says what the banner says, and lists the snapshot by name in the selector', () => {
     assert.equal(snapshotBannerText({ recordedAt: '2026-12-03T16:20:00.000Z', block: 1234 }), 'Recorded from a local run of these contracts on 3 Dec 2026, block 1,234. Read-only.');
-    assert.equal(networkOptionText(SNAPSHOT_CHAIN_ID, 'Demo snapshot', false), 'Demo snapshot · read-only');
+    assert.equal(networkOptionText(SNAPSHOT_CHAIN_ID, 'Demo snapshot', false), 'Demo snapshot');
     assert.equal(networkOptionText(43113, 'Avalanche Fuji', false), 'Avalanche Fuji · 43113 · no market');
   });
 });
