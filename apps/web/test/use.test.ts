@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { getAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { DEFAULT_EXCHANGE_PARAMS, redeemPayout, seriesTicker, verifyApiKey } from '@tne/sdk';
+import { createApiKey, createKeyRevocation, DEFAULT_EXCHANGE_PARAMS, MAX_API_KEY_TTL_SECONDS, parseKeyRevocation, redeemPayout, seriesTicker, verifyApiKey, verifyKeyRevocation } from '@tne/sdk';
 import {
   fetchModels,
   fetchProviders,
@@ -19,10 +19,26 @@ import {
   parseModels,
   parseProviders,
   parseUsage,
+  revokeKeys,
   streamChat,
 } from '../src/lib/gateway.js';
 import { resetLogCache } from '../src/lib/logs.js';
-import { checkApiKey, groupHoldings, holdingStage, KEY_LIFETIMES, keyStore, loadHoldings, maskKey, planRedeem, quickstart, signApiKey, type Holding } from '../src/lib/use.js';
+import {
+  checkApiKey,
+  groupHoldings,
+  holdingStage,
+  issueTimeAfter,
+  KEY_LIFETIMES,
+  keyBinding,
+  keyStore,
+  loadHoldings,
+  maskKey,
+  MAX_KEY_DAYS,
+  planRedeem,
+  quickstart,
+  signApiKey,
+  type Holding,
+} from '../src/lib/use.js';
 import { ADDR, CONTRACTS, END, HOUR, protocol, SERIES, START } from './fixtures.js';
 import { scriptedClient } from './scriptedChain.js';
 
@@ -143,23 +159,49 @@ describe('holdings by what needs the holder', () => {
 });
 
 describe('API keys', () => {
-  afterEach(() => keyStore.set(null));
+  afterEach(() => {
+    keyStore.set(null);
+    keyStore.noteRevocation(null);
+  });
+  const LOCAL_GW = keyBinding(31337, 'http://127.0.0.1:8787/');
+  const sign = (days: number, binding = LOCAL_GW, now = NOW) => signApiKey(ACCOUNT.address, ({ message }) => ACCOUNT.signMessage({ message }), days, binding, now);
 
-  it('signs a key the gateway accepts, for the lifetime picked', async () => {
-    const days = KEY_LIFETIMES.find((l) => l.label === '7 days')?.days ?? 0;
-    const k = await signApiKey(ACCOUNT.address, ({ message }) => ACCOUNT.signMessage({ message }), days, NOW);
-    assert.equal(k.payload.buyer, ACCOUNT.address);
-    assert.equal(k.payload.exp, NOW + 7 * 86_400);
-    assert.match(k.key, /^tne_/);
-    const verified = await verifyApiKey(k.key, { now: NOW + 60 });
-    assert.ok(verified.ok);
-    assert.equal(verified.buyer, ACCOUNT.address);
+  it('offers lifetimes up to the 90 days a gateway accepts', () => {
+    assert.deepEqual(KEY_LIFETIMES.map((l) => l.label), ['1 day', '7 days', '30 days', '90 days']);
+    assert.ok(KEY_LIFETIMES.every((l) => l.days * 86_400 <= MAX_API_KEY_TTL_SECONDS));
+    assert.equal(MAX_KEY_DAYS, 90);
   });
 
-  it('checks a key against the connected wallet and the clock', async () => {
-    const { key } = await signApiKey(ACCOUNT.address, ({ message }) => ACCOUNT.signMessage({ message }), 1, NOW);
-    assert.deepEqual(checkApiKey(` ${key} `, ACCOUNT.address.toLowerCase() as `0x${string}`, NOW), { ok: true, buyer: ACCOUNT.address, exp: NOW + 86_400 });
-    assert.deepEqual(checkApiKey(key, undefined, NOW), { ok: true, buyer: ACCOUNT.address, exp: NOW + 86_400 });
+  it('binds keys to the origin of the gateway and its chain; only local devnets take keys that name no gateway', () => {
+    assert.deepEqual(LOCAL_GW, { gateway: 'http://127.0.0.1:8787', chainId: 31337, unboundAccepted: true });
+    assert.deepEqual(keyBinding(43113, 'https://gw.example/v1'), { gateway: 'https://gw.example', chainId: 43113, unboundAccepted: false });
+  });
+
+  it('signs a version 2 key the gateway of its binding accepts, and only that gateway', async () => {
+    const days = KEY_LIFETIMES.find((l) => l.label === '7 days')?.days ?? 0;
+    const k = await sign(days);
+    assert.equal(k.payload.v, 2);
+    assert.equal(k.payload.buyer, ACCOUNT.address);
+    assert.equal(k.payload.exp, NOW + 7 * 86_400);
+    assert.ok(k.payload.v === 2 && k.payload.gateway === 'http://127.0.0.1:8787' && k.payload.chainId === 31337 && k.payload.iat === NOW);
+    assert.match(k.message, /^Gateway: http:\/\/127\.0\.0\.1:8787$/m);
+    assert.match(k.key, /^tne_/);
+    const expect = (origin: string, chainId = 31337) => ({ chainId, acceptsGateway: (o: string) => o === origin, allowUnbound: false });
+    const verified = await verifyApiKey(k.key, { now: NOW + 60, expect: expect('http://127.0.0.1:8787') });
+    assert.ok(verified.ok);
+    assert.equal(verified.buyer, ACCOUNT.address);
+    const elsewhere = await verifyApiKey(k.key, { now: NOW + 60, expect: expect('https://gw.example') });
+    assert.ok(!elsewhere.ok && elsewhere.code === 'wrong_gateway');
+    const otherChain = await verifyApiKey(k.key, { now: NOW + 60, expect: expect('http://127.0.0.1:8787', 43113) });
+    assert.ok(!otherChain.ok && otherChain.code === 'wrong_gateway');
+    await assert.rejects(sign(91), /lifetime|at most/);
+  });
+
+  it('checks a key against the connected wallet, the clock and the gateway it names', async () => {
+    const { key } = await sign(1);
+    const ok = { ok: true, buyer: ACCOUNT.address, exp: NOW + 86_400, iat: NOW, gateway: 'http://127.0.0.1:8787', chainId: 31337 };
+    assert.deepEqual(checkApiKey(` ${key} `, ACCOUNT.address.toLowerCase() as `0x${string}`, NOW, LOCAL_GW), ok);
+    assert.deepEqual(checkApiKey(key, undefined, NOW), ok);
     assert.deepEqual(checkApiKey(key, undefined, NOW + 86_400), { ok: false, reason: 'This key has expired; sign a new one', buyer: ACCOUNT.address });
     const other = checkApiKey(key, ADDR.indie, NOW);
     assert.equal(other.ok, false);
@@ -167,6 +209,34 @@ describe('API keys', () => {
     const bad = checkApiKey('sk-not-ours', ACCOUNT.address, NOW);
     assert.equal(bad.ok, false);
     assert.match(bad.ok ? '' : bad.reason, /^Not a valid key: /);
+    const elsewhere = checkApiKey(key, ACCOUNT.address, NOW, keyBinding(31337, 'http://127.0.0.1:9999'));
+    assert.deepEqual(elsewhere, {
+      ok: false,
+      reason: 'This key is for http://127.0.0.1:8787 on chain 31337, not http://127.0.0.1:9999 on chain 31337; sign a new key here',
+      buyer: ACCOUNT.address,
+    });
+  });
+
+  it('accepts a key that names no gateway only where the gateway does (local devnets)', async () => {
+    const v1 = await createApiKey({ signer: ACCOUNT, ttlSeconds: 86_400, now: NOW });
+    const local = checkApiKey(v1.key, ACCOUNT.address, NOW, LOCAL_GW);
+    assert.ok(local.ok && local.gateway === null && local.iat === null);
+    const fuji = checkApiKey(v1.key, ACCOUNT.address, NOW, keyBinding(43113, 'https://gw.example'));
+    assert.match(fuji.ok ? '' : fuji.reason, /names no gateway, which this gateway does not accept/);
+  });
+
+  it('forgets a held key once a revocation covers it, and issues the next key after the revocation', async () => {
+    const k = await sign(30);
+    keyStore.set({ key: k.key, buyer: ACCOUNT.address, exp: k.payload.exp, iat: NOW, revealed: false });
+    keyStore.noteRevocation({ buyer: ADDR.indie, gateway: LOCAL_GW.gateway, chainId: 31337, before: NOW + 5 });
+    assert.ok(keyStore.get(), 'another wallet’s revocation leaves the key');
+    keyStore.noteRevocation({ buyer: ACCOUNT.address, gateway: LOCAL_GW.gateway, chainId: 31337, before: NOW });
+    assert.equal(keyStore.get(), null, 'issued at the revocation time: revoked');
+    const record = keyStore.revocation();
+    assert.equal(issueTimeAfter(NOW, record, ACCOUNT.address, LOCAL_GW), NOW + 1);
+    assert.equal(issueTimeAfter(NOW + 50, record, ACCOUNT.address, LOCAL_GW), NOW + 50);
+    assert.equal(issueTimeAfter(NOW, record, ADDR.indie, LOCAL_GW), NOW, 'another wallet');
+    assert.equal(issueTimeAfter(NOW, record, ACCOUNT.address, keyBinding(31337, 'http://127.0.0.1:9999')), NOW, 'another gateway');
   });
 
   it('hides the middle of a key', () => {
@@ -179,15 +249,28 @@ describe('API keys', () => {
     const stop = keyStore.subscribe(() => changes++);
     keyStore.hide();
     assert.equal(changes, 0, 'hiding nothing changes nothing');
-    keyStore.set({ key: 'tne_x', buyer: ACCOUNT.address, exp: NOW, revealed: true });
+    keyStore.set({ key: 'tne_x', buyer: ACCOUNT.address, exp: NOW, iat: NOW, revealed: true });
     assert.equal(keyStore.get()?.revealed, true);
     keyStore.hide();
-    assert.deepEqual(keyStore.get(), { key: 'tne_x', buyer: ACCOUNT.address, exp: NOW, revealed: false });
+    assert.deepEqual(keyStore.get(), { key: 'tne_x', buyer: ACCOUNT.address, exp: NOW, iat: NOW, revealed: false });
     assert.equal(changes, 2);
     stop();
     keyStore.set(null);
     assert.equal(changes, 2);
     assert.equal(keyStore.get(), null);
+  });
+
+  it('sends a signed revocation the gateway can verify, and reads its answer or its refusal', async () => {
+    const revocation = await createKeyRevocation({ signer: ACCOUNT, chainId: 31337, gateway: 'http://127.0.0.1:8787', now: NOW });
+    const ok = fakeFetch(200, { buyer: ACCOUNT.address.toLowerCase(), revokedBefore: NOW, revokedBeforeIso: '2026-12-04T11:00:00Z' });
+    assert.deepEqual(await revokeKeys('http://gw', revocation, ok.impl), { buyer: ACCOUNT.address, revokedBefore: NOW });
+    assert.equal(ok.calls[0]!.url, 'http://gw/v1/keys/revoke');
+    const sent = JSON.parse(String(ok.calls[0]!.init.body)) as Record<string, unknown>;
+    assert.deepEqual(Object.keys(sent).sort(), ['before', 'buyer', 'chainId', 'gateway', 'signature']);
+    const { revocation: parsed, signature } = parseKeyRevocation(sent);
+    assert.ok(await verifyKeyRevocation(parsed, signature), 'the body is what the gateway verifies');
+    const refused = fakeFetch(400, { error: { message: 'This revocation is for http://x on chain 1, not this gateway', code: 'invalid_revocation' } });
+    await assert.rejects(revokeKeys('http://gw', revocation, refused.impl), (e: unknown) => e instanceof GatewayError && e.status === 400 && e.code === 'invalid_revocation');
   });
 });
 

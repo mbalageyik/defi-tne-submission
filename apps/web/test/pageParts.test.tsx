@@ -59,7 +59,7 @@ import { L1_FACTS, PRECOMPILES, type IcmView, type NetworkLive } from '../src/li
 import { resolveProtocol } from '../src/lib/protocol.js';
 import { registrationMetadataURI, toRegistryRecord, type ProviderConsole, type ProviderPosition, type RegistrationForm, type RegistryEvent, type RegistryRecord } from '../src/lib/provide.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
-import { keyStore, maskKey, signApiKey, type Holding, type HoldingsView } from '../src/lib/use.js';
+import { keyBinding, keyStore, maskKey, signApiKey, type Holding, type HoldingsView } from '../src/lib/use.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
 import { ADDR, CONTRACTS, deployment, END, HOUR, protocol, SERIES, START } from './fixtures.js';
 
@@ -802,13 +802,16 @@ describe('holdings', () => {
 describe('API key panel', () => {
   // Hardhat account #0: a public test key.
   const OPS = privateKeyToAccount('0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80');
-  const signed = () => signApiKey(OPS.address, ({ message }) => OPS.signMessage({ message }), 30);
-  afterEach(() => keyStore.set(null));
+  const signed = (gateway = 'http://127.0.0.1:8787') => signApiKey(OPS.address, ({ message }) => OPS.signMessage({ message }), 30, keyBinding(31337, gateway));
+  afterEach(() => {
+    keyStore.set(null);
+    keyStore.noteRevocation(null);
+  });
 
   it('shows a new key once, in full, to copy', async () => {
     const k = await signed();
-    keyStore.set({ key: k.key, buyer: k.payload.buyer, exp: k.payload.exp, revealed: true });
-    const out = inApp(<ApiKeyPanel account={OPS.address} />);
+    keyStore.set({ key: k.key, buyer: k.payload.buyer, exp: k.payload.exp, iat: Number(START), revealed: true });
+    const out = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />);
     assert.ok(out.includes(`<div class="use-key__value mono" aria-label="API key">${k.key}</div>`));
     const t = text(out);
     assert.match(t, /Copy this key now It is shown once\. It is not stored anywhere: reloading the page forgets it\./);
@@ -816,28 +819,44 @@ describe('API key panel', () => {
     assert.match(t, /Sign a new key/);
   });
 
-  it('keeps the key masked once copied, and says when it belongs to another wallet', async () => {
+  it('keeps the key masked once copied, names its gateway, and says when it belongs to another wallet or gateway', async () => {
     const k = await signed();
-    keyStore.set({ key: k.key, buyer: k.payload.buyer, exp: k.payload.exp, revealed: true });
+    keyStore.set({ key: k.key, buyer: k.payload.buyer, exp: k.payload.exp, iat: Number(START), revealed: true });
     keyStore.hide();
-    const out = inApp(<ApiKeyPanel account={OPS.address} />);
+    const out = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />);
     assert.ok(!out.includes(k.key));
     const t = text(out);
-    assert.ok(t.includes(`Key in use ${maskKey(k.key)} Signed by ${OPS.address}`), t);
+    assert.ok(t.includes(`Key in use ${maskKey(k.key)} Signed by ${OPS.address} For http://127.0.0.1:8787 · chain 31337`), t);
     assert.match(t, /Forget this key/);
     assert.ok(!t.includes('not the connected wallet'));
-    const other = text(inApp(<ApiKeyPanel account={ADDR.indie} />));
+    const other = text(inApp(<ApiKeyPanel account={ADDR.indie} protocol={LOCAL} />));
     assert.ok(other.includes(`This key belongs to ${OPS.address}, not the connected wallet`));
+    const foreign = await signed('http://127.0.0.1:9999');
+    keyStore.set({ key: foreign.key, buyer: OPS.address, exp: foreign.payload.exp, iat: Number(START), revealed: false });
+    assert.match(text(inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />)), /This key is for http:\/\/127\.0\.0\.1:9999 on chain 31337, not http:\/\/127\.0\.0\.1:8787 on chain 31337; sign a new key here/);
   });
 
-  it('offers to sign a key for a chosen lifetime, or to paste one saved earlier', () => {
-    const out = inApp(<ApiKeyPanel account={OPS.address} />);
+  it('offers lifetimes up to 90 days for this gateway and chain, or to paste a key saved earlier', () => {
+    const out = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />);
     assert.match(out, /<button type="button" aria-pressed="true">30 days<\/button>/);
     assert.match(out, /<button type="button" aria-pressed="false">7 days<\/button>/);
+    assert.match(out, /<button type="button" aria-pressed="false">90 days<\/button>/);
     const t = text(out);
+    assert.match(t, /Keys here are for http:\/\/127\.0\.0\.1:8787 · chain 31337/);
     assert.match(t, /Sign API key/);
+    assert.match(t, /works nowhere else, for at most 90 days/);
     assert.match(t, /Or use a key you saved/);
     assert.match(t, /No transaction, no fee\./);
+  });
+
+  it('revokes through the gateway once it answers, after a confirmation, and says what a revocation did', () => {
+    const down = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />, localStack({ gateway: false }));
+    assert.match(down, /disabled="">Revoke keys<\/button><span class="reason">The gateway at http:\/\/127\.0\.0\.1:8787 does not answer: a revocation is sent to it<\/span>/);
+    const up = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />, localStack());
+    assert.match(up, /<button type="button" class="btn btn--small">Revoke keys<\/button>/);
+    assert.match(text(up), /A leaked key\? Revoke: the gateway then refuses every key this wallet signed for it until now\./);
+    keyStore.noteRevocation({ buyer: OPS.address, gateway: 'http://127.0.0.1:8787', chainId: 31337, before: Number(START) });
+    assert.ok(text(inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />, localStack())).includes(`Revoked The gateway refuses every key this wallet signed for it until ${timeText(START)}. Sign a new key to keep calling it.`));
   });
 });
 
