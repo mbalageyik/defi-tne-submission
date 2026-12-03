@@ -33,6 +33,14 @@ describe('argv parsing', () => {
     assert.deepEqual(parse('collateral', '--', 'deposit', '--odd').positionals, ['deposit', '--odd']);
   });
 
+  test('a leading `--` (as `pnpm start -- serve …` passes it) is dropped', () => {
+    const p = parse('--', 'serve', '--backend', 'mock');
+    assert.equal(p.command.name, 'serve');
+    assert.equal(stringOption(p, 'backend'), 'mock');
+    assert.deepEqual(parseCommandLine(['--'], COMMANDS, GLOBAL_OPTIONS), { help: true });
+    assert.deepEqual(parseCommandLine(['--', '--help'], COMMANDS, GLOBAL_OPTIONS), { help: true });
+  });
+
   test('help: no command, --help, help, and per command', () => {
     for (const argv of [[], ['--help'], ['-h'], ['help']]) assert.deepEqual(parseCommandLine(argv, COMMANDS, GLOBAL_OPTIONS), { help: true });
     const p = parseCommandLine(['ask', '--help'], COMMANDS, GLOBAL_OPTIONS);

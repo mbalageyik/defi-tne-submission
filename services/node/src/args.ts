@@ -39,8 +39,16 @@ export interface ParsedCommand {
   readonly help: boolean;
 }
 
-/** Splits argv (without node and script) into the command and its arguments. */
-export function parseCommandLine(argv: readonly string[], commands: readonly CommandSpec[], globals: readonly OptionSpec[]): ParsedCommand | { readonly help: true; readonly command?: undefined } {
+/**
+ * Splits argv (without node and script) into the command and its arguments. A leading `--` is
+ * dropped: `pnpm start -- serve …` passes it through.
+ */
+export function parseCommandLine(
+  rawArgv: readonly string[],
+  commands: readonly CommandSpec[],
+  globals: readonly OptionSpec[],
+): ParsedCommand | { readonly help: true; readonly command?: undefined } {
+  const argv = rawArgv[0] === '--' ? rawArgv.slice(1) : rawArgv;
   const first = argv[0];
   if (first === undefined || first === '--help' || first === '-h' || first === 'help') return { help: true };
   const command = commands.find((c) => c.name === first);
