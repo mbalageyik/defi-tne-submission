@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { maxUint256, zeroAddress, zeroHash, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -63,17 +63,29 @@ import { keyStore, maskKey, signApiKey, type Holding, type HoldingsView } from '
 import { wagmiConfig } from '../src/lib/wagmi.js';
 import { ADDR, CONTRACTS, deployment, END, HOUR, protocol, SERIES, START } from './fixtures.js';
 
-/** The app's providers (main.tsx) around `node`, with no wallet connected. */
-const inApp = (node: ReactNode): string =>
-  renderToStaticMarkup(
+/** The app's providers (main.tsx) around `node`, with no wallet connected; `seed` fills the query cache first. */
+const inApp = (node: ReactNode, seed?: (qc: QueryClient) => void): string => {
+  const qc = createQueryClient();
+  seed?.(qc);
+  return renderToStaticMarkup(
     <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={qc}>
         <MemoryRouter>
           <ToastProvider>{node}</ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>
     </WagmiProvider>,
   );
+};
+
+/** The local devnet answering, with its gateway (and keeper) answering their health checks or not. */
+const localStack =
+  ({ gateway = true, keeper = true }: { readonly gateway?: boolean; readonly keeper?: boolean } = {}) =>
+  (qc: QueryClient): void => {
+    qc.setQueryData([31337, 'head'], { number: 420n, timestamp: START, now: START });
+    qc.setQueryData([31337, 'gateway-health', 'http://127.0.0.1:8787'], gateway);
+    qc.setQueryData([31337, 'keeper-health', 'http://127.0.0.1:8788'], keeper);
+  };
 
 /** Visible text of markup, tags removed, entities decoded and whitespace collapsed. */
 const text = (markup: string): string =>
@@ -707,18 +719,21 @@ describe('node setup and gateway measurement', () => {
     assert.match(local, /1 · Key .* 2 · Register .* 3 · Serve the mock backend/);
     assert.match(local, /The node signs with its own key file; it never sees a wallet\./);
     const fuji = text(inApp(<NodeSetup protocol={FUJI} account={undefined} form={FORM} backend="vllm" onBackend={() => undefined} registered />));
-    assert.match(fuji, /No gateway is configured for this network: the commands use the node's default, ws:\/\/127\.0\.0\.1:8787\/v1\/nodes\/connect\./);
+    assert.match(fuji, /This build knows no hosted gateway for this network: the commands use the local one that pnpm dev starts, ws:\/\/127\.0\.0\.1:8787\/v1\/nodes\/connect\./);
     assert.ok(!fuji.includes('· Register'));
   });
 
-  it('reads the gateway where there is one and says how to configure one otherwise', () => {
-    const localMarkup = inApp(<GatewayMeasurement protocol={LOCAL} account={ADDR.kestrel} />);
+  it('reads the gateway where it answers and explains the local stack otherwise', () => {
+    const localMarkup = inApp(<GatewayMeasurement protocol={LOCAL} account={ADDR.kestrel} />, localStack());
     assert.match(localMarkup, /aria-label="Your connected nodes"/);
     assert.match(localMarkup, /aria-label="Your seats in delivery"/);
     const local = text(localMarkup);
     assert.match(local, /Reading the chain…/);
     const fuji = text(inApp(<GatewayMeasurement protocol={FUJI} account={ADDR.kestrel} />));
-    assert.match(fuji, /No gateway on this network Set VITE_GATEWAY_URL to the gateway that routes this network's series/);
+    assert.match(fuji, /^Runs with the local stack Live measurement \(your connected nodes, their probes and availability per series\) comes from the metering gateway\. This public build .* pnpm dev/);
+    const down = inApp(<GatewayMeasurement protocol={LOCAL} account={ADDR.kestrel} />, localStack({ gateway: false }));
+    assert.match(text(down), /^Gateway not running .* Check again$/);
+    assert.ok(!down.includes('error-state'));
   });
 });
 
@@ -752,14 +767,35 @@ describe('holdings', () => {
     assert.ok(out.includes(dash('known once every seller is settled')));
     assert.match(t, /drawing: use the API key/);
     assert.match(t, /\$2\.94 Redeem Connect a wallet/);
-    assert.match(t, /nothing to redeem/);
     assert.match(t, /redeem after every seller settles/);
-    assert.match(t, /n = 4 of 5 series held · 1 unit = 10,000 dTok per minute/);
+    assert.match(t, /n = 4 of 5 series held · 3 need you now or later · 1 finalized with nothing to redeem · redeemable now \$2\.94 tUSDC in 1 series · 1 unit = 10,000 dTok per minute/);
+  });
+
+  it('lists what needs the holder first: drawing, redeemable, settling, then folds the finalized rest into one row', () => {
+    const out = inApp(<HoldingsTable protocol={LOCAL} view={VIEW} symbol={SYM} />);
+    const t = text(out);
+    const at = (id: bigint) => t.indexOf(`${TICKER}#${id} `);
+    assert.ok(at(7n) < at(8n) && at(8n) < at(10n), t);
+    // Series 9 (finalized, $0.00) is not listed: one summary row with a closed disclosure stands for it.
+    assert.equal(at(9n), -1);
+    assert.match(t, /1 finalized series · 3 units · nothing to redeem Show them/);
+    assert.match(out, /<button type="button" class="btn btn--small" aria-expanded="false" aria-controls="([^"]+)">Show them<\/button>/);
+    const controls = /aria-controls="([^"]+)"/.exec(out)?.[1];
+    assert.ok(controls && out.includes(`<tbody id="${controls}" hidden="">`));
+  });
+
+  it('says so when every series held is finalized with nothing to redeem', () => {
+    const view = { ...VIEW, holdings: [holding(9n, { phase: 'finalized', payout: 0n }), holding(11n, { phase: 'finalized', payout: 0n, units: 4n })] };
+    const t = text(inApp(<HoldingsTable protocol={LOCAL} view={view} symbol={SYM} />));
+    assert.match(t, /Nothing to draw, redeem or wait for: every series held is finalized with nothing left to redeem\. 2 finalized series · 7 units · nothing to redeem Show them/);
+    assert.ok(!t.includes('No units held'));
+    assert.match(t, /n = 2 of 5 series held · 0 need you now or later · 2 finalized with nothing to redeem · redeemable now \$0\.00 tUSDC ·/);
   });
 
   it('points to Markets when nothing is held', () => {
     const out = inApp(<HoldingsTable protocol={LOCAL} view={{ ...VIEW, holdings: [] }} symbol={SYM} />);
     assert.match(text(out), /No units held Buy lots of a series on Markets → ?; one unit draws 10,000 dTok per minute/);
+    assert.ok(!out.includes('Show them'));
   });
 });
 
@@ -817,27 +853,42 @@ describe('quickstart, try it and usage', () => {
     assert.match(t, /-H "X-TNE-Series: 7"/);
     assert.match(t, /export TNE_API_KEY=<the key you signed> · model "auto" serves whatever your series' sellers run · X-TNE-Series pins series #7/);
     assert.ok(!text(inApp(<Quickstart chainId={31337} seriesId={undefined} />)).includes('X-TNE-Series'));
-    assert.match(text(inApp(<Quickstart chainId={43113} seriesId={undefined} />)), /No gateway on this network Set VITE_GATEWAY_URL/);
+    assert.ok(!t.includes('this public build hosts no gateway'));
+    // No gateway for Fuji in this build: the snippets still show the API, against the local stack's gateway.
+    const fuji = text(inApp(<Quickstart chainId={43113} seriesId={undefined} />));
+    assert.match(fuji, /^These point at the local gateway that pnpm dev starts; this public build hosts no gateway\. curl/);
+    assert.match(fuji, /curl -N http:\/\/127\.0\.0\.1:8787\/v1\/chat\/completions/);
   });
 
   it('holds the try-it box until there is a key and a series in delivery, then lets it send', () => {
-    const noKey = inApp(<TryIt protocol={LOCAL} apiKey={undefined} holdings={[]} names={NO_NAMES} />);
+    const noKey = inApp(<TryIt protocol={LOCAL} apiKey={undefined} holdings={[]} names={NO_NAMES} />, localStack());
     assert.match(noKey, /disabled="">Send<\/button><span class="reason">Sign an API key first<\/span>/);
     assert.match(noKey, /In two sentences: what is a delivery window\?/);
     assert.match(text(noKey), /auto · any model your sellers serve/);
-    const idle = inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding(7n, { phase: 'finalized', payout: 0n })]} names={NO_NAMES} />);
+    const idle = inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding(7n, { phase: 'finalized', payout: 0n })]} names={NO_NAMES} />, localStack());
     assert.match(idle, /<span class="reason">Hold units of a series in its delivery window to draw throughput<\/span>/);
-    const ready = inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding(7n)]} names={NO_NAMES} />);
+    const ready = inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding(7n)]} names={NO_NAMES} />, localStack());
     assert.match(ready, /<button type="button" class="btn btn--primary">Send<\/button>/);
     assert.ok(ready.includes(`<option value="7">${TICKER}#7</option>`));
-    assert.match(text(inApp(<TryIt protocol={FUJI} apiKey="tne_key" holdings={[holding(7n)]} names={NO_NAMES} />)), /No gateway on this network The try-it box calls the gateway, and none is configured here\./);
+  });
+
+  it('explains calmly, with the command to run, when the gateway is not part of the build or not running', () => {
+    const fuji = inApp(<TryIt protocol={FUJI} apiKey="tne_key" holdings={[holding(7n)]} names={NO_NAMES} />);
+    assert.ok(fuji.includes('<div class="empty service-notice" role="status">'));
+    assert.ok(!fuji.includes('error-state') && !fuji.includes('critical'), 'no red error');
+    assert.match(text(fuji), /^Runs with the local stack Try it sends one chat request through the metering gateway and draws on the units you hold\. This public build reads the chain directly and hosts no gateway\. To see it work, run the whole stack on your machine with pnpm dev/);
+    const down = inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding(7n)]} names={NO_NAMES} />, localStack({ gateway: false }));
+    assert.match(text(down), /^Gateway not running Try it sends one chat request .* The gateway at http:\/\/127\.0\.0\.1:8787 is not answering\. Start the local stack with pnpm dev ?, then check again\. Check again$/);
+    // Before the local chain answers, the gateway is not asked yet.
+    assert.match(text(inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding(7n)]} names={NO_NAMES} />)), /^Asking the gateway/);
   });
 
   it('asks the gateway for usage only with a key, on a network that has one', () => {
     const tickers = new Map([[7n, TICKER]]);
-    assert.match(text(inApp(<UsagePanel protocol={FUJI} apiKey="tne_key" names={NO_NAMES} tickers={tickers} />)), /Usage is metered by the gateway; none is configured for this network\./);
-    assert.match(text(inApp(<UsagePanel protocol={LOCAL} apiKey={undefined} names={NO_NAMES} tickers={tickers} />)), /No key yet Sign an API key above/);
-    const out = inApp(<UsagePanel protocol={LOCAL} apiKey="tne_key" names={NO_NAMES} tickers={tickers} />);
+    assert.match(text(inApp(<UsagePanel protocol={FUJI} apiKey="tne_key" names={NO_NAMES} tickers={tickers} />)), /^Runs with the local stack Usage \(requests, metered dTok and receipts per series\) is counted by the metering gateway\. This public build/);
+    assert.match(text(inApp(<UsagePanel protocol={LOCAL} apiKey={undefined} names={NO_NAMES} tickers={tickers} />, localStack())), /No key yet Sign an API key above/);
+    assert.match(text(inApp(<UsagePanel protocol={LOCAL} apiKey="tne_key" names={NO_NAMES} tickers={tickers} />, localStack({ gateway: false }))), /^Gateway not running/);
+    const out = inApp(<UsagePanel protocol={LOCAL} apiKey="tne_key" names={NO_NAMES} tickers={tickers} />, localStack());
     for (const table of ['Entitlements', 'Usage per series', 'Recent requests']) assert.ok(out.includes(`aria-label="${table}"`), table);
   });
 });
@@ -982,10 +1033,16 @@ describe('network panels', () => {
     assert.match(text(inApp(<IcmPanel icm={null} mode={undefined} />)), /The deployment for this network lists no ICM messenger\./);
   });
 
-  it('offers fast-forward only on a local chain, and says where the keeper dev server should be', () => {
+  it('offers fast-forward only on a local chain, and says calmly how to start the keeper when it does not answer', () => {
     assert.equal(inApp(<DevnetPanel chainId={43113} />), inApp(null));
-    const t = text(inApp(<DevnetPanel chainId={31337} />));
-    assert.match(t, /Keeper dev server not reachable Fast-forward needs the keeper with time travel on at http:\/\/127\.0\.0\.1:8788 \(VITE_KEEPER_URL\): pnpm dev starts it\./);
+    const down = inApp(<DevnetPanel chainId={31337} />, localStack({ keeper: false }));
+    assert.match(
+      text(down),
+      /^Keeper not running Fast-forward moves chain time through the keeper's dev server, which then lists, publishes and settles what fell due\. The keeper's dev server at http:\/\/127\.0\.0\.1:8788 is not answering\. Start the local stack with pnpm dev ?, then check again\. Check again$/,
+    );
+    assert.ok(!down.includes('critical'));
+    const up = text(inApp(<DevnetPanel chainId={31337} />, localStack()));
+    assert.match(up, /^\+10 min \+1 h \+1 d \+7 d mines a block at the new time/);
   });
 });
 
@@ -1006,8 +1063,14 @@ describe('code blocks and the connect prompt', () => {
     assert.match(t, /Connect a wallet Connect a wallet to register a node and sell capacity, or act as a seed account:/);
     assert.ok(t.includes(`${demoAccountAt(9).name} · provider`));
     assert.ok(t.includes(`${demoAccountAt(5).name} · provider`));
+    // Fuji: no demo accounts; the browser wallet, the network helper and where test funds come from.
     const fuji = text(inApp(<ConnectPrompt chainId={43113} purpose="see your units" accounts={[13]} />));
-    assert.equal(fuji, 'Connect a wallet Connect a wallet to see your units.');
+    assert.equal(
+      fuji,
+      'Connect a wallet Connect a browser wallet (Core or MetaMask) on Avalanche Fuji to see your units. No browser wallet found: install Core ↗ or MetaMask ↗ , then reload. Add Avalanche Fuji to wallet No browser wallet found Gas: test AVAX from the Fuji faucet ↗ . Test tUSDC: the Faucet button in the header, once connected.',
+    );
+    assert.ok(!fuji.includes(demoAccountAt(13).name));
+    assert.ok(inApp(<ConnectPrompt chainId={43113} purpose="see your units" accounts={[]} />).includes('href="https://core.app/tools/testnet-faucet/"'));
     assert.equal(text(inApp(<ConnectPrompt chainId={31337} purpose="see your units" accounts={[]} />)), 'Connect a wallet Connect a wallet to see your units.');
     assert.match(text(inApp(<ConnectPrompt chainId={31337} purpose="sign" accounts={[2]} />)), /Provider consent desk \(simulated\) · consent authority/);
   });

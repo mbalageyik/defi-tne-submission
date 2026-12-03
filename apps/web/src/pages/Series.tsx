@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { PRICE_UNIT, Side } from '@tne/sdk';
+import { ActivityNote } from '../components/ActivityNote.js';
 import { OrderBook } from '../components/series/OrderBook.js';
 import { Settlement } from '../components/series/Settlement.js';
 import { Ticket, type TicketMode } from '../components/series/Ticket.js';
@@ -157,6 +158,8 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
           note={`${moneyText(d.book.escrow)} ${symbol} escrowed`}
         />
       </div>
+
+      <ActivityNote chainId={protocol.chainId} />
 
       {d.paused ? (
         <div className="banner banner--critical section" role="status">

@@ -8,9 +8,10 @@ import { explainError } from '../../lib/errors.js';
 import { streamChat, type ChatResult } from '../../lib/gateway.js';
 import { nameOf } from '../../lib/market.js';
 import { gatewayBase, useGatewayModels } from '../../lib/pageQueries.js';
+import { useGatewayStatus } from '../../lib/services.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import type { Holding } from '../../lib/use.js';
-import { Empty } from '../States.js';
+import { ServiceNotice } from '../ServiceNotice.js';
 import { SelectField, TextField } from '../TextField.js';
 import { dTokText } from './Usage.js';
 
@@ -40,8 +41,9 @@ export function TryIt({
   readonly holdings: readonly Holding[];
   readonly names: ReadonlyMap<string, string>;
 }) {
+  const gateway = useGatewayStatus(protocol.chainId);
   const base = gatewayBase(protocol.chainId);
-  const models = useGatewayModels(protocol.chainId);
+  const models = useGatewayModels(protocol.chainId, gateway.state === 'up');
   const queryClient = useQueryClient();
   const drawable = holdings.filter((h) => h.phase === 'delivering');
   const [model, setModel] = useState('auto');
@@ -50,7 +52,9 @@ export function TryIt({
   const [run, setRun] = useState<Run>({ kind: 'idle' });
   const abort = useRef<AbortController | null>(null);
 
-  if (base === null) return <Empty label="No gateway on this network">The try-it box calls the gateway, and none is configured here.</Empty>;
+  if (base === null || gateway.state !== 'up') {
+    return <ServiceNotice service="gateway" status={gateway} what="Try it sends one chat request through the metering gateway and draws on the units you hold." />;
+  }
 
   const blocker = tryItBlocker({ base, apiKey, drawable: drawable.length, prompt });
   const streaming = run.kind === 'streaming';
@@ -78,6 +82,7 @@ export function TryIt({
     } catch (e) {
       const stopped = controller.signal.aborted;
       setRun({ kind: 'failed', text, error: stopped ? 'Stopped' : explainError(e).title });
+      if (!stopped) gateway.recheck();
     } finally {
       abort.current = null;
       void queryClient.invalidateQueries({ queryKey: [protocol.chainId, 'gateway-usage'] });

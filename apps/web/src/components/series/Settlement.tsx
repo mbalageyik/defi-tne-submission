@@ -10,6 +10,7 @@ import { bpsText, clockText, countText, lotsText, moneyText, provenanceText, tim
 import { nameOf, type SellerRecord, type SeriesDetail } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { useGatewayDelivery } from '../../lib/queries.js';
+import { useGatewayStatus } from '../../lib/services.js';
 import { graceEndsAt, settleAvailability } from '../../lib/seriesState.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Stat } from '../Stat.js';
@@ -36,7 +37,8 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
   const { series, book, params } = detail;
   const graceEnd = graceEndsAt(series.end, params.reportGrace);
   const measuring = isLocalChain(protocol.chainId) && now >= series.start && !book.finalized && book.sellerCount > 0;
-  const gateway = useGatewayDelivery(protocol, detail.id, measuring);
+  const gatewayStatus = useGatewayStatus(protocol.chainId);
+  const gateway = useGatewayDelivery(protocol, detail.id, measuring && gatewayStatus.state === 'up');
   const isYou = (a: string): boolean => account !== undefined && a.toLowerCase() === account.toLowerCase();
   const name = (a: string): string => nameOf(names, protocol.chainId, a) ?? `${a.slice(0, 6)}…${a.slice(-4)}`;
   const after = (v: bigint, s: SellerRecord) => (s.settled ? moneyText(v) : <Missing why="known after settlement" />);

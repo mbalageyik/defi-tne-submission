@@ -8,11 +8,14 @@ import { formatDecimal } from '@tne/sdk';
 import { countText, provenanceText, timeCell } from '../../lib/format.js';
 import type { GatewayReceipt, GatewayUsage } from '../../lib/gateway.js';
 import { nameOf } from '../../lib/market.js';
+import { DEFAULT_GATEWAY_URL } from '../../lib/env.js';
 import { gatewayBase, useGatewayUsage } from '../../lib/pageQueries.js';
+import { useGatewayStatus } from '../../lib/services.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { quickstart } from '../../lib/use.js';
 import { CodeBlock } from '../CodeBlock.js';
 import { DataTable, type Column } from '../DataTable.js';
+import { ServiceNotice } from '../ServiceNotice.js';
 import { Empty, ErrorState } from '../States.js';
 import { StatusChip } from '../StatusChip.js';
 import { Account, Missing } from '../Value.js';
@@ -24,20 +27,19 @@ const LANGS: readonly { readonly id: Lang; readonly label: string; readonly titl
   { id: 'python', label: 'OpenAI SDK · Python', title: 'pip install openai' },
 ];
 
+/** The line above the snippets when this build has no gateway for the network. */
+export const LOCAL_GATEWAY_NOTE = 'These point at the local gateway that pnpm dev starts; this public build hosts no gateway.';
+
 export function Quickstart({ chainId, seriesId }: { readonly chainId: number; readonly seriesId: bigint | undefined }) {
   const [lang, setLang] = useState<Lang>('curl');
-  const base = gatewayBase(chainId);
-  if (base === null) {
-    return (
-      <Empty label="No gateway on this network">
-        Set VITE_GATEWAY_URL to the gateway that serves this network's series; the snippets point at it.
-      </Empty>
-    );
-  }
+  const configured = gatewayBase(chainId);
+  // Without a gateway for this network, the snippets still show the API: against the local stack's.
+  const base = configured ?? DEFAULT_GATEWAY_URL;
   const q = quickstart(base, seriesId);
   const info = LANGS.find((l) => l.id === lang);
   return (
     <div className="stack">
+      {configured === null ? <p className="caption">{LOCAL_GATEWAY_NOTE}</p> : null}
       <span className="seg" role="tablist" aria-label="Language">
         {LANGS.map((l) => (
           <button key={l.id} type="button" role="tab" aria-selected={lang === l.id} title={l.title} onClick={() => setLang(l.id)}>
@@ -76,9 +78,12 @@ export function UsagePanel({
   /** Series tickers by id (from the holdings) for usage rows. */
   readonly tickers: ReadonlyMap<bigint, string>;
 }) {
+  const gateway = useGatewayStatus(protocol.chainId);
   const base = gatewayBase(protocol.chainId);
-  const q = useGatewayUsage(protocol.chainId, apiKey);
-  if (base === null) return <Empty label="No gateway on this network">Usage is metered by the gateway; none is configured for this network.</Empty>;
+  const q = useGatewayUsage(protocol.chainId, apiKey, gateway.state === 'up');
+  if (base === null || gateway.state !== 'up') {
+    return <ServiceNotice service="gateway" status={gateway} what="Usage (requests, metered dTok and receipts per series) is counted by the metering gateway." />;
+  }
   if (apiKey === undefined) {
     return <Empty label="No key yet">Sign an API key above: the gateway answers usage questions for the key's wallet only.</Empty>;
   }

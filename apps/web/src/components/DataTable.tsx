@@ -42,11 +42,13 @@ export interface DataTableProps<T> {
   readonly rowClass?: (row: T) => string | undefined;
   /** Accessible name of the table. */
   readonly label?: string;
+  /** More row groups after the rows (`<tbody>` elements): a summary row and the rows it folds away. */
+  readonly after?: ReactNode;
 }
 
-export function DataTable<T>(props: DataTableProps<T>) {
-  const { columns, rows, rowKey, loading, error, empty, caption, mobile = 'stack', dense, rowClass, label } = props;
-  const cellClass = (c: Column<T>): string | undefined =>
+/** The class of a cell of column `c`. */
+function cellClass<T>(c: Column<T>): string | undefined {
+  return (
     [
       c.align === 'right' ? 'is-num' : '',
       c.align === 'center' ? 'is-center' : '',
@@ -55,7 +57,31 @@ export function DataTable<T>(props: DataTableProps<T>) {
       c.hidePhone ? 'hide-phone' : '',
     ]
       .filter(Boolean)
-      .join(' ') || undefined;
+      .join(' ') || undefined
+  );
+}
+
+/** One row of cells, labelled for the stacked phone layout. */
+export function TableRow<T>({ columns, row, index, className }: { readonly columns: readonly Column<T>[]; readonly row: T; readonly index: number; readonly className?: string | undefined }) {
+  return (
+    <tr className={className}>
+      {columns.map((c) => (
+        <td
+          key={c.key}
+          className={cellClass(c)}
+          data-label={c.label ?? (typeof c.header === 'string' ? c.header : undefined)}
+          data-primary={c.primary ? '' : undefined}
+          data-block={c.block ? '' : undefined}
+        >
+          {c.render(row, index)}
+        </td>
+      ))}
+    </tr>
+  );
+}
+
+export function DataTable<T>(props: DataTableProps<T>) {
+  const { columns, rows, rowKey, loading, error, empty, caption, mobile = 'stack', dense, rowClass, label, after } = props;
   const stateRow = (content: ReactNode) => (
     <tbody className="table-state">
       <tr>
@@ -71,19 +97,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
     body = (
       <tbody>
         {rows.map((row, i) => (
-          <tr key={rowKey(row, i)} className={rowClass?.(row)}>
-            {columns.map((c) => (
-              <td
-                key={c.key}
-                className={cellClass(c)}
-                data-label={c.label ?? (typeof c.header === 'string' ? c.header : undefined)}
-                data-primary={c.primary ? '' : undefined}
-                data-block={c.block ? '' : undefined}
-              >
-                {c.render(row, i)}
-              </td>
-            ))}
-          </tr>
+          <TableRow key={rowKey(row, i)} columns={columns} row={row} index={i} className={rowClass?.(row)} />
         ))}
       </tbody>
     );
@@ -104,6 +118,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
             </tr>
           </thead>
           {body}
+          {error ? null : after}
         </table>
       </div>
       {caption ? <div className="table-caption caption">{caption}</div> : null}

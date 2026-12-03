@@ -460,7 +460,7 @@ describe('Network page', () => {
     assert.match(out, /href="\/index\/DGT\.G2\.EUW\.D2"/);
     assert.match(t, /T&E Compute L1 an Avalanche L1 with KYB-gated senders; genesis in l1\/genesis\.local\.json Chain id 202612/);
     assert.match(t, /ICM Interchain Messaging between the L1 and C-Chain Single chain: no ICM/);
-    assert.match(t, /Local devnet keeper dev server: fast-forward chain time Keeper dev server not reachable/);
+    assert.match(t, /Local devnet keeper dev server: fast-forward chain time Asking the keeper/);
   });
 
   it('says when the RPC serves another chain, and what is still unread before the chain answers', () => {

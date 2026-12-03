@@ -11,14 +11,16 @@ import { advanceTime } from '../../lib/devtools.js';
 import { appEnv } from '../../lib/env.js';
 import { explainError } from '../../lib/errors.js';
 import { countText, durationText, moneyText, timeText } from '../../lib/format.js';
-import { addChainToWallet, contractRows, injectedWallet, L1_FACTS, PRECOMPILES, type ContractRow, type IcmView, type NetworkLive, type Precompile } from '../../lib/networkInfo.js';
+import { contractRows, L1_FACTS, PRECOMPILES, type ContractRow, type IcmView, type NetworkLive, type Precompile } from '../../lib/networkInfo.js';
 import { useKeeperStatus, useKeeperTime } from '../../lib/pageQueries.js';
-import { useKeeperHealth } from '../../lib/queries.js';
+import { useKeeperService } from '../../lib/services.js';
+import { ServiceNotice } from '../ServiceNotice.js';
 import { CopyButton } from '../CopyButton.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
 import { StatusChip } from '../StatusChip.js';
 import { useToasts } from '../Toast.js';
+import { AddNetworkButton } from '../Wallet.js';
 import { Missing } from '../Value.js';
 
 export function ContractsTable({ deployment, explorer, live }: { readonly deployment: Deployment; readonly explorer: string | null; readonly live: NetworkLive | undefined }) {
@@ -67,41 +69,7 @@ export function ContractsTable({ deployment, explorer, live }: { readonly deploy
   );
 }
 
-/** Asks the browser wallet to add a chain; says why when it cannot. */
-export function AddNetworkButton({ chain }: { readonly chain: Chain }) {
-  const toasts = useToasts();
-  const [busy, setBusy] = useState(false);
-  const wallet = injectedWallet();
-  if (!wallet) {
-    return (
-      <span className="row">
-        <button type="button" className="btn btn--small" disabled>
-          Add {chain.name} to wallet
-        </button>
-        <span className="reason">No browser wallet found</span>
-      </span>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className="btn btn--small"
-      disabled={busy}
-      onClick={() => {
-        setBusy(true);
-        addChainToWallet(wallet, chain)
-          .then(() => toasts.push({ kind: 'info', title: `${chain.name} added to the wallet`, body: `chain id ${chain.id}` }))
-          .catch((e: unknown) => {
-            const why = explainError(e);
-            toasts.push({ kind: 'error', title: `Could not add ${chain.name}: ${why.title}`, detail: why.detail });
-          })
-          .finally(() => setBusy(false));
-      }}
-    >
-      {busy ? 'Confirm in wallet…' : `Add ${chain.name} to wallet`}
-    </button>
-  );
-}
+export { AddNetworkButton };
 
 export function L1Panel({ chain }: { readonly chain: Chain }) {
   const f = L1_FACTS.feeConfig;
@@ -226,18 +194,20 @@ const FORWARD: readonly { readonly seconds: number; readonly label: string }[] =
 ];
 
 export function DevnetPanel({ chainId }: { readonly chainId: number }) {
-  const health = useKeeperHealth(chainId);
+  const keeper = useKeeperService(chainId);
   const time = useKeeperTime(chainId);
   const status = useKeeperStatus(chainId);
   const queryClient = useQueryClient();
   const toasts = useToasts();
   const [busy, setBusy] = useState<number | null>(null);
   if (!isLocalChain(chainId)) return null;
-  if (health.data !== true) {
+  if (keeper.state !== 'up') {
     return (
-      <Empty label="Keeper dev server not reachable">
-        Fast-forward needs the keeper with time travel on at {appEnv.keeperUrl} (VITE_KEEPER_URL): <code>pnpm dev</code> starts it.
-      </Empty>
+      <ServiceNotice
+        service="keeper"
+        status={keeper}
+        what="Fast-forward moves chain time through the keeper's dev server, which then lists, publishes and settles what fell due."
+      />
     );
   }
   const go = async (seconds: number, label: string): Promise<void> => {
@@ -259,8 +229,16 @@ export function DevnetPanel({ chainId }: { readonly chainId: number }) {
     <div className="stack">
       <div className="row" role="group" aria-label="Fast-forward chain time">
         {FORWARD.map((f) => (
-          <button key={f.seconds} type="button" className="btn" disabled={busy !== null} onClick={() => void go(f.seconds, f.label)}>
-            {busy === f.seconds ? '…' : f.label}
+          <button
+            key={f.seconds}
+            type="button"
+            className="btn"
+            disabled={busy !== null}
+            aria-busy={busy === f.seconds || undefined}
+            aria-label={`Move chain time ${f.label.slice(1)} forward`}
+            onClick={() => void go(f.seconds, f.label)}
+          >
+            {busy === f.seconds ? `${f.label}…` : f.label}
           </button>
         ))}
         <span className="caption">mines a block at the new time; the keeper then lists, publishes and settles what fell due</span>

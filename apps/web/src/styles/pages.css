@@ -532,3 +532,25 @@
   align-items: center;
   gap: 4px var(--s2);
 }
+
+/* Holdings: finalized series with nothing to redeem fold into one row. */
+.table-fold td {
+  height: 36px;
+}
+
+.table-fold tr:hover td {
+  background: transparent;
+}
+
+.table-fold__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  font-size: 13px;
+}
+
+.connect-prompt__funds {
+  margin-top: var(--s2);
+}

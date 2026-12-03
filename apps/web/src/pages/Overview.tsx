@@ -5,6 +5,7 @@
  */
 import { Link } from 'react-router-dom';
 import { IndexFlag, isLocalChain, parseKeyLabel, PRICE_UNIT, ProviderKind, ProviderStatus, REGION_INFO } from '@tne/sdk';
+import { ActivityNote } from '../components/ActivityNote.js';
 import { ChipList } from '../components/StatusChip.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { ErrorState } from '../components/States.js';
@@ -208,6 +209,7 @@ function MarketSection() {
           ? provenanceText({ chainId: protocol.chainId, block: m.head.number, at: m.now, n: [m.totals.series, 'series'] })
           : `Reading chain ${protocol.chainId}…`}
       </div>
+      <ActivityNote chainId={protocol.chainId} />
     </section>
   );
 }

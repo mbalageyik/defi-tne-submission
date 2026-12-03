@@ -1,7 +1,7 @@
 /**
- * Page frame (docs/DESIGN.md §3, §5): header with the lockup, the network selector, faucet,
- * fast-forward and account control, the main navigation (a MENU disclosure below 900 px, where the
- * account control stays visible), and the footer.
+ * Page frame (docs/DESIGN.md §3, §5): header with the lockup, the network selector, the wallet's
+ * switch-network button, faucet, fast-forward and account control, the main navigation (a MENU
+ * disclosure below 900 px, where the account control stays visible), and the footer.
  */
 import { useEffect, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
@@ -12,6 +12,7 @@ import { Footer } from './Footer.js';
 import { FastForward, FaucetButton } from './HeaderActions.js';
 import { Logo } from './Logo.js';
 import { NetworkSelector } from './NetworkSelector.js';
+import { SwitchNetworkButton } from './Wallet.js';
 
 export const NAV: readonly { readonly to: string; readonly label: string }[] = [
   { to: '/', label: 'Overview' },
@@ -41,6 +42,7 @@ function Tools() {
   return (
     <>
       <NetworkSelector />
+      <SwitchNetworkButton />
       {protocol.status === 'deployed' ? <FaucetButton protocol={protocol} /> : null}
       <FastForward chainId={protocol.chainId} />
     </>

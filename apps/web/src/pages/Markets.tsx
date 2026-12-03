@@ -5,6 +5,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { WINDOW_INFO, windowCode, keyLabel } from '@tne/sdk';
+import { ActivityNote } from '../components/ActivityNote.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { Empty, ErrorState } from '../components/States.js';
 import { StatusChip } from '../components/StatusChip.js';
@@ -142,6 +143,7 @@ function SeriesTable() {
           </button>
         </span>
       </div>
+      <ActivityNote chainId={protocol.chainId} />
       <DataTable
         label="Series"
         mobile="stack2"

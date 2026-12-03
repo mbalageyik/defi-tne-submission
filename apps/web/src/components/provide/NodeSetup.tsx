@@ -12,10 +12,12 @@ import { DEFAULT_GATEWAY_URL } from '../../lib/env.js';
 import { bpsText, countText, provenanceText, timeCell } from '../../lib/format.js';
 import { measurementOf, nodeSocketUrl, type GatewayNode, type GatewaySeller, type GatewaySeries } from '../../lib/gateway.js';
 import { gatewayBase, useGatewayProviders } from '../../lib/pageQueries.js';
+import { useGatewayStatus } from '../../lib/services.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { NODE_BACKENDS, nodeCommands, type NodeBackend, type RegistrationForm } from '../../lib/provide.js';
 import { CodeBlock } from '../CodeBlock.js';
 import { DataTable, type Column } from '../DataTable.js';
+import { ServiceNotice } from '../ServiceNotice.js';
 import { Empty, ErrorState } from '../States.js';
 import { StatusChip } from '../StatusChip.js';
 import { Missing } from '../Value.js';
@@ -70,7 +72,7 @@ export function NodeSetup({ protocol, account, form, backend, onBackend, registe
         {demo
           ? `--dev-account ${demo.index} signs with ${demo.name}'s public Hardhat test key (local devnet only).`
           : 'The node signs with its own key file; it never sees a wallet.'}{' '}
-        {base === null ? `No gateway is configured for this network: the commands use the node's default, ${nodeSocketUrl(DEFAULT_GATEWAY_URL)}.` : `Gateway ${base}.`}
+        {base === null ? `This build knows no hosted gateway for this network: the commands use the local one that pnpm dev starts, ${nodeSocketUrl(DEFAULT_GATEWAY_URL)}.` : `Gateway ${base}.`}
       </p>
     </div>
   );
@@ -81,13 +83,16 @@ const isoSeconds = (iso: string): bigint => BigInt(Math.floor(Date.parse(iso) / 
 
 /** The provider's nodes and seats as the gateway measures them, or why there is nothing to show. */
 export function GatewayMeasurement({ protocol, account }: { readonly protocol: DeployedProtocol; readonly account: Address }) {
+  const gateway = useGatewayStatus(protocol.chainId);
   const base = gatewayBase(protocol.chainId);
-  const q = useGatewayProviders(protocol.chainId);
-  if (base === null) {
+  const q = useGatewayProviders(protocol.chainId, gateway.state === 'up');
+  if (base === null || gateway.state !== 'up') {
     return (
-      <Empty label="No gateway on this network">
-        Set VITE_GATEWAY_URL to the gateway that routes this network's series to see your nodes, probes and availability here.
-      </Empty>
+      <ServiceNotice
+        service="gateway"
+        status={gateway}
+        what="Live measurement (your connected nodes, their probes and availability per series) comes from the metering gateway."
+      />
     );
   }
   if (q.error) return <ErrorState label={`The gateway at ${base} is not reachable`} error={q.error} onRetry={() => void q.refetch()} />;

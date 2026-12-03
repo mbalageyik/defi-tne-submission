@@ -16,7 +16,8 @@ import { IndexKeyNotFoundError, loadIndexKeys, loadKeyDetail } from './indexData
 import { loadNetworkLive } from './networkInfo.js';
 import type { DeployedProtocol } from './protocol.js';
 import { loadProviderConsole } from './provide.js';
-import { refreshMs, useClient, useKeeperHealth } from './queries.js';
+import { refreshMs, useClient } from './queries.js';
+import { untilFailure, useKeeperService } from './services.js';
 import { loadHoldings } from './use.js';
 
 /** The gateway this page talks to on `chainId` (configured, or the local default on local chains), or null. */
@@ -32,36 +33,39 @@ export function useProviderConsole(protocol: DeployedProtocol, account: Address 
   });
 }
 
-/** Nodes connected to the gateway and its probe results (null base: no gateway on this network). */
-export function useGatewayProviders(chainId: number) {
+/**
+ * Nodes connected to the gateway and its probe results. `up`: the gateway answers its health check
+ * (lib/services.ts); a failed read stops the polling until the next check.
+ */
+export function useGatewayProviders(chainId: number, up: boolean) {
   const base = gatewayBase(chainId);
   return useQuery({
     queryKey: [chainId, 'gateway-providers', base],
-    enabled: base !== null,
-    refetchInterval: refreshMs(chainId) * 2,
+    enabled: base !== null && up,
+    refetchInterval: untilFailure(refreshMs(chainId) * 2),
     retry: false,
     queryFn: () => fetchProviders(base!),
   });
 }
 
-export function useGatewayModels(chainId: number) {
+export function useGatewayModels(chainId: number, up: boolean) {
   const base = gatewayBase(chainId);
   return useQuery({
     queryKey: [chainId, 'gateway-models', base],
-    enabled: base !== null,
-    refetchInterval: refreshMs(chainId) * 4,
+    enabled: base !== null && up,
+    refetchInterval: untilFailure(refreshMs(chainId) * 4),
     retry: false,
     queryFn: () => fetchModels(base!),
   });
 }
 
 /** The key holder's entitlements, rate buckets and receipts (the key never leaves this tab's memory). */
-export function useGatewayUsage(chainId: number, key: string | undefined) {
+export function useGatewayUsage(chainId: number, key: string | undefined, up: boolean) {
   const base = gatewayBase(chainId);
   return useQuery({
     queryKey: [chainId, 'gateway-usage', base, key],
-    enabled: base !== null && key !== undefined,
-    refetchInterval: refreshMs(chainId),
+    enabled: base !== null && key !== undefined && up,
+    refetchInterval: untilFailure(refreshMs(chainId)),
     retry: false,
     queryFn: () => fetchUsage(base!, key!),
   });
@@ -141,24 +145,24 @@ export function useNetworkLive(chainId: number, deployment: Deployment | undefin
   });
 }
 
-/** Chain time as the keeper's dev server sees it (local chains, when it answers). */
+/** Chain time as the keeper's dev server sees it (local chains, while it answers). */
 export function useKeeperTime(chainId: number) {
-  const health = useKeeperHealth(chainId);
+  const keeper = useKeeperService(chainId);
   return useQuery({
     queryKey: [chainId, 'keeper-time', appEnv.keeperUrl],
-    enabled: isLocalChain(chainId) && health.data === true,
-    refetchInterval: 5_000,
+    enabled: isLocalChain(chainId) && keeper.state === 'up',
+    refetchInterval: untilFailure(5_000),
     retry: false,
     queryFn: () => fetchKeeperTime(appEnv.keeperUrl),
   });
 }
 
 export function useKeeperStatus(chainId: number) {
-  const health = useKeeperHealth(chainId);
+  const keeper = useKeeperService(chainId);
   return useQuery({
     queryKey: [chainId, 'keeper-status', appEnv.keeperUrl],
-    enabled: isLocalChain(chainId) && health.data === true,
-    refetchInterval: 5_000,
+    enabled: isLocalChain(chainId) && keeper.state === 'up',
+    refetchInterval: untilFailure(5_000),
     retry: false,
     queryFn: () => fetchKeeperStatus(appEnv.keeperUrl),
   });

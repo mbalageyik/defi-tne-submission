@@ -92,6 +92,76 @@ export async function loadHoldings(
   return { head, now: t, seriesCount: ids.length, holdings };
 }
 
+// ── What each holding needs from its holder ──────────────────────────────────────────────
+
+/** Where a holding stands for its holder, in the order Holdings lists them. */
+export type HoldingStage = 'drawing' | 'redeem' | 'settling' | 'upcoming' | 'done';
+
+export const HOLDING_STAGES: readonly HoldingStage[] = ['drawing', 'redeem', 'settling', 'upcoming', 'done'];
+
+/**
+ * drawing: in its delivery window (use the API key); redeem: finalized with a payout; settling: ended,
+ * sellers not all settled yet; upcoming: delivery has not started; done: finalized (or closed) with
+ * nothing left to redeem.
+ */
+export function holdingStage(h: Pick<Holding, 'phase' | 'payout'>): HoldingStage {
+  switch (h.phase) {
+    case 'delivering':
+      return 'drawing';
+    case 'finalized':
+      return h.payout !== null && h.payout > 0n ? 'redeem' : 'done';
+    case 'awaiting-reports':
+    case 'settling':
+      return 'settling';
+    case 'trading':
+      return 'upcoming';
+    case 'closed':
+      return 'done';
+  }
+}
+
+export interface HoldingGroups {
+  /** Holdings that need the holder now or later: drawing, redeemable, settling, upcoming. */
+  readonly active: readonly Holding[];
+  /** Finalized series with nothing left to redeem, most recent first (shown folded). */
+  readonly done: readonly Holding[];
+  readonly totals: {
+    readonly series: number;
+    readonly units: bigint;
+    readonly doneUnits: bigint;
+    /** What redeeming every redeemable holding pays now. */
+    readonly redeemable: bigint;
+    readonly redeemableSeries: number;
+  };
+}
+
+const byStart = (a: Holding, b: Holding): number => (a.series.start === b.series.start ? Number(a.seriesId - b.seriesId) : a.series.start < b.series.start ? -1 : 1);
+const byEnd = (a: Holding, b: Holding): number => (a.series.end === b.series.end ? Number(a.seriesId - b.seriesId) : a.series.end < b.series.end ? -1 : 1);
+
+/**
+ * Holdings by what needs attention: drawing (soonest end first), redeemable (most recent first),
+ * settling (soonest end first), upcoming (soonest start first); then the finalized series with nothing
+ * to redeem, most recent first, apart.
+ */
+export function groupHoldings(holdings: readonly Holding[]): HoldingGroups {
+  const of = (stage: HoldingStage) => holdings.filter((h) => holdingStage(h) === stage);
+  const recentFirst = (a: Holding, b: Holding) => -byEnd(a, b);
+  const active = [...of('drawing').sort(byEnd), ...of('redeem').sort(recentFirst), ...of('settling').sort(byEnd), ...of('upcoming').sort(byStart)];
+  const done = of('done').sort(recentFirst);
+  const redeemable = of('redeem');
+  return {
+    active,
+    done,
+    totals: {
+      series: holdings.length,
+      units: holdings.reduce((s, h) => s + h.units, 0n),
+      doneUnits: done.reduce((s, h) => s + h.units, 0n),
+      redeemable: redeemable.reduce((s, h) => s + (h.payout ?? 0n), 0n),
+      redeemableSeries: redeemable.length,
+    },
+  };
+}
+
 export function planRedeem(protocol: DeployedProtocol, h: Pick<Holding, 'seriesId' | 'units'>): TxPlan {
   return {
     steps: [

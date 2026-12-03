@@ -22,7 +22,7 @@ import {
   streamChat,
 } from '../src/lib/gateway.js';
 import { resetLogCache } from '../src/lib/logs.js';
-import { checkApiKey, KEY_LIFETIMES, keyStore, loadHoldings, maskKey, planRedeem, quickstart, signApiKey } from '../src/lib/use.js';
+import { checkApiKey, groupHoldings, holdingStage, KEY_LIFETIMES, keyStore, loadHoldings, maskKey, planRedeem, quickstart, signApiKey, type Holding } from '../src/lib/use.js';
 import { ADDR, CONTRACTS, END, HOUR, protocol, SERIES, START } from './fixtures.js';
 import { scriptedClient } from './scriptedChain.js';
 
@@ -86,6 +86,59 @@ describe('holdings', () => {
       [['Redeem 3 units of #4', CONTRACTS.CapacityExchange, 'redeem', [4n, 3n]]],
     );
     assert.equal(planRedeem(P, { seriesId: 4n, units: 1n }).steps[0]?.label, 'Redeem 1 unit of #4');
+  });
+});
+
+describe('holdings by what needs the holder', () => {
+  const BOOK = { primaryLots: 10n, settledLots: 0n, redeemedLots: 0n, sellerCount: 1, settledSellers: 0, escrow: 0n, buyerPool: 0n, redeemedAmount: 0n, finalized: false };
+  const h = (seriesId: bigint, phase: Holding['phase'], startHours: bigint, over: Partial<Holding> = {}): Holding => ({
+    seriesId,
+    ticker: `S${seriesId}`,
+    series: { ...SERIES, start: START + startHours * HOUR, end: START + (startHours + 1n) * HOUR },
+    book: BOOK,
+    phase,
+    units: 2n,
+    ratePerMinute: 20_000n,
+    payout: null,
+    ...over,
+  });
+
+  it('names the stage of every phase', () => {
+    assert.equal(holdingStage({ phase: 'delivering', payout: null }), 'drawing');
+    assert.equal(holdingStage({ phase: 'finalized', payout: 1n }), 'redeem');
+    assert.equal(holdingStage({ phase: 'finalized', payout: 0n }), 'done');
+    assert.equal(holdingStage({ phase: 'finalized', payout: null }), 'done');
+    assert.equal(holdingStage({ phase: 'awaiting-reports', payout: null }), 'settling');
+    assert.equal(holdingStage({ phase: 'settling', payout: null }), 'settling');
+    assert.equal(holdingStage({ phase: 'trading', payout: null }), 'upcoming');
+    assert.equal(holdingStage({ phase: 'closed', payout: null }), 'done');
+  });
+
+  it('orders drawing, redeemable, settling, upcoming, and keeps the finalized rest apart with correct totals', () => {
+    const all = [
+      h(1n, 'finalized', -30n, { payout: 0n }),
+      h(2n, 'trading', 5n),
+      h(3n, 'finalized', -10n, { payout: 1_500_000n }),
+      h(4n, 'delivering', 0n),
+      h(5n, 'settling', -2n),
+      h(6n, 'finalized', -20n, { payout: 0n, units: 5n }),
+      h(7n, 'trading', 2n),
+      h(8n, 'finalized', -5n, { payout: 2_000_000n }),
+      h(9n, 'awaiting-reports', -1n),
+    ];
+    const g = groupHoldings(all);
+    assert.deepEqual(
+      g.active.map((x) => x.seriesId),
+      [4n, 8n, 3n, 5n, 9n, 7n, 2n],
+    );
+    assert.deepEqual(
+      g.done.map((x) => x.seriesId),
+      [6n, 1n],
+    );
+    assert.deepEqual(g.totals, { series: 9, units: 21n, doneUnits: 7n, redeemable: 3_500_000n, redeemableSeries: 2 });
+    // Every holding lands in exactly one group.
+    assert.equal(g.active.length + g.done.length, all.length);
+    assert.deepEqual(groupHoldings([]), { active: [], done: [], totals: { series: 0, units: 0n, doneUnits: 0n, redeemable: 0n, redeemableSeries: 0 } });
   });
 });
 

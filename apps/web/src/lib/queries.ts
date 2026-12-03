@@ -8,7 +8,7 @@ import { usePublicClient } from 'wagmi';
 import type { Address, PublicClient } from 'viem';
 import { checkDeploymentLiveness, isLocalChain } from '@tne/sdk';
 import { observeHead } from './clock.js';
-import { fetchDelivery, keeperHealth } from './devtools.js';
+import { fetchDelivery } from './devtools.js';
 import { appEnv, gatewayUrlFor } from './env.js';
 import {
   readHead,
@@ -42,7 +42,8 @@ export function useLiveness(protocol: DeployedProtocol) {
   return useQuery({
     queryKey: [protocol.chainId, 'liveness', protocol.deployment.deployedAt],
     enabled: client !== undefined,
-    refetchInterval: isLocalChain(protocol.chainId) ? 10_000 : 60_000,
+    // Once the RPC is down, the notice's Retry asks again (no polling of a closed local port).
+    refetchInterval: (q) => (q.state.data?.state === 'down' ? false : isLocalChain(protocol.chainId) ? 10_000 : 60_000),
     retry: false,
     queryFn: async (): Promise<Liveness> => {
       try {
@@ -63,7 +64,8 @@ export function useHead(chainId: number) {
   return useQuery({
     queryKey: [chainId, 'head'],
     enabled: client !== undefined,
-    refetchInterval: refreshMs(chainId),
+    // A local chain that does not answer is not running: asked again on Retry, not every few seconds.
+    refetchInterval: (q) => (q.state.status === 'error' && isLocalChain(chainId) ? false : refreshMs(chainId)),
     retry: false,
     queryFn: async () => {
       const head = await readHead(client!);
@@ -144,26 +146,18 @@ export function useSeriesDetail(protocol: DeployedProtocol, seriesId: bigint | u
   });
 }
 
-/** Provisional delivery measurements from the gateway (local devnet, or when VITE_GATEWAY_URL is set). */
+/**
+ * Provisional delivery measurements from the gateway (local devnet, or when VITE_GATEWAY_URL is set).
+ * `enabled` includes "the gateway answers" (lib/services.ts): a failed request stops the polling.
+ */
 export function useGatewayDelivery(protocol: DeployedProtocol, seriesId: bigint, enabled: boolean) {
   const base = gatewayUrlFor(appEnv, isLocalChain(protocol.chainId));
   return useQuery({
     queryKey: [protocol.chainId, 'gateway-delivery', base, seriesId],
     enabled: enabled && base !== null,
-    refetchInterval: refreshMs(protocol.chainId),
+    refetchInterval: (q) => (q.state.status === 'error' ? false : refreshMs(protocol.chainId)),
     retry: false,
     queryFn: () => fetchDelivery(base!, seriesId),
   });
 }
 
-/** Whether the keeper's dev server answers (fast-forward is offered only then, on local chains). */
-export function useKeeperHealth(chainId: number) {
-  const local = isLocalChain(chainId);
-  return useQuery({
-    queryKey: [chainId, 'keeper-health', appEnv.keeperUrl],
-    enabled: local,
-    refetchInterval: 15_000,
-    retry: false,
-    queryFn: () => keeperHealth(appEnv.keeperUrl),
-  });
-}

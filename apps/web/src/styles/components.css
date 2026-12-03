@@ -1433,3 +1433,27 @@
   border-top: 1px solid var(--hair);
   padding-top: 6px;
 }
+
+/* ── Demo activity disclosure ─────────────────────────────────────────────────────────── */
+
+.activity-note {
+  max-width: none;
+  margin: var(--s2) 0 var(--s3);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--mut);
+}
+
+.activity-note__label {
+  margin-right: 4px;
+  padding: 1px 5px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  font-family: var(--font-data);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg);
+  white-space: nowrap;
+}
