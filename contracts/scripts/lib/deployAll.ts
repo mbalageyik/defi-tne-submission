@@ -56,21 +56,27 @@ export interface IndexKeySpec {
   readonly label: string;
   readonly key: Hex;
   readonly description: string;
+  /**
+   * DGT keys: CapacityExchange reference price ($/M dTok) set at deploy, used for primary trading while the
+   * index has no value for the key (SPEC §9 price levels).
+   */
+  readonly referencePrice?: bigint;
 }
 
 /** The index keys labelled at deploy and served by IndexFeeds (SPEC §9 step 1). */
 export const INDEX_KEYS: readonly IndexKeySpec[] = [
   ...(
     [
-      [Grade.G1, Region.USE, DataClass.D2],
-      [Grade.G2, Region.EUW, DataClass.D2],
-      [Grade.G3, Region.EUW, DataClass.D1],
-      [Grade.G4, Region.EUW, DataClass.D0],
+      [Grade.G1, Region.USE, DataClass.D2, 4_800_000n],
+      [Grade.G2, Region.EUW, DataClass.D2, 2_450_000n],
+      [Grade.G3, Region.EUW, DataClass.D1, 1_150_000n],
+      [Grade.G4, Region.EUW, DataClass.D0, 620_000n],
     ] as const
-  ).map(([g, r, d]) => ({
+  ).map(([g, r, d, referencePrice]) => ({
     label: keyLabel(g, r, d),
     key: indexKey(g, r, d),
     description: `${keyLabel(g, r, d)} compute price, $ per 1M dTok`,
+    referencePrice,
   })),
   {
     label: sliceKeyLabel(SLICE_INSTRUMENT),
@@ -282,6 +288,8 @@ async function deployCore(d: ChainDeployer, usdc: Address, opts: DeployOptions, 
   for (const k of INDEX_KEYS) {
     await d.write('ComputePriceIndex', index, 'setLabel', [k.key, k.label]);
     d.feeds[k.label] = await d.deploy('IndexFeed', [index, k.key, k.description], null);
+    // primary trading needs a reference price until the index publishes a value for the key
+    if (k.referencePrice !== undefined) await d.write('CapacityExchange', exchange, 'setReferencePrice', [k.key, k.referencePrice]);
   }
 }
 

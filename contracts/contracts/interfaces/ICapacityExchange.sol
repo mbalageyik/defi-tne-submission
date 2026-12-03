@@ -136,8 +136,10 @@ interface ICapacityExchange {
     function withdrawCollateral(uint256 amount) external;
 
     /// @notice deposited = collateral held; required = 0 if openNotional == 0, else
-    ///         max(minCollateral[kind], openNotional × collateralBps[kind] / 1e4); openNotional =
-    ///         unsettled primary position notional + remaining notional of resting primary asks.
+    ///         max(minCollateral[kind], openNotional × collateralBps[kind] / 1e4, open default exposure), where
+    ///         the open default exposure is Σ over unsettled primary fills of lots × lotDTok × (max(0, R − price)
+    ///         + max(alpha · R, A_floor) + 1) / 1e6 (rounded up) at the key's reference price R at the fill;
+    ///         openNotional = unsettled primary position notional + remaining notional of resting primary asks.
     function collateralOf(address seller)
         external
         view
@@ -145,8 +147,9 @@ interface ICapacityExchange {
 
     // ── Orders ──────────────────────────────────────────────────────────────────────────
     /// @notice Primary: seller must be registry-eligible for the series and post collateral for the
-    ///         ask's notional; allowed until series start. Resale: escrows `lots` units from the maker
-    ///         (requires setApprovalForAll); allowed until series end.
+    ///         ask's notional; the key needs a reference price R and price ≥ 70% of R; allowed until series
+    ///         start. Resale: escrows `lots` units from the maker (requires setApprovalForAll); allowed until
+    ///         series end.
     function placeAsk(uint256 seriesId, uint64 price, uint64 lots, Source source) external returns (uint256 orderId);
 
     /// @notice Locks notional + primary buyer fee (the higher fee) from the maker; any unused part is
@@ -158,7 +161,8 @@ interface ICapacityExchange {
 
     /// @notice Take an ask. Buyer pays notional + fee (primary 600 bps / resale 50 bps) via transferFrom;
     ///         `maxCost` bounds the total. Units are minted (primary) or released (resale) to the buyer
-    ///         in the same transaction.
+    ///         in the same transaction. Primary: the price must still be ≥ 70% of the key's reference price
+    ///         and the maker's collateral must cover its requirement including the fill's default exposure.
     function buy(uint256 askId, uint64 lots, uint256 maxCost) external;
 
     /// @notice Hit a bid. `source` = Primary (an eligible provider sells new capacity; collateral
@@ -176,7 +180,8 @@ interface ICapacityExchange {
 
     // ── Governance ──────────────────────────────────────────────────────────────────────
     /// @notice GOVERNOR_ROLE. Caps: every fee ≤ 1,000 bps, levy ≤ each fee, collateral bps in
-    ///         [500, 10,000], alpha ≤ 5,000 bps, reportGrace ≤ 30 days.
+    ///         [500, 10,000], alpha ≤ 5,000 bps, adderFloor ≤ $10/M dTok, reportGrace in [1 hour, 30 days],
+    ///         minCollateralLocal ≤ $1,000, minCollateralDataCenter ≤ $100,000.
     function setParams(ExchangeParams calldata params) external;
 
     function setTreasury(address treasury) external;

@@ -9,6 +9,7 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {
     ICapacityExchange,
     ExchangeParams,
@@ -70,15 +71,36 @@ import {SettlementMath} from "./lib/SettlementMath.sol";
 ///         - Notional is exact (no rounding): a valid price is a multiple of at least 1,000 and lotDTok of
 ///           10,000, so price × lotDTok is a multiple of 1e6 and notional is additive across fills.
 ///
+///         Primary prices and default exposure (security review fixes, each pinned by a test in
+///         test/SecurityRegressionsExchange.t.sol):
+///         - Every primary trade needs a reference price R for the series' index key: the index value
+///           `index.latest(key).value`, or, while the key has none, the value governance set with
+///           {setReferencePrice}. Without one, primary asks and fills revert NoReferencePrice. A primary
+///           price below {PRIMARY_PRICE_FLOOR_BPS} of R reverts PriceBelowReference (at placeAsk, and again
+///           at every primary fill against the R of that moment), so the units of a series, which share
+///           one buyer pool pro rata, cannot be minted far below what other buyers paid.
+///         - Every primary fill adds its default exposure at R, ceil(lots × lotDTok × (max(0, R − price) +
+///           max(alpha · R, A_floor) + 1) / 1e6), to the seller's position and to the seller's open
+///           exposure; the collateral requirement is max(minimum, rate × open notional, open exposure)
+///           and is checked at the fill (also a buy of a resting ask, so a maker whose collateral was
+///           slashed elsewhere cannot be filled). A total default reported at spot = R is therefore paid
+///           from the seller's collateral alone: the Assurance Fund only covers the spot moving above R
+///           after the fill, never the adder of a trade the seller priced itself.
+///         - A treasury fee transfer the settlement token refuses is kept here ({treasuryAccrued}) and paid
+///           to the current treasury by {sweepTreasury}, so a blocked treasury stops no trade or settlement.
+///         - redeem never pays for more lots than the series' primary lots not yet redeemed.
+///
 ///         Pausing (PAUSER_ROLE) blocks only new risk: placeAsk, placeBid, buy and sell. Cancels,
 ///         collateral deposits and withdrawals, settlement and redemption are never paused.
 /// @dev Roles: DEFAULT_ADMIN_ROLE and GOVERNOR_ROLE to `admin` at construction; PAUSER_ROLE is granted
 ///      afterwards. The exchange itself must hold MINTER_ROLE on the CapacityToken, RECORDER_ROLE on the
 ///      ComputePriceIndex, and LEVY_ROLE and COVER_ROLE on the AssuranceVault (the deploy script grants
-///      them); without them trades or settlements revert and no state changes. The constructor approves the
-///      vault (immutable) for the settlement token so it can pull levies. Solvency: the settlement-token
-///      balance of this contract ≥ Σ escrow + Σ (buyerPool − redeemedAmount) + Σ collateral + Σ bid locks,
-///      with equality unless someone transfers the token here directly (test/ExchangeInvariants.t.sol).
+///      them); without them trades or settlements revert and no state changes. The admins of those
+///      contracts can therefore stop trading and settlement by revoking the roles (a governance trust
+///      assumption, like {setParams}). The constructor approves the vault (immutable) for the settlement
+///      token so it can pull levies. Solvency: the settlement-token balance of this contract ≥ Σ escrow +
+///      Σ (buyerPool − redeemedAmount) + Σ collateral + Σ bid locks + treasuryAccrued, with equality unless
+///      someone transfers the token here directly (test/ExchangeInvariants.t.sol).
 ///      Redemption rounding dust (< 1 base unit per redemption) stays inside its series' buyerPool −
 ///      redeemedAmount. The settlement token must be a plain ERC-20 (no transfer fee, no transfer hooks)
 ///      such as USDC.
@@ -100,6 +122,15 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
     uint16 public constant MAX_ADDER_ALPHA_BPS = 5_000;
     /// @notice Hard cap on the report grace period.
     uint64 public constant MAX_REPORT_GRACE = 30 days;
+    /// @notice Hard floor on the report grace period (attestors always get time to report).
+    uint64 public constant MIN_REPORT_GRACE = 1 hours;
+    /// @notice Hard cap on A_floor: $10 / M dTok.
+    uint64 public constant MAX_ADDER_FLOOR = 10_000_000;
+    /// @notice Hard caps on the minimum collateral per provider kind: $1,000 Local, $100,000 DataCenter.
+    uint128 public constant MAX_MIN_COLLATERAL_LOCAL = 1_000e6;
+    uint128 public constant MAX_MIN_COLLATERAL_DATA_CENTER = 100_000e6;
+    /// @notice A primary price below this share (bps) of the key's reference price is refused.
+    uint16 public constant PRIMARY_PRICE_FLOOR_BPS = 7_000;
 
     /// @notice AssuranceVault levy source tags (IAssuranceVault.LevyReceived `source`).
     bytes32 public constant LEVY_PRIMARY_BUYER = "PRIMARY_BUYER_FEE";
@@ -144,6 +175,7 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
         uint64 lots;
         uint256 notional;
         uint256 fee; // buyer fee (primary) or the fee each side pays (resale)
+        uint256 exposure; // primary: collateral the fill adds (default exposure at the reference price)
         Series series;
     }
 
@@ -157,11 +189,27 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
     mapping(uint256 seriesId => SeriesBook) private _books;
     mapping(address seller => uint256) private _deposited;
     mapping(address seller => uint256) private _openNotional;
+    /// @dev Σ default exposure of the seller's unsettled primary positions (see the contract notice).
+    mapping(address seller => uint256) private _openExposure;
+    mapping(uint256 seriesId => mapping(address seller => uint256)) private _positionExposure;
+    /// @dev Governance reference price per index key, used while the index has no value for the key.
+    mapping(bytes32 key => uint64) private _referencePrices;
+    uint256 private _treasuryAccrued;
 
     /// @notice A seller payout the settlement token refused was credited to the seller's collateral.
     event PayoutCredited(uint256 indexed seriesId, address indexed seller, uint256 amount);
+    /// @notice Governance set the fallback reference price of `key` (0 clears it).
+    event ReferencePriceUpdated(bytes32 indexed key, uint64 price);
+    /// @notice A treasury fee transfer was refused by the settlement token and is kept for {sweepTreasury}.
+    event TreasuryFeeAccrued(uint256 amount);
+    /// @notice Accrued treasury fees were paid to `treasury`.
+    event TreasuryFeesSwept(address indexed treasury, uint256 amount);
 
     error ZeroAddress();
+    /// @notice A primary trade on an index key without a reference price (no index value, no governance value).
+    error NoReferencePrice(bytes32 key);
+    /// @notice A primary price below PRIMARY_PRICE_FLOOR_BPS of the key's reference price.
+    error PriceBelowReference(uint64 price, uint256 referencePrice);
 
     constructor(
         address admin,
@@ -205,10 +253,12 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
 
     /// @inheritdoc ICapacityExchange
     /// @dev Reverts InsufficientCollateral(deposited, required + amount) when less than `amount` is free.
+    ///      `required` includes the default exposure of unsettled positions, so the imbalance of a
+    ///      reported failure at the reference price always stays behind until settlement.
     function withdrawCollateral(uint256 amount) external nonReentrant {
         if (amount == 0) revert ZeroAmount();
         uint256 deposited = _deposited[msg.sender];
-        uint256 needed = _required(msg.sender, _openNotional[msg.sender]) + amount;
+        uint256 needed = _requiredOf(msg.sender) + amount;
         if (deposited < needed) revert InsufficientCollateral(deposited, needed);
         _deposited[msg.sender] = deposited - amount;
         usdc.safeTransfer(msg.sender, amount);
@@ -223,13 +273,20 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
     {
         deposited = _deposited[seller];
         openNotional = _openNotional[seller];
-        required = _required(seller, openNotional);
+        required = _requiredOf(seller);
+    }
+
+    /// @notice Σ default exposure of the seller's unsettled primary positions (the third term of the
+    ///         collateral requirement, see the contract notice).
+    function exposureOf(address seller) external view returns (uint256) {
+        return _openExposure[seller];
     }
 
     // ── Orders ──────────────────────────────────────────────────────────────────────────
 
     /// @inheritdoc ICapacityExchange
-    /// @dev Primary: trading closes at series start; the ask's notional joins the maker's open notional and
+    /// @dev Primary: trading closes at series start; the price must clear the reference floor
+    ///      (NoReferencePrice, PriceBelowReference); the ask's notional joins the maker's open notional and
     ///      the collateral test runs on the new total. Resale: trading closes at series end; `lots` units
     ///      move from the maker into escrow here. Paused: reverts EnforcedPause.
     function placeAsk(uint256 seriesId, uint64 price, uint64 lots, Source source)
@@ -242,7 +299,8 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
         if (source == Source.Primary) {
             _requireBefore(seriesId, s.start);
             _requireEligible(msg.sender, seriesId, s);
-            _reserve(msg.sender, DGT.notional(price, lots, s.lotDTok));
+            _primaryReference(s, price);
+            _reserve(msg.sender, DGT.notional(price, lots, s.lotDTok), 0);
         } else {
             _requireBefore(seriesId, s.end);
         }
@@ -294,29 +352,33 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
     }
 
     /// @inheritdoc ICapacityExchange
-    /// @dev Primary ask: before series start, with the maker still eligible; the ask's reserve becomes the
-    ///      maker's position notional (open notional unchanged). Resale ask: before series end; the units
-    ///      leave escrow. Paused: reverts EnforcedPause.
+    /// @dev Primary ask: before series start, with the maker still eligible and the price still clear of
+    ///      the reference floor; the ask's reserve becomes the maker's position notional (open notional
+    ///      unchanged), the fill's default exposure joins the maker's open exposure and the maker's
+    ///      collateral is tested again (InsufficientCollateral when it no longer covers the requirement).
+    ///      Resale ask: before series end; the units leave escrow. Paused: reverts EnforcedPause.
     function buy(uint256 askId, uint64 lots, uint256 maxCost) external whenNotPaused nonReentrant {
         (Order storage o,) = _take(askId, Side.Ask, lots);
         Fill memory f = _newFill(o, askId, lots, msg.sender, o.maker, o.source);
         uint256 cost = f.notional + f.fee;
         if (cost > maxCost) revert SlippageExceeded(cost, maxCost);
+        if (f.source == Source.Primary) _reserve(f.seller, 0, f.exposure);
         usdc.safeTransferFrom(msg.sender, address(this), cost);
         if (f.source == Source.Primary) _executePrimary(f);
         else _executeResale(f, address(this));
     }
 
     /// @inheritdoc ICapacityExchange
-    /// @dev Primary: the caller must be eligible and the fill's notional joins its open notional under the
-    ///      collateral test. Resale: the caller's units go to the bidder (setApprovalForAll needed). The
-    ///      bidder pays from its lock; the unused share of the lock for these lots is refunded at once.
-    ///      Paused: reverts EnforcedPause.
+    /// @dev Primary: the caller must be eligible, the bid's price must clear the reference floor, and the
+    ///      fill's notional and default exposure join the caller's open totals under the collateral test.
+    ///      Resale: the caller's units go to the bidder (setApprovalForAll needed). The bidder pays from its
+    ///      lock; the unused share of the lock for these lots is refunded at once. Paused: reverts
+    ///      EnforcedPause.
     function sell(uint256 bidId, uint64 lots, Source source) external whenNotPaused nonReentrant {
         BidLock storage lock = _bidLocks[bidId];
         (Order storage o, bool last) = _take(bidId, Side.Bid, lots);
         Fill memory f = _newFill(o, bidId, lots, o.maker, msg.sender, source);
-        if (source == Source.Primary) _reserve(msg.sender, f.notional);
+        if (source == Source.Primary) _reserve(msg.sender, f.notional, f.exposure);
 
         uint256 share = last ? lock.amount : f.notional + DGT.bps(f.notional, lock.feeBps);
         uint256 cost = f.notional + f.fee;
@@ -340,6 +402,8 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
 
         _deposited[seller] -= out.slashed;
         _openNotional[seller] -= i.notional;
+        _openExposure[seller] -= _positionExposure[seriesId][seller];
+        delete _positionExposure[seriesId][seller];
         p.settled = true;
         p.defaulted = defaulted;
         p.deliveredBps = i.deliveredBps.toUint16();
@@ -363,14 +427,19 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
     }
 
     /// @inheritdoc ICapacityExchange
-    /// @dev Reverts NotFinalized before every seller is settled, ZeroAmount for 0 lots, and the token's
+    /// @dev Reverts NotFinalized before every seller is settled, ZeroAmount for 0 lots,
+    ///      InsufficientRemaining(lots, primaryLots − redeemedLots) beyond the lots the series sold and has
+    ///      not redeemed yet (units minted outside a primary trade never draw on the pool), and the token's
     ///      ERC1155InsufficientBalance when the caller holds fewer than `lots` units. Never paused.
     function redeem(uint256 seriesId, uint256 lots) external nonReentrant returns (uint256 payout) {
         SeriesBook storage b = _books[seriesId];
         if (!b.finalized) revert NotFinalized(seriesId);
         if (lots == 0) revert ZeroAmount();
+        uint64 n = lots.toUint64();
+        uint64 left = b.primaryLots - b.redeemedLots;
+        if (n > left) revert InsufficientRemaining(n, left);
         payout = (uint256(b.buyerPool) * lots) / b.primaryLots;
-        b.redeemedLots += lots.toUint64();
+        b.redeemedLots += n;
         b.redeemedAmount += payout.toUint128();
         emit Redeemed(seriesId, msg.sender, lots, payout);
         token.burn(msg.sender, seriesId, lots);
@@ -390,6 +459,24 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
     /// @dev GOVERNOR_ROLE; reverts ZeroAddress for the zero address.
     function setTreasury(address treasury_) external onlyRole(GOVERNOR_ROLE) {
         _setTreasury(treasury_);
+    }
+
+    /// @notice GOVERNOR_ROLE. Reference price of index key `key` ($/M dTok) used while the index has no
+    ///         value for it (a new key); 0 clears it. The index value always takes precedence.
+    function setReferencePrice(bytes32 key, uint64 price) external onlyRole(GOVERNOR_ROLE) {
+        _referencePrices[key] = price;
+        emit ReferencePriceUpdated(key, price);
+    }
+
+    /// @notice Pays the treasury fees the settlement token refused earlier to the current treasury. Anyone
+    ///         may call it; reverts ZeroAmount when nothing is accrued.
+    function sweepTreasury() external nonReentrant {
+        uint256 amount = _treasuryAccrued;
+        if (amount == 0) revert ZeroAmount();
+        _treasuryAccrued = 0;
+        address to = treasury;
+        emit TreasuryFeesSwept(to, amount);
+        usdc.safeTransfer(to, amount);
     }
 
     /// @notice PAUSER_ROLE. Blocks placeAsk, placeBid, buy and sell.
@@ -421,8 +508,44 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
     }
 
     /// @inheritdoc ICapacityExchange
+    /// @dev Unbounded: a series with many resting orders can exceed an RPC's eth_call gas cap. Clients read
+    ///      {activeOrderCount} and {activeOrderIdsPage} instead.
     function activeOrderIds(uint256 seriesId) external view returns (uint256[] memory) {
         return _activeIds[seriesId];
+    }
+
+    /// @notice Number of resting (active) orders of a series.
+    function activeOrderCount(uint256 seriesId) external view returns (uint256) {
+        return _activeIds[seriesId].length;
+    }
+
+    /// @notice At most `limit` ids of resting orders of a series, from position `offset` of the (unordered)
+    ///         active set; empty past the end. Pages are consistent only while the book does not change.
+    function activeOrderIdsPage(uint256 seriesId, uint256 offset, uint256 limit)
+        external
+        view
+        returns (uint256[] memory ids)
+    {
+        uint256[] storage all = _activeIds[seriesId];
+        uint256 n = all.length;
+        if (offset >= n) return ids;
+        uint256 count = n - offset < limit ? n - offset : limit;
+        ids = new uint256[](count);
+        for (uint256 i = 0; i < count; ++i) {
+            ids[i] = all[offset + i];
+        }
+    }
+
+    /// @notice Reference price of index key `key` ($/M dTok): the index value, else the governance value,
+    ///         else 0 (no primary trading on the key).
+    function referencePrice(bytes32 key) public view returns (uint256) {
+        uint256 value = index.latest(key).value;
+        return value != 0 ? value : _referencePrices[key];
+    }
+
+    /// @notice Treasury fees the settlement token refused, held until {sweepTreasury}.
+    function treasuryAccrued() external view returns (uint256) {
+        return _treasuryAccrued;
     }
 
     /// @inheritdoc ICapacityExchange
@@ -556,7 +679,7 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
     }
 
     /// @dev Prices a fill at the order's price and checks the trading window (and, for primary, the
-    ///      seller's eligibility) for `source`.
+    ///      seller's eligibility and the reference floor, and sizes the fill's default exposure) for `source`.
     function _newFill(Order storage o, uint256 orderId, uint64 lots, address buyer, address seller, Source source)
         private
         view
@@ -574,6 +697,10 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
         if (source == Source.Primary) {
             _requireBefore(f.seriesId, f.series.start);
             _requireEligible(seller, f.seriesId, f.series);
+            uint256 ref = _primaryReference(f.series, f.price);
+            (,, uint256 ip) = DGT.imbalance(0, f.price, ref, _params.adderAlphaBps, _params.adderFloor);
+            // + 1 per M dTok absorbs the flooring of a multi-fill position VWAP at settlement
+            f.exposure = Math.ceilDiv(uint256(lots) * f.series.lotDTok * (ip + 1), DGT.PRICE_SCALE);
             f.fee = DGT.bps(f.notional, _params.primaryBuyerFeeBps);
         } else {
             _requireBefore(f.seriesId, f.series.end);
@@ -593,6 +720,7 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
         }
         p.lots += f.lots;
         p.notional += n;
+        _positionExposure[f.seriesId][f.seller] += f.exposure;
         b.primaryLots += f.lots;
         b.escrow += n;
 
@@ -613,10 +741,17 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
         _units().safeTransferFrom(unitsFrom, f.buyer, f.seriesId, f.lots, "");
     }
 
-    /// @dev Levy → AssuranceVault (pulled by the vault), the rest of the fee → treasury.
+    /// @dev Levy → AssuranceVault (pulled by the vault), the rest of the fee → treasury; a transfer the
+    ///      settlement token refuses is accrued for {sweepTreasury} instead of reverting the trade.
     function _payFees(uint256 fee, uint256 levy, bytes32 levySource) private {
         if (levy != 0) vault.depositLevy(levy, levySource);
-        if (fee > levy) usdc.safeTransfer(treasury, fee - levy);
+        if (fee > levy) {
+            uint256 rest = fee - levy;
+            if (!usdc.trySafeTransfer(treasury, rest)) {
+                _treasuryAccrued += rest;
+                emit TreasuryFeeAccrued(rest);
+            }
+        }
     }
 
     // ── Internal: settlement ────────────────────────────────────────────────────────────
@@ -684,22 +819,35 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
 
     // ── Internal: collateral and checks ─────────────────────────────────────────────────
 
-    /// @dev Adds `amount` to the seller's open notional and requires the collateral for the new total.
-    function _reserve(address seller, uint256 amount) private {
-        uint256 open = _openNotional[seller] + amount;
-        _openNotional[seller] = open;
-        uint256 required = _required(seller, open);
+    /// @dev Adds `notional` to the seller's open notional and `exposure` to its open exposure, and requires
+    ///      the collateral for the new totals.
+    function _reserve(address seller, uint256 notional, uint256 exposure) private {
+        if (notional != 0) _openNotional[seller] += notional;
+        if (exposure != 0) _openExposure[seller] += exposure;
+        uint256 required = _requiredOf(seller);
         uint256 deposited = _deposited[seller];
         if (deposited < required) revert InsufficientCollateral(deposited, required);
     }
 
-    /// @dev 0 without open notional, else max(minimum, open × rate / 1e4) for the provider's kind.
-    function _required(address seller, uint256 open) private view returns (uint256) {
+    /// @dev 0 without open notional, else max(minimum, open × rate / 1e4, open exposure) for the
+    ///      provider's kind (open exposure is only ever non-zero with open notional).
+    function _requiredOf(address seller) private view returns (uint256 required) {
+        uint256 open = _openNotional[seller];
         if (open == 0) return 0;
         bool dataCenter = registry.getProvider(seller).kind == ProviderKind.DataCenter;
-        uint256 byRate = DGT.bps(open, dataCenter ? _params.collateralBpsDataCenter : _params.collateralBpsLocal);
+        required = DGT.bps(open, dataCenter ? _params.collateralBpsDataCenter : _params.collateralBpsLocal);
         uint256 minimum = dataCenter ? _params.minCollateralDataCenter : _params.minCollateralLocal;
-        return byRate > minimum ? byRate : minimum;
+        if (required < minimum) required = minimum;
+        uint256 exposure = _openExposure[seller];
+        if (required < exposure) required = exposure;
+    }
+
+    /// @dev The key's reference price; reverts NoReferencePrice without one and PriceBelowReference when
+    ///      `price` is below PRIMARY_PRICE_FLOOR_BPS of it.
+    function _primaryReference(Series memory s, uint64 price) private view returns (uint256 ref) {
+        ref = referencePrice(s.indexKey);
+        if (ref == 0) revert NoReferencePrice(s.indexKey);
+        if (uint256(price) * BPS < ref * PRIMARY_PRICE_FLOOR_BPS) revert PriceBelowReference(price, ref);
     }
 
     function _requireEligible(address seller, uint256 seriesId, Series memory s) private view {
@@ -723,7 +871,9 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
                 || p.levyBps > p.primarySellerFeeBps || p.collateralBpsLocal < MIN_COLLATERAL_BPS
                 || p.collateralBpsLocal > MAX_COLLATERAL_BPS || p.collateralBpsDataCenter < MIN_COLLATERAL_BPS
                 || p.collateralBpsDataCenter > MAX_COLLATERAL_BPS || p.adderAlphaBps > MAX_ADDER_ALPHA_BPS
-                || p.reportGrace > MAX_REPORT_GRACE
+                || p.adderFloor > MAX_ADDER_FLOOR || p.reportGrace < MIN_REPORT_GRACE
+                || p.reportGrace > MAX_REPORT_GRACE || p.minCollateralLocal > MAX_MIN_COLLATERAL_LOCAL
+                || p.minCollateralDataCenter > MAX_MIN_COLLATERAL_DATA_CENTER
         ) revert InvalidParams();
         _params = p;
         emit ParamsUpdated(p);

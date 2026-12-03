@@ -349,6 +349,28 @@ contract CapacityExchangeTest is ExchangeTestBase {
         p = base;
         p.reportGrace = 30 days + 1;
         _expectInvalidParams(p);
+        // security review: the adder floor, the minimum collateral and the grace are bounded too
+        p = base;
+        p.adderFloor = exchange.MAX_ADDER_FLOOR() + 1;
+        _expectInvalidParams(p);
+        p = base;
+        p.adderFloor = type(uint64).max;
+        _expectInvalidParams(p);
+        p = base;
+        p.minCollateralLocal = exchange.MAX_MIN_COLLATERAL_LOCAL() + 1;
+        _expectInvalidParams(p);
+        p = base;
+        p.minCollateralDataCenter = exchange.MAX_MIN_COLLATERAL_DATA_CENTER() + 1;
+        _expectInvalidParams(p);
+        p = base;
+        p.minCollateralDataCenter = type(uint128).max;
+        _expectInvalidParams(p);
+        p = base;
+        p.reportGrace = exchange.MIN_REPORT_GRACE() - 1;
+        _expectInvalidParams(p);
+        p = base;
+        p.reportGrace = 0;
+        _expectInvalidParams(p);
     }
 
     function test_setParams_acceptsTheBoundaries() public {
@@ -360,7 +382,10 @@ contract CapacityExchangeTest is ExchangeTestBase {
         p.collateralBpsLocal = 10_000;
         p.collateralBpsDataCenter = 500;
         p.adderAlphaBps = 5_000;
+        p.adderFloor = exchange.MAX_ADDER_FLOOR();
         p.reportGrace = 30 days;
+        p.minCollateralLocal = exchange.MAX_MIN_COLLATERAL_LOCAL();
+        p.minCollateralDataCenter = exchange.MAX_MIN_COLLATERAL_DATA_CENTER();
         _setParams(p);
         p.primaryBuyerFeeBps = 0;
         p.primarySellerFeeBps = 0;
@@ -370,7 +395,9 @@ contract CapacityExchangeTest is ExchangeTestBase {
         p.collateralBpsDataCenter = 10_000;
         p.adderAlphaBps = 0;
         p.adderFloor = 0;
-        p.reportGrace = 0;
+        p.reportGrace = exchange.MIN_REPORT_GRACE(); // attestors always get an hour to report
+        p.minCollateralLocal = 0;
+        p.minCollateralDataCenter = 0;
         _setParams(p);
         assertEq(keccak256(abi.encode(_params())), keccak256(abi.encode(p)), "zero fees accepted");
     }
@@ -1342,6 +1369,7 @@ contract CapacityExchangeTradingTest is ExchangeTestBase {
         ExchangeParams memory p = _defaultExchangeParams();
         p.primaryBuyerFeeBps = 333;
         _setParams(p);
+        _setReference(DGT.indexKey(DGT.G4, DGT.EUW, DGT.D0), 1_000); // the tick is the market here
         uint256 bidId = _placeBid(buyer1, hG4, 1_000, 3);
         assertEq(exchange.bidLock(bidId), 1_800 + 59, "1,800 + floor(59.94)");
         _sell(localG4, bidId, 1, Source.Primary);
@@ -1412,12 +1440,17 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
         return keccak256(abi.encode(seriesId, seller));
     }
 
-    /// @dev localG4 sells 500 lots of hG4 at $0.62 ($186 notional) to `buyer`, posting exactly the 20%
-    ///      requirement ($37.20) as collateral.
+    /// @dev Default exposure of 500 hG4 lots at $0.62 against the $0.60 fixture reference: 300,000,000 dTok ×
+    ///      (max(0, $0.60 − $0.62) + max(15% × $0.60, $0.25) + $0.000001) = $75.0003. It is above the 20% rate
+    ///      ($37.20): a total default at the reference is paid from collateral alone.
+    uint256 internal constant LOCAL_BIG_EXPOSURE = 75_000_300;
+
+    /// @dev localG4 sells 500 lots of hG4 at $0.62 ($186 notional) to `buyer`, posting exactly the requirement
+    ///      (its default exposure, LOCAL_BIG_EXPOSURE) as collateral.
     function _localBigTrade(address buyer) internal {
-        _depositCollateral(localG4, 37_200_000);
+        _depositCollateral(localG4, LOCAL_BIG_EXPOSURE);
         _trade(localG4, hG4, P062, 500, buyer);
-        assertEq(_required(localG4), 37_200_000, "fully used collateral");
+        assertEq(_required(localG4), LOCAL_BIG_EXPOSURE, "fully used collateral");
     }
 
     // ── Rulebook settlements ────────────────────────────────────────────────────────────
@@ -1489,44 +1522,45 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
         _fundVault(lp, 50_000 * USD);
         _localBigTrade(buyer1);
         _warpToEnd(hG4);
-        _report(hG4, localG4, 4_000, SPOT_065);
-        // delivered $74.40, refund $111.60, fee $2.232 (levy $0.2976), payout $72.168;
-        // shortfall 60% × 300,000,000 = 180,000,000 dTok; A = max(15% × $0.65, $0.25) = $0.25 (floor);
-        // IP = ($0.65 − $0.62) + $0.25 = $0.28 → imbalance $50.40: collateral $37.20, fund $13.20
+        _report(hG4, localG4, 0, SPOT_065);
+        // nothing delivered: refund $186; shortfall 300,000,000 dTok; A = max(15% × $0.65, $0.25) = $0.25
+        // (floor); IP = ($0.65 − $0.62) + $0.25 = $0.28 → imbalance $84: the collateral posted for the default
+        // exposure at the reference ($75.0003) first, the fund the $8.9997 the spot moved above it
         vm.expectEmit(true, true, false, true, address(vault));
-        emit IAssuranceVault.Covered(_claim(hG4, localG4), address(exchange), 13_200_000, 13_200_000);
+        emit IAssuranceVault.Covered(_claim(hG4, localG4), address(exchange), 8_999_700, 8_999_700);
         vm.expectEmit(true, true, false, true, address(exchange));
         emit ICapacityExchange.SellerSettled(
-            hG4, localG4, 4_000, 72_168_000, 111_600_000, 50_400_000, 37_200_000, 13_200_000, 0, false
+            hG4, localG4, 0, 0, 186_000_000, 84_000_000, LOCAL_BIG_EXPOSURE, 8_999_700, 0, false
         );
         _settle(hG4, localG4);
 
         assertEq(_deposited(localG4), 0, "collateral exhausted");
-        assertEq(uint256(_book(hG4).buyerPool), 162_000_000, "refund + collateral + cover");
-        assertEq(vault.totalCovered(), 13_200_000, "fund paid the rest");
+        assertEq(exchange.exposureOf(localG4), 0, "exposure released with the position");
+        assertEq(uint256(_book(hG4).buyerPool), 270_000_000, "refund + collateral + cover");
+        assertEq(vault.totalCovered(), 8_999_700, "fund paid the rest");
         (bool processed, uint256 paid) = vault.claimOf(_claim(hG4, localG4));
         assertTrue(processed, "claim processed");
-        assertEq(paid, 13_200_000, "claim amount");
-        assertEq(uint256(_position(hG4, localG4).vaultCovered), 13_200_000, "recorded");
-        assertEq(_bal(address(vault)), 50_000 * USD + 744_000 - 13_200_000 + 297_600, "fund: levies in, cover out");
-        assertEq(_redeem(buyer1, hG4, 500), 162_000_000, "holder made whole for the imbalance");
+        assertEq(paid, 8_999_700, "claim amount");
+        assertEq(uint256(_position(hG4, localG4).vaultCovered), 8_999_700, "recorded");
+        assertEq(_bal(address(vault)), 50_000 * USD + 744_000 - 8_999_700, "fund: levies in, cover out");
+        assertEq(_redeem(buyer1, hG4, 500), 270_000_000, "holder made whole for the imbalance");
     }
 
     function test_settle_smallFund_leavesAnUncoveredRemainder() public {
         _fundVault(lp, 40 * USD);
         _localBigTrade(buyer1);
-        // fund = $40 + $0.744 buyer-fee levy = $40.744 → cap 15% = $6.1116 < $13.20 requested
+        // fund = $40 + $0.744 buyer-fee levy = $40.744 → cap 15% = $6.1116 < $8.9997 requested
         assertEq(vault.coverCap(), 6_111_600, "cap");
         _warpToEnd(hG4);
-        _report(hG4, localG4, 4_000, SPOT_065);
+        _report(hG4, localG4, 0, SPOT_065);
         vm.expectEmit(true, true, false, true, address(exchange));
         emit ICapacityExchange.SellerSettled(
-            hG4, localG4, 4_000, 72_168_000, 111_600_000, 50_400_000, 37_200_000, 6_111_600, 7_088_400, false
+            hG4, localG4, 0, 0, 186_000_000, 84_000_000, LOCAL_BIG_EXPOSURE, 6_111_600, 2_888_100, false
         );
         _settle(hG4, localG4);
-        assertEq(uint256(_book(hG4).buyerPool), 154_911_600, "uncovered part is not in the pool");
+        assertEq(uint256(_book(hG4).buyerPool), 267_111_900, "uncovered part is not in the pool");
         Position memory p = _position(hG4, localG4);
-        assertEq(uint256(p.imbalance), 50_400_000, "owed in full");
+        assertEq(uint256(p.imbalance), 84_000_000, "owed in full");
         assertEq(uint256(p.vaultCovered), 6_111_600, "covered up to the cap");
         assertEq(vault.totalCovered(), 6_111_600, "fund");
     }
@@ -1536,14 +1570,16 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
         _warpToEnd(hG4);
         _report(hG4, localG4, 0, SPOT_065);
         _settle(hG4, localG4);
-        // nothing delivered: IP = ($0.65 − $0.62) + $0.25 on 300,000,000 dTok = $84; collateral pays $37.20;
-        // only the buyer-fee levy ($0.744) sits in the fund: cap 15% = $0.1116; $46.6884 stays uncovered
+        // nothing delivered: IP = ($0.65 − $0.62) + $0.25 on 300,000,000 dTok = $84; collateral pays $75.0003;
+        // only the buyer-fee levy ($0.744) sits in the fund: cap 15% = $0.1116; $8.8881 stays uncovered
         Position memory p = _position(hG4, localG4);
         assertEq(uint256(p.imbalance), 84_000_000, "imbalance");
-        assertEq(uint256(p.collateralSlashed), 37_200_000, "collateral exhausted");
+        assertEq(uint256(p.collateralSlashed), LOCAL_BIG_EXPOSURE, "collateral exhausted");
         assertEq(uint256(p.vaultCovered), 111_600, "cap on the levy-only fund");
-        assertEq(uint256(p.imbalance) - p.collateralSlashed - p.vaultCovered, 46_688_400, "uncovered");
-        assertEq(uint256(_book(hG4).buyerPool), 186_000_000 + 37_200_000 + 111_600, "refund + collateral + cover");
+        assertEq(uint256(p.imbalance) - p.collateralSlashed - p.vaultCovered, 8_888_100, "uncovered");
+        assertEq(
+            uint256(_book(hG4).buyerPool), 186_000_000 + LOCAL_BIG_EXPOSURE + 111_600, "refund + collateral + cover"
+        );
         assertTrue(_book(hG4).finalized, "finalized regardless");
     }
 
@@ -1552,7 +1588,7 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
         _fundVault(lp, 50_000 * USD);
         _trade(dcG2, hG4, P062, 100, buyer1); // $37.20
         _trade(dcG1, hG4, 630_000, 100, buyer2); // $37.80
-        _depositCollateral(localG4, 37_200_000);
+        _depositCollateral(localG4, LOCAL_BIG_EXPOSURE); // the default exposure of 500 lots at the reference
         uint256 localAsk = _placeAsk(localG4, hG4, P062, 500); // $186
         _buy(buyer1, localAsk, 300);
         _buy(buyer2, localAsk, 200);
@@ -1576,9 +1612,11 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
         assertEq(uint256(p1.refund), 6_804_000, "dcG1 refund");
         assertEq(uint256(p1.imbalance), 2_916_000, "dcG1 imbalance");
         assertEq(uint256(p1.collateralSlashed), 2_916_000, "dcG1 paid from collateral");
+        // localG4: IP = ($0.65 − $0.62) + $0.25 on 180,000,000 dTok = $50.40, inside the collateral posted for
+        // its default exposure, so the fund pays nothing (the pool is the same as when it covered part of it)
         Position memory pl = _position(hG4, localG4);
-        assertEq(uint256(pl.collateralSlashed), 37_200_000, "local collateral exhausted");
-        assertEq(uint256(pl.vaultCovered), 13_200_000, "fund covered the rest");
+        assertEq(uint256(pl.collateralSlashed), 50_400_000, "local collateral pays the imbalance");
+        assertEq(uint256(pl.vaultCovered), 0, "fund not needed");
 
         SeriesBook memory b = _book(hG4);
         assertTrue(b.finalized, "finalized");
@@ -1757,7 +1795,8 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
         vm.expectRevert(ICapacityExchange.ZeroAmount.selector);
         vm.prank(buyer1);
         exchange.redeem(h, 0);
-        vm.expectRevert(abi.encodeWithSelector(IERC1155Errors.ERC1155InsufficientBalance.selector, buyer1, 3, 4, h));
+        // more than the series sold: refused before any burn
+        vm.expectRevert(abi.encodeWithSelector(ICapacityExchange.InsufficientRemaining.selector, 4, 3));
         vm.prank(buyer1);
         exchange.redeem(h, 4);
         vm.expectRevert(abi.encodeWithSelector(IERC1155Errors.ERC1155InsufficientBalance.selector, stranger, 0, 1, h));
@@ -1828,7 +1867,7 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
 
     function test_accounting_balanceCoversEveryClaim() public {
         _fundVault(lp, 1_000 * USD);
-        _depositCollateral(localG4, 37_200_000);
+        _depositCollateral(localG4, LOCAL_BIG_EXPOSURE);
         uint256 ask1 = _placeAsk(dcG2, h, P245, 6);
         _buy(buyer1, ask1, 4);
         _trade(localG4, hG4, P062, 500, buyer2);
@@ -1863,7 +1902,8 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
     // ── Fuzz ────────────────────────────────────────────────────────────────────────────
 
     function testFuzz_primaryTrade_moneyFlows(uint256 priceSeed, uint256 lotsSeed) public {
-        uint64 price = uint64(bound(priceSeed, 1, 4_000)) * 5_000; // $0.005 .. $20 on the G2 tick
+        // $1.715 (70% of the $2.45 reference) .. $20 on the G2 tick
+        uint64 price = uint64(bound(priceSeed, 343, 4_000)) * 5_000;
         uint64 lots = uint64(bound(lotsSeed, 1, 1_000));
         uint256 n = DGT.notional(price, lots, H_LOT_DTOK);
         _depositCollateral(dcG2, n); // ≥ 10% of the ask, never below $5,000 + n
@@ -1888,7 +1928,7 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
     ) public {
         uint16 d = uint16(bound(dSeed, 0, 10_000));
         uint64 spot = uint64(bound(spotSeed, 0, 5_000_000));
-        uint256 collateral = bound(collateralSeed, 37_200_000, 120 * USD);
+        uint256 collateral = bound(collateralSeed, LOCAL_BIG_EXPOSURE, 160 * USD); // ≥ the requirement
         uint256 fund = bound(fundSeed, 0, 2_000 * USD);
         if (fund > 0) _fundVault(lp, fund);
         _depositCollateral(localG4, collateral);
@@ -1953,6 +1993,7 @@ contract CapacityExchangeSettlementTest is ExchangeTestBase {
         p.primaryBuyerFeeBps = uint16(bound(seed, 50, 1_000));
         p.resaleFeeBps = uint16(bound(seed >> 16, 40, p.primaryBuyerFeeBps));
         _setParams(p);
+        _setReference(DGT.indexKey(DGT.G4, DGT.EUW, DGT.D0), 1_000); // any price from the tick up is valid
         _depositCollateral(localG4, 1_000 * USD);
         _trade(dcG2, hG4, 1_000, 200, buyer2); // resale inventory for buyer2
         uint64 lots = uint64(bound(seed >> 32, 1, 60));

@@ -256,6 +256,7 @@ contract ExchangeHandler is Test {
         uint256 b = buyerSeed % _buyers.length;
         address buyer = _buyers[b] == o.maker ? _buyers[(b + 1) % _buyers.length] : _buyers[b];
         uint64 lots = uint64(bound(lotsSeed, 1, o.remaining));
+        if (o.source == Source.Primary) _ensureCollateralForFill(o.maker, token.getSeries(o.seriesId), o.price, lots, 0);
         (,, uint256 total) = exchange.quoteBuy(askId, lots);
         _mint(buyer, total);
         bool paused = exchange.paused();
@@ -284,7 +285,7 @@ contract ExchangeHandler is Test {
             seller = _eligibleSeller(sellerSeed, s);
             if (seller == address(0)) return;
             lots = uint64(bound(lotsSeed, 1, o.remaining));
-            _ensureCollateral(seller, DGT.notional(o.price, lots, s.lotDTok));
+            _ensureCollateralForFill(seller, s, o.price, lots, DGT.notional(o.price, lots, s.lotDTok));
         }
         bool paused = exchange.paused();
         vm.prank(seller);
@@ -477,10 +478,11 @@ contract ExchangeHandler is Test {
         return i < _buyers.length ? _buyers[i] : lp;
     }
 
-    /// @dev G1/G2: $2.00–$4.00 on the $0.005 tick; G3/G4: $0.30–$0.90 on the $0.001 tick.
+    /// @dev G1/G2: $2.00–$4.00 on the $0.005 tick; G3/G4: $0.42–$0.90 on the $0.001 tick (every price at or
+    ///      above 70% of the fixture reference prices, $2.45 and $0.60).
     function _price(Series memory s, uint256 seed) internal pure returns (uint64) {
         if (s.grade <= DGT.G2) return uint64(bound(seed, 400, 800)) * s.tick;
-        return uint64(bound(seed, 300, 900)) * s.tick;
+        return uint64(bound(seed, 420, 900)) * s.tick;
     }
 
     /// @dev The rulebook cases (100%, 82%, 40%, 0%) plus anything in between.
@@ -501,6 +503,23 @@ contract ExchangeHandler is Test {
         uint256 needed = DGT.bps(open + extraNotional, local ? p.collateralBpsLocal : p.collateralBpsDataCenter);
         uint256 floor = local ? p.minCollateralLocal : p.minCollateralDataCenter;
         if (needed < floor) needed = floor;
+        if (deposited >= needed) return;
+        _mint(seller, needed - deposited);
+        vm.prank(seller);
+        exchange.depositCollateral(needed - deposited);
+    }
+
+    /// @dev Deposits whatever `seller` lacks for a primary fill of `lots` at `price`: `extraNotional` more open
+    ///      notional (a primary sell) and the fill's default exposure at the key's reference price.
+    function _ensureCollateralForFill(address seller, Series memory s, uint64 price, uint64 lots, uint256 extraNotional)
+        internal
+    {
+        _ensureCollateral(seller, extraNotional);
+        ExchangeParams memory p = exchange.params();
+        (,, uint256 ip) =
+            DGT.imbalance(0, price, exchange.referencePrice(s.indexKey), p.adderAlphaBps, p.adderFloor);
+        uint256 needed = exchange.exposureOf(seller) + (uint256(lots) * s.lotDTok * (ip + 1) + 999_999) / 1_000_000;
+        (uint256 deposited,,) = exchange.collateralOf(seller);
         if (deposited >= needed) return;
         _mint(seller, needed - deposited);
         vm.prank(seller);
@@ -579,11 +598,11 @@ contract ExchangeInvariantsTest is ExchangeFixtures {
         ExchangeParams memory p = exchange.params();
         uint256 owed = _checkSeries(p);
         (uint256 locks, uint256[] memory restingAsks) = _checkOrders(p);
-        owed += locks + _checkCollateral(p, restingAsks);
+        owed += locks + _checkCollateral(p, restingAsks) + exchange.treasuryAccrued();
         assertEq(
             usdc.balanceOf(address(exchange)),
             owed,
-            "exchange cash == escrow + unredeemed pools + collateral + bid locks"
+            "exchange cash == escrow + unredeemed pools + collateral + bid locks + accrued treasury fees"
         );
     }
 
@@ -809,12 +828,17 @@ contract ExchangeInvariantsTest is ExchangeFixtures {
         for (uint256 i = 0; i < sellers.length; ++i) {
             (uint256 deposited, uint256 required, uint256 open) = exchange.collateralOf(sellers[i]);
             uint256 expected = restingAsks[i];
+            bool unsettled;
             for (uint256 s = 1; s <= seriesN; ++s) {
                 Position memory pos = exchange.positionOf(s, sellers[i]);
                 if (!pos.settled) expected += pos.notional;
+                if (pos.lots != 0 && !pos.settled) unsettled = true;
             }
             assertEq(open, expected, "open notional == unsettled positions + resting primary asks");
-            assertEq(required, _requiredFor(sellers[i], open, p), "required follows the collateral rule");
+            uint256 exposure = exchange.exposureOf(sellers[i]);
+            if (!unsettled) assertEq(exposure, 0, "no exposure without an unsettled position");
+            uint256 byRate = _requiredFor(sellers[i], open, p);
+            assertEq(required, byRate > exposure ? byRate : exposure, "required follows the collateral rule");
             total += deposited;
         }
     }

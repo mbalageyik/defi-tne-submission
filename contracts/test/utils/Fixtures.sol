@@ -494,6 +494,33 @@ abstract contract ExchangeFixtures is Fixtures {
         vm.label(address(keeper), "SettlementKeeper");
     }
 
+    // ── Series and reference prices ─────────────────────────────────────────────────────
+
+    /// @notice Lists a series (see {Fixtures-_createSeries}) and, when its index key has no reference price
+    ///         yet, gives it {_fixtureReference}, so primary trading is open on the key.
+    function _createSeries(uint8 grade, uint8 region, uint8 dataClass, uint8 window, uint64 start)
+        internal
+        virtual
+        override
+        returns (uint256 seriesId)
+    {
+        seriesId = super._createSeries(grade, region, dataClass, window, start);
+        bytes32 key = DGT.indexKey(grade, region, dataClass);
+        if (exchange.referencePrice(key) == 0) _setReference(key, _fixtureReference(grade));
+    }
+
+    /// @notice $2.45 / M dTok for G1–G2 and $0.60 for G3–G4: at or below the prices the suites trade at, so
+    ///         the reference floor (70% of it) only binds where a test sets its own reference.
+    function _fixtureReference(uint8 grade) internal pure virtual returns (uint64) {
+        return grade <= DGT.G2 ? 2_450_000 : 600_000;
+    }
+
+    /// @notice Sets the governance reference price of `key` (used while the index has no value for it).
+    function _setReference(bytes32 key, uint64 price) internal {
+        vm.prank(admin);
+        exchange.setReferencePrice(key, price);
+    }
+
     // ── Accounts and money ──────────────────────────────────────────────────────────────
 
     /// @notice A fresh registered provider, qualified at `grade` / `dataClass` in `region`.
