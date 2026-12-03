@@ -1,0 +1,74 @@
+name: Deploy to Fuji
+
+# One-click deployment of Exchange of AI to Avalanche Fuji C-Chain.
+# Setup (once): Settings → Secrets and variables → Actions → New repository secret
+#   FUJI_DEPLOYER_KEY = private key of a wallet funded with Fuji AVAX (https://core.app/tools/testnet-faucet/)
+# Optional repository variable FUJI_RPC_URL (defaults to the public Fuji RPC).
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed demo accounts and activity (testnet only)
+        type: boolean
+        default: true
+      force:
+        description: Overwrite an existing Fuji deployment
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-fuji
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      RPC_URL: ${{ vars.FUJI_RPC_URL || 'https://api.avax-test.network/ext/bc/C/rpc' }}
+      DEPLOYER_KEY: ${{ secrets.FUJI_DEPLOYER_KEY }}
+      DEPLOY_MODE: single
+      INDEX_PERIOD: "3600"
+      REPORT_GRACE: "3600"
+    steps:
+      - name: Check secret
+        run: |
+          if [ -z "$DEPLOYER_KEY" ]; then
+            echo "::error::Add the FUJI_DEPLOYER_KEY repository secret (a Fuji-funded private key) and re-run."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tne/contracts build
+      - name: Deploy contracts
+        env:
+          FORCE: ${{ inputs.force && '1' || '' }}
+          SEED: "false"
+        run: pnpm --filter @tne/contracts deploy
+      - name: Seed testnet demo activity
+        if: ${{ inputs.seed }}
+        run: pnpm --filter @tne/contracts seed -- --live
+      - name: Regenerate SDK deployment index and README address table
+        run: |
+          pnpm --filter @tne/sdk gen
+          node scripts/write-deployments-table.mjs
+      - name: Commit deployment record
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packages/sdk/deployments packages/sdk/src contracts/deployments README.md docs/DEPLOYMENTS.md
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Record Fuji deployment ($(date -u +%Y-%m-%dT%H:%MZ))"
+          git push
+      - name: Summary
+        run: cat docs/DEPLOYMENTS.md >> "$GITHUB_STEP_SUMMARY"

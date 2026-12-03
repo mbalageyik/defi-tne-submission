@@ -1,0 +1,37 @@
+name: Fuji keeper
+
+# Keeps the public testnet market moving without a server: settles ended series (attestor-signed reports),
+# publishes ended index periods and lists the next series. Runs hourly when the repository variable
+# FUJI_KEEPER_ENABLED is "true", or on demand.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuji-keeper
+  cancel-in-progress: false
+
+jobs:
+  keeper:
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.FUJI_KEEPER_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RPC_URL: ${{ vars.FUJI_RPC_URL || 'https://api.avax-test.network/ext/bc/C/rpc' }}
+      DEPLOYER_KEY: ${{ secrets.FUJI_DEPLOYER_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tne/contracts build
+      - run: pnpm --filter @tne/contracts keeper:fuji

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Compile contracts
+        run: pnpm --filter @tne/contracts build
+      - name: Contract tests (Solidity unit, fuzz, invariant + TypeScript integration)
+        run: pnpm --filter @tne/contracts test
+      - name: SDK (regenerate ABIs from artifacts, then test)
+        run: pnpm --filter @tne/sdk gen && pnpm --filter @tne/sdk test
+      - name: Services tests
+        run: pnpm --filter "./services/*" test
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Web build
+        run: pnpm --filter @tne/web build
+      - name: Install Playwright Chromium
+        run: npx -y playwright@1.63.0 install --with-deps chromium
+      - name: End-to-end (local chain + contracts + gateway + node + keeper + web)
+        run: pnpm e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-output
+          path: |
+            .tne/e2e/**
+          if-no-files-found: ignore
