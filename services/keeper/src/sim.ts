@@ -114,15 +114,27 @@ export class Simulator {
     return pass;
   }
 
+  /** Polls every intervalMs; after failed polls (an RPC that does not answer) it backs off, up to a minute. */
   start(): void {
     if (this.timer || this.stopped) return;
+    let failures = 0;
     const loop = (): void => {
       this.timer = undefined;
       this.running = this.poll()
-        .catch((error: unknown) => this.o.logger.error('simulator pass failed', { error: errorMessage(error) }))
+        .then(
+          () => {
+            if (failures > 0) this.o.logger.info('simulator recovered', { failedPolls: failures });
+            failures = 0;
+          },
+          (error: unknown) => {
+            failures++;
+            this.o.logger.error('simulator pass failed', { error: errorMessage(error), failures });
+          },
+        )
         .finally(() => {
           this.running = undefined;
-          if (!this.stopped) this.timer = setTimeout(loop, this.o.intervalMs);
+          const delay = failures === 0 ? this.o.intervalMs : Math.min(60_000, this.o.intervalMs * 2 ** Math.min(failures, 16));
+          if (!this.stopped) this.timer = setTimeout(loop, delay);
         });
     };
     this.timer = setTimeout(loop, 0);

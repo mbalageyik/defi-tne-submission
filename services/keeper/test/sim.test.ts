@@ -193,6 +193,32 @@ describe('simulator loop', () => {
     assert.ok(lines.some((l) => /TradingClosed/.test(l.line)));
   });
 
+  it('backs off while the RPC does not answer, and says when it recovers', async () => {
+    let calls = 0;
+    let down = true;
+    const e: SimEngine = {
+      now: async () => {
+        calls++;
+        if (down) throw new Error('fetch failed');
+        return 36_000n;
+      },
+      periodLength: async () => 3_600n,
+      pass: async () => pass(10n),
+    };
+    const { lines, logger } = capture();
+    const sim = new Simulator(e, { intervalMs: 5, recheckMs: 60_000, logger });
+    sim.start();
+    await new Promise((r) => setTimeout(r, 120));
+    const failedCalls = calls;
+    assert.ok(failedCalls >= 1 && failedCalls <= 6, `${failedCalls} polls in 120 ms while failing: 5, 10, 20, 40, 80 ms apart`);
+    down = false;
+    for (let waited = 0; sim.last === undefined && waited < 3_000; waited += 20) await new Promise((r) => setTimeout(r, 20));
+    await sim.stop();
+    assert.ok(lines.some((l) => l.level === 'error' && /simulator pass failed/.test(l.line)));
+    assert.ok(lines.some((l) => /simulator recovered/.test(l.line)));
+    assert.equal(sim.last?.period, 10n);
+  });
+
   it('starts, polls on its interval and stops cleanly', async () => {
     const e = engine([pass(10n)]);
     const { logger } = capture();
