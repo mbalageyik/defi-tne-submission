@@ -7,6 +7,9 @@ import {ProviderRegistry} from "../../contracts/registry/ProviderRegistry.sol";
 import {CapacityToken} from "../../contracts/exchange/CapacityToken.sol";
 import {DeliveryOracle} from "../../contracts/oracle/DeliveryOracle.sol";
 import {AssuranceVault} from "../../contracts/vault/AssuranceVault.sol";
+import {ComputePriceIndex} from "../../contracts/index/ComputePriceIndex.sol";
+import {CommitmentDesk} from "../../contracts/desk/CommitmentDesk.sol";
+import {SaleMode} from "../../contracts/interfaces/ICommitmentDesk.sol";
 import {ICapacityToken, Series} from "../../contracts/interfaces/ICapacityToken.sol";
 import {DeliveryReport} from "../../contracts/interfaces/IDeliveryOracle.sol";
 import {ProviderKind, VerificationTrack} from "../../contracts/interfaces/IProviderRegistry.sol";
@@ -24,6 +27,11 @@ import {Roles} from "../../contracts/libraries/Roles.sol";
 ///         - `attestor1` holds ATTESTOR_ROLE on `registry` and is the only oracle attestor (threshold 1).
 ///         - Nobody holds MINTER_ROLE on `token` or LEVY_ROLE / COVER_ROLE on `vault`: those belong to
 ///           CapacityExchange and are granted by the suite that deploys it.
+///         - `index` (ComputePriceIndex, {INDEX_PERIOD} periods) and `desk` (CommitmentDesk, fees to
+///           `treasury`) are deployed by {_deployCore} through {_deployIndex} and {_deployDesk}. {_wireDesk}
+///           (called by {_wireRoles}) grants the desk RECORDER_ROLE on the index; on the desk, `attestor1`
+///           holds ATTESTOR_ROLE, `admin` holds KYB_ROLE, OPERATOR_ROLE and PAUSER_ROLE (the seed's Ops
+///           account), and `consentAuthority` is the consent authority of {INSTRUMENT_PTU}.
 abstract contract Fixtures is Test {
     // ── Constants ───────────────────────────────────────────────────────────────────────
 
@@ -35,6 +43,12 @@ abstract contract Fixtures is Test {
     string internal constant BASE_URI = "tne://series/";
     /// @notice Metadata URI used for fixture providers.
     string internal constant PROVIDER_METADATA_URI = "ipfs://tne-test-provider";
+    /// @notice Index period length (testnet / local rulebook value).
+    uint64 internal constant INDEX_PERIOD = 1 hours;
+    /// @notice Instrument family of fixture commitment slices (SDK `instrumentId("PTU.AZURE-OPENAI")`).
+    bytes32 internal constant INSTRUMENT_PTU = keccak256("PTU.AZURE-OPENAI");
+    /// @notice Public slice schedule URI used for fixture slices.
+    string internal constant SLICE_TERMS_URI = "ipfs://tne-test-slice";
 
     // ── Accounts ────────────────────────────────────────────────────────────────────────
 
@@ -47,6 +61,12 @@ abstract contract Fixtures is Test {
     /// @notice Keys that sign delivery reports in {_signReport}; their addresses are the oracle's
     ///         initial attestors. Push more in an overridden {_setUpAccounts} for M-of-N suites.
     uint256[] internal attestorKeys;
+    /// @notice Receives protocol fees (desk fees at settlement).
+    address public treasury;
+    /// @notice Consent authority of {INSTRUMENT_PTU} on the desk (signs Consent and Execution).
+    address public consentAuthority;
+    /// @notice Private key of `consentAuthority`.
+    uint256 internal consentAuthorityKey;
 
     // ── Core contracts ──────────────────────────────────────────────────────────────────
 
@@ -60,6 +80,10 @@ abstract contract Fixtures is Test {
     DeliveryOracle public oracle;
     /// @notice Delivery Assurance Fund (ERC-4626).
     AssuranceVault public vault;
+    /// @notice Compute Price Index over `registry` entities, {INDEX_PERIOD} periods.
+    ComputePriceIndex public index;
+    /// @notice Commitment Desk settling in `usdc`, printing to `index`, fees to `treasury`.
+    CommitmentDesk public desk;
 
     // ── Setup pipeline ──────────────────────────────────────────────────────────────────
 
@@ -76,6 +100,8 @@ abstract contract Fixtures is Test {
         admin = makeAddr("admin");
         (attestor1, attestor1Key) = makeAddrAndKey("attestor1");
         attestorKeys.push(attestor1Key);
+        treasury = makeAddr("treasury");
+        (consentAuthority, consentAuthorityKey) = makeAddrAndKey("consentAuthority");
     }
 
     /// @notice Moves the clock to {T0} so series can be listed in a realistic future.
@@ -90,6 +116,8 @@ abstract contract Fixtures is Test {
         _deployToken();
         _deployOracle();
         _deployVault();
+        _deployIndex();
+        _deployDesk();
     }
 
     function _deployUsdc() internal virtual {
@@ -118,6 +146,14 @@ abstract contract Fixtures is Test {
         vault = new AssuranceVault(admin, usdc);
     }
 
+    function _deployIndex() internal virtual {
+        index = new ComputePriceIndex(admin, registry, INDEX_PERIOD);
+    }
+
+    function _deployDesk() internal virtual {
+        desk = new CommitmentDesk(admin, usdc, index, treasury);
+    }
+
     /// @notice Signatures the oracle requires (default 1).
     function _oracleThreshold() internal view virtual returns (uint8) {
         return 1;
@@ -129,6 +165,20 @@ abstract contract Fixtures is Test {
         token.grantRole(Roles.LISTER_ROLE, admin);
         registry.grantRole(Roles.ATTESTOR_ROLE, attestor1);
         vm.stopPrank();
+        _wireDesk();
+    }
+
+    /// @notice Desk wiring: RECORDER_ROLE on the index; attestor1 attests; admin is KYB, operator and
+    ///         pauser; `consentAuthority` signs for {INSTRUMENT_PTU}.
+    function _wireDesk() internal virtual {
+        vm.startPrank(admin);
+        index.grantRole(Roles.RECORDER_ROLE, address(desk));
+        desk.grantRole(Roles.ATTESTOR_ROLE, attestor1);
+        desk.grantRole(Roles.KYB_ROLE, admin);
+        desk.grantRole(Roles.OPERATOR_ROLE, admin);
+        desk.grantRole(Roles.PAUSER_ROLE, admin);
+        desk.setConsentAuthority(INSTRUMENT_PTU, consentAuthority);
+        vm.stopPrank();
     }
 
     function _labelContracts() internal virtual {
@@ -137,6 +187,8 @@ abstract contract Fixtures is Test {
         vm.label(address(token), "CapacityToken");
         vm.label(address(oracle), "DeliveryOracle");
         vm.label(address(vault), "AssuranceVault");
+        vm.label(address(index), "ComputePriceIndex");
+        vm.label(address(desk), "CommitmentDesk");
     }
 
     // ── Providers ───────────────────────────────────────────────────────────────────────
@@ -284,5 +336,82 @@ abstract contract Fixtures is Test {
     /// @notice Series struct shortcut.
     function _series(uint256 seriesId) internal view returns (Series memory) {
         return token.getSeries(seriesId);
+    }
+
+    // ── Index ───────────────────────────────────────────────────────────────────────────
+
+    /// @notice What the keeper does for one key: publishes every ended, unpublished period in sequence.
+    ///         Returns the number of points published (0 for an unknown key).
+    function _publishPending(bytes32 key) internal virtual returns (uint256 count) {
+        ComputePriceIndex.KeyInfo memory info = index.keyInfo(key);
+        if (!info.known) return 0;
+        uint64 current = index.currentPeriod();
+        for (uint64 p = info.nextPeriod; p < current; ++p) {
+            index.publish(key, p);
+            ++count;
+        }
+    }
+
+    /// @notice Warps to the start of the next index period.
+    function _warpToNextPeriod() internal {
+        vm.warp((block.timestamp / INDEX_PERIOD + 1) * INDEX_PERIOD);
+    }
+
+    // ── Desk ────────────────────────────────────────────────────────────────────────────
+
+    /// @notice Consent decision on `sliceId` signed by `consentAuthorityKey`.
+    /// @dev Calls `desk.consentDigest`: sign BEFORE arming `vm.expectRevert`, `vm.expectEmit` or `vm.prank`.
+    ///      The digest binds the slice's current buyer, so sign after the match.
+    function _signConsent(uint256 sliceId, bool approved, uint64 deadline) internal view returns (bytes memory) {
+        return signDigest(consentAuthorityKey, desk.consentDigest(sliceId, approved, deadline));
+    }
+
+    /// @notice Execution confirmation of `sliceId` signed by `consentAuthorityKey` (same caveat as {_signConsent}).
+    function _signExecution(uint256 sliceId, bytes32 executionHash) internal view returns (bytes memory) {
+        return signDigest(consentAuthorityKey, desk.executionDigest(sliceId, executionHash));
+    }
+
+    /// @notice Drives a new {INSTRUMENT_PTU} slice of `seller` (EUW) to ConsentPrecheck: intake (seller), attest
+    ///         (attestor1), clearKyb and precheckConsent (admin).
+    function _prepareSlice(address seller, uint128 faceValue, uint128 providerBilling, uint128 bestAlternative)
+        internal
+        virtual
+        returns (uint256 sliceId)
+    {
+        vm.prank(seller);
+        sliceId = desk.intake(INSTRUMENT_PTU, DGT.EUW, SLICE_TERMS_URI);
+        vm.prank(attestor1);
+        desk.attest(sliceId, keccak256(abi.encode("tne.test.docs", sliceId)), faceValue, providerBilling, bestAlternative);
+        vm.startPrank(admin);
+        desk.clearKyb(sliceId);
+        desk.precheckConsent(sliceId);
+        vm.stopPrank();
+    }
+
+    /// @notice Funds the seller with the listing bond, approves it and lists `sliceId`.
+    function _listSlice(uint256 sliceId, uint128 askPrice, SaleMode mode, uint64 transferBy) internal virtual {
+        address seller = desk.getSlice(sliceId).seller;
+        uint256 bond = desk.listingBond();
+        _fund(seller, bond);
+        vm.startPrank(seller);
+        usdc.approve(address(desk), bond);
+        desk.list(sliceId, askPrice, mode, transferBy);
+        vm.stopPrank();
+    }
+
+    /// @notice KYB-clears `buyer`, funds and approves askPrice + buyer fee, and matches `sliceId`.
+    function _matchSliceAs(address buyer, uint256 sliceId) internal virtual returns (uint256 escrow) {
+        (, uint16 buyerFeeBps) = desk.feesFor(desk.getSlice(sliceId).mode);
+        uint256 askPrice = desk.getSlice(sliceId).askPrice;
+        escrow = askPrice + DGT.bps(askPrice, buyerFeeBps);
+        if (!desk.kybCleared(buyer)) {
+            vm.prank(admin);
+            desk.setKyb(buyer, true);
+        }
+        _fund(buyer, escrow);
+        vm.startPrank(buyer);
+        usdc.approve(address(desk), escrow);
+        desk.matchSlice(sliceId);
+        vm.stopPrank();
     }
 }
