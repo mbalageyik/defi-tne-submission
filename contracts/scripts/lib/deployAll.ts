@@ -1,0 +1,416 @@
+/**
+ * Deploys and wires the whole protocol with plain viem (bytecode from contracts/artifacts). Used by
+ * scripts/deploy.ts and by test/e2e.lifecycle.test.ts.
+ *
+ * Modes (SPEC §2):
+ *  - `single`: everything on one chain. Settlement token = MockUSDC ("tUSDC"), or an existing ERC-20.
+ *  - `l1`: core contracts on the T&E L1 with SettlementTokenRemote (USDC bridged over ICM) as settlement
+ *    token; on C-Chain the USDC (existing or MockUSDC on test networks), SettlementTokenHome, IndexMirror
+ *    and its IndexFeeds. Both chains use the TeleporterMessenger at the same address.
+ *  - `multichain-local`: `l1` on two local nodes (31337 = C-Chain, 202612 = T&E L1) with a
+ *    MockTeleporterMessenger on each; the deployer (and `relayers`) hold RELAYER_ROLE on both.
+ *
+ * Roles (SPEC §4, §9): the deployer is the admin of every contract (DEFAULT_ADMIN_ROLE + GOVERNOR_ROLE)
+ * and the Ops account: LISTER_ROLE on the token, KYB / OPERATOR / PAUSER on the desk, PAUSER on the
+ * exchange. Attestors: the oracle committee, ATTESTOR_ROLE on the registry and on the desk. The exchange
+ * gets MINTER_ROLE on the token, RECORDER_ROLE on the index, LEVY_ROLE and COVER_ROLE on the vault; the
+ * desk RECORDER_ROLE on the index. The consent authority signs for the instrument family
+ * PTU.AZURE-OPENAI. Index keys of SPEC §9 are labelled (which makes them known to the index) and get an
+ * IndexFeed each.
+ */
+import {
+  getAddress,
+  keccak256,
+  parseAbi,
+  stringToBytes,
+  zeroAddress,
+  zeroHash,
+  type Abi,
+  type Address,
+  type ContractConstructorArgs,
+  type Hex,
+} from 'viem';
+import { abiOf, artifact, type Abis, type DeployableName } from './artifacts.js';
+import { send, type ChainContext, type Wallet } from './chain.js';
+import {
+  DEFAULT_EXCHANGE_PARAMS,
+  DataClass,
+  Grade,
+  Region,
+  Roles,
+  indexKey,
+  instrumentId,
+  keyLabel,
+  sliceIndexKey,
+  sliceKeyLabel,
+  type DeploymentMode,
+  type IcmInfo,
+} from './sdk.js';
+
+// ── fixed configuration ─────────────────────────────────────────────────────────────────
+
+/** Instrument family of the demo commitment slices (SPEC §9 step 5). */
+export const SLICE_INSTRUMENT = 'PTU.AZURE-OPENAI';
+
+export interface IndexKeySpec {
+  readonly label: string;
+  readonly key: Hex;
+  readonly description: string;
+}
+
+/** The index keys labelled at deploy and served by IndexFeeds (SPEC §9 step 1). */
+export const INDEX_KEYS: readonly IndexKeySpec[] = [
+  ...(
+    [
+      [Grade.G1, Region.USE, DataClass.D2],
+      [Grade.G2, Region.EUW, DataClass.D2],
+      [Grade.G3, Region.EUW, DataClass.D1],
+      [Grade.G4, Region.EUW, DataClass.D0],
+    ] as const
+  ).map(([g, r, d]) => ({
+    label: keyLabel(g, r, d),
+    key: indexKey(g, r, d),
+    description: `${keyLabel(g, r, d)} compute price, $ per 1M dTok`,
+  })),
+  {
+    label: sliceKeyLabel(SLICE_INSTRUMENT),
+    key: sliceIndexKey(instrumentId(SLICE_INSTRUMENT)),
+    description: `${sliceKeyLabel(SLICE_INSTRUMENT)} assignment price per 1.000000 of face value`,
+  },
+];
+
+/** Default metadata base URI of CapacityToken (`uri(id)` = base + id). */
+export const DEFAULT_TOKEN_BASE_URI = 'tne://series/';
+
+/** Address of the Avalanche Warp precompile, whose getBlockchainID() names the chain for ICM. */
+export const WARP_PRECOMPILE: Address = '0x0200000000000000000000000000000000000005';
+const warpAbi = parseAbi(['function getBlockchainID() view returns (bytes32)']);
+
+/** Blockchain ID of a local chain behind a MockTeleporterMessenger (deterministic per chain id). */
+export const localBlockchainID = (chainId: number): Hex => keccak256(stringToBytes(`tne.local-blockchain:${chainId}`));
+
+// ── options and results ─────────────────────────────────────────────────────────────────
+
+/** Accounts the deployment wires in. The admin / Ops account is the deployer of each chain. */
+export interface DeployAccounts {
+  readonly attestors: readonly Address[];
+  /** Oracle signatures required (default 1). */
+  readonly attestorThreshold?: number;
+  readonly consentAuthority: Address;
+  readonly treasury: Address;
+  /** Extra RELAYER_ROLE holders on mock messengers (the deployer always has it). */
+  readonly relayers?: readonly Address[];
+}
+
+/** A chain to deploy on: its context and the deployer's wallet there. */
+export interface DeployTarget {
+  readonly ctx: ChainContext;
+  readonly wallet: Wallet;
+}
+
+export interface DeployOptions {
+  readonly mode: DeploymentMode;
+  readonly accounts: DeployAccounts;
+  /** ComputePriceIndex period, seconds (default 3,600). */
+  readonly indexPeriod?: bigint;
+  /** CapacityExchange report grace, seconds (default 3,600). */
+  readonly reportGrace?: bigint;
+  /** An existing settlement token: on the single chain, or on C-Chain in l1 mode. Default: deploy MockUSDC. */
+  readonly settlementToken?: Address;
+  readonly tokenBaseURI?: string;
+  /** l1 mode: the TeleporterMessenger (same address on both chains). */
+  readonly teleporterMessenger?: Address;
+  /** l1 mode: blockchain IDs; read from the Warp precompile when omitted. */
+  readonly blockchainIDs?: { readonly core?: Hex; readonly cchain?: Hex };
+  readonly log?: (line: string) => void;
+}
+
+/** What was deployed on one chain. */
+export interface ChainDeployment {
+  readonly chainId: number;
+  readonly deployer: Address;
+  /** Block of the first deployment transaction on this chain. */
+  readonly blockNumber: number;
+  readonly contracts: Readonly<Record<string, Address>>;
+  readonly feeds: Readonly<Record<string, Address>>;
+  readonly icm: IcmInfo | null;
+}
+
+export interface DeployResult {
+  readonly mode: DeploymentMode;
+  /** The chain of the exchange (the single chain, or the T&E L1). */
+  readonly core: ChainDeployment;
+  /** C-Chain in l1 / multichain-local mode. */
+  readonly cchain?: ChainDeployment;
+  readonly accounts: {
+    readonly ops: Address;
+    readonly attestors: readonly Address[];
+    readonly consentAuthority: Address;
+    readonly treasury: Address;
+  };
+  readonly params: {
+    readonly indexPeriod: number;
+    readonly reportGrace: number;
+    /** What USDC is on the core chain: MockUSDC (mintable test token), SettlementTokenRemote or external. */
+    readonly settlementToken: 'MockUSDC' | 'SettlementTokenRemote' | 'external';
+  };
+}
+
+// ── deployment ──────────────────────────────────────────────────────────────────────────
+
+/** Tracks one chain's deployment: addresses, first block, and a deploy helper. */
+class ChainDeployer {
+  readonly contracts: Record<string, Address> = {};
+  readonly feeds: Record<string, Address> = {};
+  firstBlock: bigint | undefined;
+
+  readonly target: DeployTarget;
+  readonly log: (line: string) => void;
+  private readonly tag: string;
+
+  constructor(target: DeployTarget, log: (line: string) => void, tag: string) {
+    this.target = target;
+    this.log = log;
+    this.tag = tag;
+  }
+
+  get ctx(): ChainContext {
+    return this.target.ctx;
+  }
+
+  get wallet(): Wallet {
+    return this.target.wallet;
+  }
+
+  get deployer(): Address {
+    return this.target.wallet.account.address;
+  }
+
+  /** Deploys `name` with `args`; records it under `record` (default: the contract name). */
+  async deploy<N extends DeployableName>(name: N, args: ContractConstructorArgs<Abis[N]>, record: string | null = name): Promise<Address> {
+    const { abi, bytecode } = artifact(name);
+    const receipt = await send(this.ctx, `deploy ${name} on chain ${this.ctx.chainId}`, () =>
+      this.wallet.deployContract({ abi: abi as Abi, bytecode, args: args as readonly unknown[] }),
+    );
+    if (!receipt.contractAddress) throw new Error(`deploy ${name}: the receipt has no contract address`);
+    const address = getAddress(receipt.contractAddress);
+    if (this.firstBlock === undefined || receipt.blockNumber < this.firstBlock) this.firstBlock = receipt.blockNumber;
+    if (record) this.contracts[record] = address;
+    this.log(`  ${this.tag} ${(record ?? name).padEnd(24)} ${address}`);
+    return address;
+  }
+
+  /** Sends a write to a deployed contract, typed by the SDK ABI of `name`. */
+  async write<N extends DeployableName>(name: N, address: Address, functionName: string, args: readonly unknown[]): Promise<void> {
+    await send(this.ctx, `${name}.${functionName} on chain ${this.ctx.chainId}`, () =>
+      this.wallet.writeContract({ address, abi: abiOf(name) as Abi, functionName, args }),
+    );
+  }
+
+  async grant<N extends DeployableName>(name: N, address: Address, role: keyof typeof Roles, to: Address): Promise<void> {
+    await this.write(name, address, 'grantRole', [Roles[role], to]);
+  }
+
+  result(icm: IcmInfo | null): ChainDeployment {
+    return {
+      chainId: this.ctx.chainId,
+      deployer: this.deployer,
+      blockNumber: Number(this.firstBlock ?? 0n),
+      contracts: { ...this.contracts },
+      feeds: { ...this.feeds },
+      icm,
+    };
+  }
+}
+
+async function readBlockchainID(target: DeployTarget): Promise<Hex> {
+  try {
+    const id = await target.ctx.publicClient.readContract({ address: WARP_PRECOMPILE, abi: warpAbi, functionName: 'getBlockchainID' });
+    if (id === zeroHash) throw new Error('zero blockchain ID');
+    return id;
+  } catch (error) {
+    throw new Error(
+      `cannot read the blockchain ID of chain ${target.ctx.chainId} from the Warp precompile (${(error as Error).message.split('\n')[0]}); ` +
+        'set CCHAIN_BLOCKCHAIN_ID / L1_BLOCKCHAIN_ID (hex)',
+    );
+  }
+}
+
+async function requireCode(target: DeployTarget, address: Address, what: string): Promise<void> {
+  const code = await target.ctx.publicClient.getCode({ address });
+  if (!code || code === '0x') throw new Error(`${what} has no code at ${address} on chain ${target.ctx.chainId}`);
+}
+
+/** Deploys the exchange's contracts on `d` with `usdc` as settlement token and wires their roles. */
+async function deployCore(d: ChainDeployer, usdc: Address, opts: DeployOptions, indexPeriod: bigint, reportGrace: bigint): Promise<void> {
+  const admin = d.deployer;
+  const { accounts } = opts;
+  if (accounts.attestors.length === 0) throw new Error('at least one attestor is required');
+  const threshold = accounts.attestorThreshold ?? 1;
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > accounts.attestors.length) {
+    throw new Error(`attestor threshold ${threshold} must be between 1 and ${accounts.attestors.length}`);
+  }
+
+  const registry = await d.deploy('ProviderRegistry', [admin]);
+  const token = await d.deploy('CapacityToken', [admin, opts.tokenBaseURI ?? DEFAULT_TOKEN_BASE_URI]);
+  const oracle = await d.deploy('DeliveryOracle', [admin, token, [...accounts.attestors], threshold]);
+  const index = await d.deploy('ComputePriceIndex', [admin, registry, indexPeriod]);
+  const vault = await d.deploy('AssuranceVault', [admin, usdc]);
+  const params = { ...DEFAULT_EXCHANGE_PARAMS, reportGrace };
+  const exchange = await d.deploy('CapacityExchange', [admin, usdc, token, registry, oracle, index, vault, accounts.treasury, params]);
+  const desk = await d.deploy('CommitmentDesk', [admin, usdc, index, accounts.treasury]);
+  await d.deploy('SettlementKeeper', [exchange, token]);
+
+  d.log('  wiring roles');
+  await d.grant('CapacityToken', token, 'LISTER_ROLE', admin);
+  await d.grant('CapacityToken', token, 'MINTER_ROLE', exchange);
+  await d.grant('ComputePriceIndex', index, 'RECORDER_ROLE', exchange);
+  await d.grant('ComputePriceIndex', index, 'RECORDER_ROLE', desk);
+  await d.grant('AssuranceVault', vault, 'LEVY_ROLE', exchange);
+  await d.grant('AssuranceVault', vault, 'COVER_ROLE', exchange);
+  await d.grant('CapacityExchange', exchange, 'PAUSER_ROLE', admin);
+  for (const a of accounts.attestors) {
+    await d.grant('ProviderRegistry', registry, 'ATTESTOR_ROLE', a);
+    await d.grant('CommitmentDesk', desk, 'ATTESTOR_ROLE', a);
+  }
+  await d.grant('CommitmentDesk', desk, 'KYB_ROLE', admin);
+  await d.grant('CommitmentDesk', desk, 'OPERATOR_ROLE', admin);
+  await d.grant('CommitmentDesk', desk, 'PAUSER_ROLE', admin);
+  await d.write('CommitmentDesk', desk, 'setConsentAuthority', [instrumentId(SLICE_INSTRUMENT), accounts.consentAuthority]);
+
+  d.log('  labelling index keys and deploying feeds');
+  for (const k of INDEX_KEYS) {
+    await d.write('ComputePriceIndex', index, 'setLabel', [k.key, k.label]);
+    d.feeds[k.label] = await d.deploy('IndexFeed', [index, k.key, k.description], null);
+  }
+}
+
+/** Deploys MockUSDC on `d` unless `existing` is given; resolves to the settlement token's address. */
+async function settlementTokenOn(d: ChainDeployer, existing: Address | undefined): Promise<Address> {
+  if (existing) {
+    await requireCode(d.target, existing, 'the settlement token');
+    d.contracts['USDC'] = getAddress(existing);
+    d.log(`  ${'USDC (existing)'.padEnd(24)} ${existing}`);
+    return getAddress(existing);
+  }
+  return d.deploy('MockUSDC', [], 'USDC');
+}
+
+/**
+ * Deploys and wires everything for `opts.mode`. `core` is the chain of the exchange (the single chain,
+ * or the T&E L1); `cchain` is required in l1 / multichain-local mode.
+ */
+export async function deployAll(targets: { readonly core: DeployTarget; readonly cchain?: DeployTarget }, opts: DeployOptions): Promise<DeployResult> {
+  const log = opts.log ?? (() => undefined);
+  const indexPeriod = opts.indexPeriod ?? 3_600n;
+  const reportGrace = opts.reportGrace ?? 3_600n;
+  if (indexPeriod <= 0n) throw new Error('indexPeriod must be positive');
+  if (reportGrace > 30n * 86_400n) throw new Error('reportGrace must be at most 30 days');
+  const core = new ChainDeployer(targets.core, log, `[${targets.core.ctx.chainId}]`);
+  const accounts = {
+    ops: core.deployer,
+    attestors: [...opts.accounts.attestors],
+    consentAuthority: opts.accounts.consentAuthority,
+    treasury: opts.accounts.treasury,
+  };
+  const params = { indexPeriod: Number(indexPeriod), reportGrace: Number(reportGrace) };
+
+  if (opts.mode === 'single') {
+    if (targets.cchain) throw new Error('single mode deploys on one chain; do not pass a C-Chain target');
+    log(`single mode on chain ${core.ctx.chainId}`);
+    const usdc = await settlementTokenOn(core, opts.settlementToken);
+    await deployCore(core, usdc, opts, indexPeriod, reportGrace);
+    return {
+      mode: 'single',
+      core: core.result(null),
+      accounts,
+      params: { ...params, settlementToken: opts.settlementToken ? 'external' : 'MockUSDC' },
+    };
+  }
+
+  // ── l1 / multichain-local ──
+  if (!targets.cchain) throw new Error(`${opts.mode} mode needs a C-Chain target`);
+  const cchain = new ChainDeployer(targets.cchain, log, `[${targets.cchain.ctx.chainId}]`);
+  if (cchain.ctx.chainId === core.ctx.chainId) throw new Error(`C-Chain and the T&E L1 must be different chains (both are ${core.ctx.chainId})`);
+  const relayers = [...new Set([...(opts.accounts.relayers ?? [])].map((a) => getAddress(a)))];
+
+  let coreMessenger: Address;
+  let cchainMessenger: Address;
+  let coreID: Hex;
+  let cchainID: Hex;
+  if (opts.mode === 'multichain-local') {
+    if (!core.ctx.local || !cchain.ctx.local) throw new Error('multichain-local mode runs on local devnets only (31337 and 202612)');
+    log(`multichain-local mode: C-Chain ${cchain.ctx.chainId}, T&E L1 ${core.ctx.chainId}`);
+    coreID = localBlockchainID(core.ctx.chainId);
+    cchainID = localBlockchainID(cchain.ctx.chainId);
+    cchainMessenger = await cchain.deploy('MockTeleporterMessenger', [cchainID], null);
+    coreMessenger = await core.deploy('MockTeleporterMessenger', [coreID], null);
+    for (const r of relayers) {
+      if (r !== cchain.deployer) await cchain.grant('MockTeleporterMessenger', cchainMessenger, 'RELAYER_ROLE', r);
+      if (r !== core.deployer) await core.grant('MockTeleporterMessenger', coreMessenger, 'RELAYER_ROLE', r);
+    }
+  } else {
+    const messenger = opts.teleporterMessenger;
+    if (!messenger) throw new Error('l1 mode needs the TeleporterMessenger address (TELEPORTER_MESSENGER)');
+    log(`l1 mode: C-Chain ${cchain.ctx.chainId}, T&E L1 ${core.ctx.chainId}, TeleporterMessenger ${messenger}`);
+    await requireCode(targets.cchain, messenger, 'the TeleporterMessenger');
+    await requireCode(targets.core, messenger, 'the TeleporterMessenger');
+    coreMessenger = getAddress(messenger);
+    cchainMessenger = getAddress(messenger);
+    coreID = opts.blockchainIDs?.core ?? (await readBlockchainID(targets.core));
+    cchainID = opts.blockchainIDs?.cchain ?? (await readBlockchainID(targets.cchain));
+  }
+  if (coreID.toLowerCase() === cchainID.toLowerCase()) throw new Error('the two chains have the same ICM blockchain ID');
+
+  // C-Chain: settlement token and its home contract
+  const cUsdc = await settlementTokenOn(cchain, opts.settlementToken);
+  const home = await cchain.deploy('SettlementTokenHome', [cchain.deployer, cchainMessenger, cUsdc]);
+
+  // T&E L1: bridged settlement token, core contracts, broadcaster (destination set once the mirror exists)
+  const remote = await core.deploy('SettlementTokenRemote', [core.deployer, coreMessenger, cchainID, home]);
+  core.contracts['USDC'] = remote;
+  await deployCore(core, remote, opts, indexPeriod, reportGrace);
+  const index = core.contracts['ComputePriceIndex']!;
+  const broadcaster = await core.deploy('IndexBroadcaster', [core.deployer, coreMessenger, index, zeroHash, zeroAddress]);
+
+  // C-Chain: mirror, its feeds and labels; the home contract learns its remote
+  const mirror = await cchain.deploy('IndexMirror', [cchain.deployer, cchainMessenger, coreID, broadcaster]);
+  await cchain.write('SettlementTokenHome', home, 'setRemote', [coreID, remote]);
+  for (const k of INDEX_KEYS) {
+    await cchain.write('IndexMirror', mirror, 'setLabel', [k.key, k.label]);
+    cchain.feeds[k.label] = await cchain.deploy('IndexFeed', [mirror, k.key, `${k.description}, mirrored from the T&E L1`], null);
+  }
+
+  // T&E L1: point the broadcaster at the mirror
+  await core.write('IndexBroadcaster', broadcaster, 'setDestination', [cchainID, mirror]);
+
+  const coreIcm: IcmInfo = {
+    messenger: coreMessenger,
+    blockchainID: coreID,
+    peer: {
+      chainId: cchain.ctx.chainId,
+      blockchainID: cchainID,
+      messenger: cchainMessenger,
+      SettlementTokenHome: home,
+      IndexMirror: mirror,
+    },
+  };
+  const cchainIcm: IcmInfo = {
+    messenger: cchainMessenger,
+    blockchainID: cchainID,
+    peer: {
+      chainId: core.ctx.chainId,
+      blockchainID: coreID,
+      messenger: coreMessenger,
+      SettlementTokenRemote: remote,
+      IndexBroadcaster: broadcaster,
+    },
+  };
+  return {
+    mode: opts.mode,
+    core: core.result(coreIcm),
+    cchain: cchain.result(cchainIcm),
+    accounts,
+    params: { ...params, settlementToken: 'SettlementTokenRemote' },
+  };
+}

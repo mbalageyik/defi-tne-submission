@@ -7,8 +7,12 @@
     "build": "hardhat build",
     "test": "hardhat test",
     "test:sol": "hardhat test solidity",
+    "test:ts": "hardhat test nodejs",
+    "typecheck": "tsc -p scripts/tsconfig.json",
     "node": "hardhat node",
-    "deploy": "tsx scripts/deploy.ts"
+    "deploy": "tsx scripts/deploy.ts",
+    "seed": "tsx scripts/seed.ts",
+    "keeper:fuji": "tsx scripts/fuji-keeper.ts"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox-viem": "^5.0.7",
