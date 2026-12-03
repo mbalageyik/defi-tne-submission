@@ -55,8 +55,8 @@ describe('buyer', () => {
         await session.go('/use');
         await session.page.getByText(series.ticker).first().waitFor({ state: 'visible', timeout: 30_000 });
         await button(session.page, /^Sign (an )?API key$/).click();
-        // the key is shown once, as text in the product's key format
-        const key = session.page.getByText(/^tne_[A-Za-z0-9_-]+\.0x[0-9a-f]+$/).first();
+        // the key is shown once, as text in the SDK's format: tne_ + base64url(payload) + . + base64url(signature)
+        const key = session.page.getByText(/^tne_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/).first();
         await key.waitFor({ state: 'visible', timeout: 30_000 });
         apiKey = (await key.innerText()).trim();
         const done = session.page.getByRole('button', { name: /copied/i });
