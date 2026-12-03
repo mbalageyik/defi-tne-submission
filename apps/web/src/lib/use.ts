@@ -12,10 +12,14 @@ import {
   capacityTokenAbi,
   createApiKey,
   dTokPerMinute,
+  gatewayHttpOrigin,
+  isLocalChain,
+  MAX_API_KEY_TTL_SECONDS,
   parseApiKey,
   redeemPayout,
   seriesTicker,
   type ApiKey,
+  type ApiKeyPayload,
   type Series,
 } from '@tne/sdk';
 import { readHead, readParams, toBookData, toSeries, type ChainHead, type SeriesBookData } from './market.js';
@@ -175,41 +179,98 @@ export function planRedeem(protocol: DeployedProtocol, h: Pick<Holding, 'seriesI
 
 // ── API key ───────────────────────────────────────────────────────────────────────────────
 
-export const KEY_LIFETIMES: readonly { readonly days: number; readonly label: string }[] = [
-  { days: 1, label: '1 day' },
-  { days: 7, label: '7 days' },
-  { days: 30, label: '30 days' },
-  { days: 90, label: '90 days' },
-];
+const DAY = 86_400;
+
+/** Lifetimes the page offers: never above the 90 days a gateway accepts (MAX_API_KEY_TTL_SECONDS). */
+export const KEY_LIFETIMES: readonly { readonly days: number; readonly label: string }[] = [1, 7, 30, 90]
+  .filter((days) => days * DAY <= MAX_API_KEY_TTL_SECONDS)
+  .map((days) => ({ days, label: days === 1 ? '1 day' : `${days} days` }));
+
+/** The longest lifetime a gateway accepts, in days. */
+export const MAX_KEY_DAYS = Math.floor(MAX_API_KEY_TTL_SECONDS / DAY);
+
+/**
+ * What a key is signed for: the origin of the gateway buyers call and the chain it serves. A key
+ * names both and works at no other gateway or chain. `unboundAccepted`: a key that names no gateway
+ * (version 1, made by older versions of this page) still works, which only a local devnet's gateway
+ * without a public URL allows.
+ */
+export interface KeyBinding {
+  readonly gateway: string;
+  readonly chainId: number;
+  readonly unboundAccepted: boolean;
+}
+
+/** The binding for the gateway at `base` on `chainId` (any URL form: keys name its http(s) origin). */
+export function keyBinding(chainId: number, base: string): KeyBinding {
+  return { gateway: gatewayHttpOrigin(base), chainId, unboundAccepted: isLocalChain(chainId) };
+}
 
 /** The wallet half of @tne/sdk's ApiKeySigner: personal_sign through the connected wallet. */
 export type SignMessage = (args: { message: string }) => Promise<Hex>;
 
-/** Signs a new key for `address` valid for `days` (the gateway checks expiry against its own clock). */
-export function signApiKey(address: Address, signMessage: SignMessage, days: number, nowSeconds?: number): Promise<ApiKey> {
-  return createApiKey({ signer: { address, signMessage }, ttlSeconds: days * 86_400, ...(nowSeconds !== undefined ? { now: nowSeconds } : {}) });
+/**
+ * Signs a new key for `address`, bound to the gateway and chain of `binding`, valid for `days` (at most
+ * 90; the gateway checks expiry against its own clock). `nowSeconds` sets the issue time; after a
+ * revocation, pass a time after it, or the new key is refused as well.
+ */
+export function signApiKey(address: Address, signMessage: SignMessage, days: number, binding: Pick<KeyBinding, 'gateway' | 'chainId'>, nowSeconds?: number): Promise<ApiKey> {
+  return createApiKey({
+    signer: { address, signMessage },
+    ttlSeconds: days * DAY,
+    chainId: binding.chainId,
+    gateway: binding.gateway,
+    ...(nowSeconds !== undefined ? { now: nowSeconds } : {}),
+  });
 }
 
 export type KeyCheck =
-  | { readonly ok: true; readonly buyer: Address; readonly exp: number }
+  | {
+      readonly ok: true;
+      readonly buyer: Address;
+      readonly exp: number;
+      /** Issue time of a bound key; null for a key that names no gateway. */
+      readonly iat: number | null;
+      /** The gateway origin and chain the key names; null for a key that names neither. */
+      readonly gateway: string | null;
+      readonly chainId: number | null;
+    }
   | { readonly ok: false; readonly reason: string; readonly buyer?: Address };
 
 /**
  * Whether a key can be used now by the connected wallet's page: well formed, not expired (against the
- * wall clock, as the gateway checks it), and signed for `account` when one is connected.
+ * wall clock, as the gateway checks it), within the 90-day lifetime, signed for `account` when one is
+ * connected, and naming the gateway and chain of `binding` when one is given.
  */
-export function checkApiKey(key: string, account: Address | undefined, nowSeconds: number): KeyCheck {
-  let payload;
+export function checkApiKey(key: string, account: Address | undefined, nowSeconds: number, binding?: KeyBinding): KeyCheck {
+  let payload: ApiKeyPayload;
   try {
     payload = parseApiKey(key.trim()).payload;
   } catch (error) {
     return { ok: false, reason: error instanceof ApiKeyError ? `Not a valid key: ${error.message}` : 'Not a valid key' };
   }
-  if (payload.exp <= nowSeconds) return { ok: false, reason: 'This key has expired; sign a new one', buyer: payload.buyer };
-  if (account && payload.buyer.toLowerCase() !== account.toLowerCase()) {
-    return { ok: false, reason: `This key belongs to ${payload.buyer}, not the connected wallet`, buyer: payload.buyer };
+  const buyer = payload.buyer;
+  if (payload.exp <= nowSeconds) return { ok: false, reason: 'This key has expired; sign a new one', buyer };
+  if (payload.exp - nowSeconds > MAX_API_KEY_TTL_SECONDS || (payload.v === 2 && payload.exp - payload.iat > MAX_API_KEY_TTL_SECONDS)) {
+    return { ok: false, reason: `This key lives longer than the ${MAX_KEY_DAYS} days a gateway accepts; sign a new one`, buyer };
   }
-  return { ok: true, buyer: payload.buyer, exp: payload.exp };
+  if (account && buyer.toLowerCase() !== account.toLowerCase()) {
+    return { ok: false, reason: `This key belongs to ${buyer}, not the connected wallet`, buyer };
+  }
+  if (binding) {
+    if (payload.v === 1) {
+      if (!binding.unboundAccepted) return { ok: false, reason: 'This key names no gateway, which this gateway does not accept; sign a new key here', buyer };
+    } else if (payload.gateway !== binding.gateway || payload.chainId !== binding.chainId) {
+      return {
+        ok: false,
+        reason: `This key is for ${payload.gateway} on chain ${payload.chainId}, not ${binding.gateway} on chain ${binding.chainId}; sign a new key here`,
+        buyer,
+      };
+    }
+  }
+  return payload.v === 2
+    ? { ok: true, buyer, exp: payload.exp, iat: payload.iat, gateway: payload.gateway, chainId: payload.chainId }
+    : { ok: true, buyer, exp: payload.exp, iat: null, gateway: null, chainId: null };
 }
 
 /** The key with its middle hidden: "tne_eyJ2Ijo…k3Qw". */
@@ -219,15 +280,26 @@ export const maskKey = (key: string): string => (key.length <= 16 ? '…' : `${k
  * The key in use, kept in this tab's memory only (never in storage): it survives moving between pages
  * and is gone on reload. A tiny external store, like the network selection.
  */
-interface HeldKey {
+export interface HeldKey {
   readonly key: string;
   readonly buyer: Address;
   readonly exp: number;
+  /** Issue time of a bound key; null for a key that names no gateway. */
+  readonly iat: number | null;
   /** Shown in full until the holder hides it: a new key is shown once. */
   readonly revealed: boolean;
 }
 
+/** A revocation the gateway confirmed: keys of `buyer` issued at or before `before` are refused there. */
+export interface KeyRevocationRecord {
+  readonly buyer: Address;
+  readonly gateway: string;
+  readonly chainId: number;
+  readonly before: number;
+}
+
 let held: HeldKey | null = null;
+let revoked: KeyRevocationRecord | null = null;
 const listeners = new Set<() => void>();
 const emit = (): void => {
   for (const l of listeners) l();
@@ -245,6 +317,13 @@ export const keyStore = {
       emit();
     }
   },
+  /** The last revocation in this tab; a held key it covers is forgotten. */
+  revocation: (): KeyRevocationRecord | null => revoked,
+  noteRevocation(record: KeyRevocationRecord | null): void {
+    revoked = record;
+    if (record && held && held.buyer.toLowerCase() === record.buyer.toLowerCase() && (held.iat === null || held.iat <= record.before)) held = null;
+    emit();
+  },
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -253,6 +332,19 @@ export const keyStore = {
 
 export function useHeldKey(): HeldKey | null {
   return useSyncExternalStore(keyStore.subscribe, keyStore.get, keyStore.get);
+}
+
+export function useKeyRevocation(): KeyRevocationRecord | null {
+  return useSyncExternalStore(keyStore.subscribe, keyStore.revocation, keyStore.revocation);
+}
+
+/**
+ * The issue time for a new key: now, or one second after this wallet's last revocation at the same
+ * gateway when that is later (a key issued at or before a revocation's time is refused).
+ */
+export function issueTimeAfter(nowSeconds: number, record: KeyRevocationRecord | null, buyer: Address, binding: Pick<KeyBinding, 'gateway' | 'chainId'>): number {
+  if (!record || record.buyer.toLowerCase() !== buyer.toLowerCase() || record.gateway !== binding.gateway || record.chainId !== binding.chainId) return nowSeconds;
+  return Math.max(nowSeconds, record.before + 1);
 }
 
 // ── Quickstart ────────────────────────────────────────────────────────────────────────────

@@ -127,7 +127,7 @@ export async function executePlan(plan: TxPlan, deps: TxDeps): Promise<boolean> 
         toasts.update(id, { kind: 'ok', title: `${title} · confirmed in block ${countText(receipt.blockNumber)}`, hash, href: link(hash) });
         await deps.invalidate();
       } catch (error) {
-        const why = explainError(error);
+        const why = explainError(error, { functionName: step.request.functionName });
         toasts.update(id, { kind: 'error', title: `${title}: ${why.title}`, detail: why.detail, hash, href: hash ? link(hash) : null });
         return false;
       }

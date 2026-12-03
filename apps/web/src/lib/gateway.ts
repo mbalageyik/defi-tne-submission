@@ -444,6 +444,56 @@ export async function streamChat(base: string, key: string, request: ChatRequest
   return { content, model, finishReason, tne, seriesId: header !== null && /^\d+$/.test(header) ? BigInt(header) : tne?.seriesId ?? null };
 }
 
+// ── POST /v1/keys/revoke ──────────────────────────────────────────────────────────────────
+
+/** What the buyer signs to revoke its keys (@tne/sdk createKeyRevocation), as the gateway takes it. */
+export interface SignedKeyRevocation {
+  readonly buyer: Address;
+  readonly chainId: number;
+  readonly gateway: string;
+  readonly before: number;
+  readonly signature: Hex;
+}
+
+export interface RevocationResult {
+  readonly buyer: Address;
+  /** Unix seconds: the gateway refuses every key of the buyer issued at or before it. */
+  readonly revokedBefore: number;
+}
+
+/**
+ * Sends a buyer's signed revocation to the gateway at `base` (no API key needed). Rejects with a
+ * GatewayError carrying the gateway's code when it refuses (invalid_revocation, invalid_signature).
+ */
+export async function revokeKeys(base: string, revocation: SignedKeyRevocation, fetchImpl: Fetch = fetch, timeoutMs = 8_000): Promise<RevocationResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const { buyer, chainId, gateway, before, signature } = revocation;
+    const response = await fetchImpl(`${base}/v1/keys/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ buyer, chainId, gateway, before, signature }),
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = null;
+    }
+    if (!response.ok) {
+      const e = errorOf(body);
+      throw new GatewayError(e?.message ?? `the gateway answered HTTP ${response.status}`, response.status, e?.code ?? null);
+    }
+    const b = obj(body, 'revocation');
+    return { buyer: addr(b['buyer'], 'buyer'), revokedBefore: int(b['revokedBefore'], 'revokedBefore') };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The node WebSocket address for a gateway base URL: http → ws, https → wss, path /v1/nodes/connect. */
 export function nodeSocketUrl(base: string): string {
   return `${base.replace(/^http(s?):\/\//, (_m, s: string) => `ws${s}://`).replace(/\/+$/, '')}/v1/nodes/connect`;

@@ -16,7 +16,9 @@ import { ErrorState } from '../components/States.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { useHoldings } from '../lib/pageQueries.js';
 import { useNames, useTokenSymbol } from '../lib/queries.js';
-import { checkApiKey, useHeldKey } from '../lib/use.js';
+import { DEFAULT_GATEWAY_URL } from '../lib/env.js';
+import { liveGatewayBase } from '../lib/snapshot.js';
+import { checkApiKey, keyBinding, useHeldKey } from '../lib/use.js';
 
 export function UsePage() {
   return (
@@ -49,8 +51,9 @@ function UseView() {
   const view = query.data;
   const holdings = view?.holdings ?? [];
   const tickers = useMemo(() => new Map(holdings.map((h) => [h.seriesId, h.ticker] as const)), [holdings]);
-  // The key is only used for the wallet that signed it.
-  const usable = held && address && checkApiKey(held.key, address, Math.floor(Date.now() / 1000)).ok ? held.key : undefined;
+  // The key is only used for the wallet that signed it, at the gateway and chain it names.
+  const binding = keyBinding(protocol.chainId, liveGatewayBase(protocol.chainId) ?? DEFAULT_GATEWAY_URL);
+  const usable = held && address && checkApiKey(held.key, address, Math.floor(Date.now() / 1000), binding).ok ? held.key : undefined;
   const pin = holdings.find((h) => h.phase === 'delivering')?.seriesId;
 
   const head = (id: string, title: string, note?: string) => (
@@ -92,8 +95,8 @@ function UseView() {
 
       <div className="split section">
         <section aria-labelledby="key-head">
-          {head('key-head', 'API key', 'signed by your wallet, not stored')}
-          <ApiKeyPanel account={address} />
+          {head('key-head', 'API key', 'signed by your wallet for this gateway and chain, not stored')}
+          <ApiKeyPanel account={address} protocol={protocol} />
         </section>
         <section aria-labelledby="quickstart-head">
           {head('quickstart-head', 'Quickstart', 'OpenAI-compatible: change the base URL and the key')}
