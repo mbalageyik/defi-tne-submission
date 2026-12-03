@@ -2,7 +2,7 @@
 // Regenerate after `cd contracts && npx hardhat build`: pnpm --filter @tne/sdk gen
 // Sources: Hardhat 3 artifacts in contracts/artifacts; OpenZeppelin Contracts 5.6.1 build artifacts.
 //
-// Implementation artifacts (10):
+// Implementation artifacts (15):
 //   MockUSDC                 contracts/mocks/MockUSDC.sol
 //   ProviderRegistry         contracts/registry/ProviderRegistry.sol
 //   CapacityToken            contracts/exchange/CapacityToken.sol
@@ -13,16 +13,17 @@
 //   CapacityExchange         contracts/exchange/CapacityExchange.sol
 //   CommitmentDesk           contracts/desk/CommitmentDesk.sol
 //   SettlementKeeper         contracts/keeper/SettlementKeeper.sol
+//   MockTeleporterMessenger  contracts/icm/MockTeleporterMessenger.sol
+//   IndexBroadcaster         contracts/icm/IndexBroadcaster.sol
+//   IndexMirror              contracts/icm/IndexMirror.sol
+//   SettlementTokenHome      contracts/icm/SettlementTokenHome.sol
+//   SettlementTokenRemote    contracts/icm/SettlementTokenRemote.sol
 //
-// Fallbacks (5): no implementation artifact at generation time, so the ABI is the
+// Fallbacks (0): no implementation artifact at generation time, so the ABI is the
 // interface merged with the OpenZeppelin pieces the implementation inherits and the signatures
 // docs/SPEC.md §4 names. They are replaced by the real ABI the next time this runs after the
 // implementation compiles.
-//   MockTeleporterMessenger  ITeleporterMessenger + OZ AccessControl + SPEC §4: MessageSent, deliver
-//   IndexBroadcaster         OZ AccessControl + SPEC §4: broadcast
-//   IndexMirror              ITeleporterReceiver + IIndexSource + OZ AccessControl
-//   SettlementTokenHome      ITeleporterReceiver + OZ AccessControl, ReentrancyGuard, SafeERC20 + SPEC §4: send, setRemote
-//   SettlementTokenRemote    ITeleporterReceiver + OZ ERC20, AccessControl + SPEC §4: send
+//   none
 
 /** MockUSDC: implementation (contracts/mocks/MockUSDC.sol). */
 export const mockUsdcAbi = [
@@ -627,98 +628,177 @@ export const settlementKeeperAbi = [
   {"type":"error","name":"ZeroAddress","inputs":[]},
 ] as const;
 
-/** MockTeleporterMessenger: fallback (ITeleporterMessenger + OZ AccessControl + SPEC §4: MessageSent, deliver). */
+/** MockTeleporterMessenger: implementation (contracts/icm/MockTeleporterMessenger.sol). */
 export const mockTeleporterMessengerAbi = [
+  {"type":"constructor","inputs":[{"name":"blockchainID_","type":"bytes32","internalType":"bytes32"}],"stateMutability":"nonpayable"},
   {"type":"function","name":"DEFAULT_ADMIN_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
-  {"type":"function","name":"deliver","inputs":[{"name":"sourceBlockchainID","type":"bytes32"},{"name":"messageID","type":"bytes32"},{"name":"originSender","type":"address"},{"name":"destination","type":"address"},{"name":"message","type":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"RELAYER_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"blockchainID","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"calculateMessageID","inputs":[{"name":"nonce","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"deliver","inputs":[{"name":"sourceBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"messageID","type":"bytes32","internalType":"bytes32"},{"name":"originSender","type":"address","internalType":"address"},{"name":"destination","type":"address","internalType":"address"},{"name":"message","type":"bytes","internalType":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"delivered","inputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
   {"type":"function","name":"getRoleAdmin","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
   {"type":"function","name":"grantRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"hasRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
+  {"type":"function","name":"messageNonce","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"renounceRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"callerConfirmation","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"revokeRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"sendCrossChainMessage","inputs":[{"name":"messageInput","type":"tuple","internalType":"struct TeleporterMessageInput","components":[{"name":"destinationBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"destinationAddress","type":"address","internalType":"address"},{"name":"feeInfo","type":"tuple","internalType":"struct TeleporterFeeInfo","components":[{"name":"feeTokenAddress","type":"address","internalType":"address"},{"name":"amount","type":"uint256","internalType":"uint256"}]},{"name":"requiredGasLimit","type":"uint256","internalType":"uint256"},{"name":"allowedRelayerAddresses","type":"address[]","internalType":"address[]"},{"name":"message","type":"bytes","internalType":"bytes"}]}],"outputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"sentMessage","inputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"tuple","internalType":"struct MockTeleporterMessenger.SentMessage","components":[{"name":"nonce","type":"uint256","internalType":"uint256"},{"name":"destinationBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"destinationAddress","type":"address","internalType":"address"},{"name":"originSender","type":"address","internalType":"address"},{"name":"requiredGasLimit","type":"uint256","internalType":"uint256"},{"name":"allowedRelayerAddresses","type":"address[]","internalType":"address[]"},{"name":"message","type":"bytes","internalType":"bytes"}]}],"stateMutability":"view"},
   {"type":"function","name":"supportsInterface","inputs":[{"name":"interfaceId","type":"bytes4","internalType":"bytes4"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
-  {"type":"event","name":"MessageSent","inputs":[{"name":"messageID","type":"bytes32","indexed":true},{"name":"destinationBlockchainID","type":"bytes32","indexed":true},{"name":"destinationAddress","type":"address","indexed":true},{"name":"originSender","type":"address","indexed":false},{"name":"message","type":"bytes","indexed":false}],"anonymous":false},
+  {"type":"event","name":"MessageDelivered","inputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"sourceBlockchainID","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"destination","type":"address","internalType":"address","indexed":true},{"name":"originSender","type":"address","internalType":"address","indexed":false},{"name":"relayer","type":"address","internalType":"address","indexed":false}],"anonymous":false},
+  {"type":"event","name":"MessageSent","inputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"destinationBlockchainID","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"destinationAddress","type":"address","internalType":"address","indexed":true},{"name":"originSender","type":"address","internalType":"address","indexed":false},{"name":"message","type":"bytes","internalType":"bytes","indexed":false}],"anonymous":false},
   {"type":"event","name":"RoleAdminChanged","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"previousAdminRole","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"newAdminRole","type":"bytes32","internalType":"bytes32","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleGranted","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleRevoked","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
   {"type":"error","name":"AccessControlBadConfirmation","inputs":[]},
   {"type":"error","name":"AccessControlUnauthorizedAccount","inputs":[{"name":"account","type":"address","internalType":"address"},{"name":"neededRole","type":"bytes32","internalType":"bytes32"}]},
+  {"type":"error","name":"FeeNotSupported","inputs":[{"name":"feeTokenAddress","type":"address","internalType":"address"},{"name":"amount","type":"uint256","internalType":"uint256"}]},
+  {"type":"error","name":"UnknownMessage","inputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32"}]},
+  {"type":"error","name":"ZeroBlockchainID","inputs":[]},
+  {"type":"error","name":"ZeroDestination","inputs":[]},
 ] as const;
 
-/** IndexBroadcaster: fallback (OZ AccessControl + SPEC §4: broadcast). */
+/** IndexBroadcaster: implementation (contracts/icm/IndexBroadcaster.sol). */
 export const indexBroadcasterAbi = [
+  {"type":"constructor","inputs":[{"name":"admin","type":"address","internalType":"address"},{"name":"messenger_","type":"address","internalType":"contract ITeleporterMessenger"},{"name":"index_","type":"address","internalType":"contract IIndexSource"},{"name":"destinationBlockchainID_","type":"bytes32","internalType":"bytes32"},{"name":"mirror_","type":"address","internalType":"address"}],"stateMutability":"nonpayable"},
   {"type":"function","name":"DEFAULT_ADMIN_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
-  {"type":"function","name":"broadcast","inputs":[{"name":"key","type":"bytes32"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"GOVERNOR_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"REQUIRED_GAS_LIMIT","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
+  {"type":"function","name":"broadcast","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"broadcastPeriod","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"},{"name":"period","type":"uint64","internalType":"uint64"}],"outputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"destinationBlockchainID","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"destinationEpoch","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"getRoleAdmin","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
   {"type":"function","name":"grantRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"hasRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
+  {"type":"function","name":"index","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract IIndexSource"}],"stateMutability":"view"},
+  {"type":"function","name":"lastBroadcast","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"},{"name":"period","type":"uint64","internalType":"uint64"}],"outputs":[{"name":"","type":"uint64","internalType":"uint64"}],"stateMutability":"view"},
+  {"type":"function","name":"messenger","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract ITeleporterMessenger"}],"stateMutability":"view"},
+  {"type":"function","name":"mirror","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"view"},
   {"type":"function","name":"renounceRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"callerConfirmation","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"revokeRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"setDestination","inputs":[{"name":"destinationBlockchainID_","type":"bytes32","internalType":"bytes32"},{"name":"mirror_","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"supportsInterface","inputs":[{"name":"interfaceId","type":"bytes4","internalType":"bytes4"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
+  {"type":"event","name":"DestinationUpdated","inputs":[{"name":"destinationBlockchainID","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"mirror","type":"address","internalType":"address","indexed":true},{"name":"epoch","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
+  {"type":"event","name":"PointBroadcast","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"period","type":"uint64","internalType":"uint64","indexed":true},{"name":"messageID","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"value","type":"uint64","internalType":"uint64","indexed":false},{"name":"flags","type":"uint16","internalType":"uint16","indexed":false},{"name":"publishedAt","type":"uint64","internalType":"uint64","indexed":false}],"anonymous":false},
   {"type":"event","name":"RoleAdminChanged","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"previousAdminRole","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"newAdminRole","type":"bytes32","internalType":"bytes32","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleGranted","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleRevoked","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
   {"type":"error","name":"AccessControlBadConfirmation","inputs":[]},
   {"type":"error","name":"AccessControlUnauthorizedAccount","inputs":[{"name":"account","type":"address","internalType":"address"},{"name":"neededRole","type":"bytes32","internalType":"bytes32"}]},
+  {"type":"error","name":"AlreadyBroadcast","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"},{"name":"period","type":"uint64","internalType":"uint64"},{"name":"publishedAt","type":"uint64","internalType":"uint64"}]},
+  {"type":"error","name":"DestinationNotSet","inputs":[]},
+  {"type":"error","name":"NothingPublished","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"},{"name":"period","type":"uint64","internalType":"uint64"}]},
+  {"type":"error","name":"UnauthorizedMessenger","inputs":[{"name":"caller","type":"address","internalType":"address"}]},
+  {"type":"error","name":"UnauthorizedSource","inputs":[{"name":"sourceBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"originSender","type":"address","internalType":"address"}]},
+  {"type":"error","name":"ZeroAddress","inputs":[]},
+  {"type":"error","name":"ZeroBlockchainID","inputs":[]},
 ] as const;
 
-/** IndexMirror: fallback (ITeleporterReceiver + IIndexSource + OZ AccessControl). */
+/** IndexMirror: implementation (contracts/icm/IndexMirror.sol). */
 export const indexMirrorAbi = [
+  {"type":"constructor","inputs":[{"name":"admin","type":"address","internalType":"address"},{"name":"messenger_","type":"address","internalType":"address"},{"name":"sourceBlockchainID_","type":"bytes32","internalType":"bytes32"},{"name":"broadcaster_","type":"address","internalType":"address"}],"stateMutability":"nonpayable"},
   {"type":"function","name":"DEFAULT_ADMIN_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"GOVERNOR_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"MAX_LABEL_LENGTH","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
+  {"type":"function","name":"broadcaster","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"view"},
   {"type":"function","name":"getRoleAdmin","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
   {"type":"function","name":"grantRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"hasRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
-  {"type":"function","name":"latest","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"tuple","internalType":"struct IndexPoint","components":[{"name":"period","type":"uint64","internalType":"uint64"},{"name":"value","type":"uint64","internalType":"uint64"},{"name":"vwap","type":"uint64","internalType":"uint64"},{"name":"publishedAt","type":"uint64","internalType":"uint64"},{"name":"n","type":"uint32","internalType":"uint32"},{"name":"pairs","type":"uint32","internalType":"uint32"},{"name":"flags","type":"uint16","internalType":"uint16"},{"name":"volume","type":"uint128","internalType":"uint128"}]}],"stateMutability":"view"},
+  {"type":"function","name":"keyInfo","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"tuple","internalType":"struct IndexMirror.KeyInfo","components":[{"name":"known","type":"bool","internalType":"bool"},{"name":"latestPeriod","type":"uint64","internalType":"uint64"},{"name":"updatedAt","type":"uint64","internalType":"uint64"},{"name":"points","type":"uint32","internalType":"uint32"}]}],"stateMutability":"view"},
+  {"type":"function","name":"keys","inputs":[],"outputs":[{"name":"","type":"bytes32[]","internalType":"bytes32[]"}],"stateMutability":"view"},
+  {"type":"function","name":"label","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"string","internalType":"string"}],"stateMutability":"view"},
+  {"type":"function","name":"latest","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"point","type":"tuple","internalType":"struct IndexPoint","components":[{"name":"period","type":"uint64","internalType":"uint64"},{"name":"value","type":"uint64","internalType":"uint64"},{"name":"vwap","type":"uint64","internalType":"uint64"},{"name":"publishedAt","type":"uint64","internalType":"uint64"},{"name":"n","type":"uint32","internalType":"uint32"},{"name":"pairs","type":"uint32","internalType":"uint32"},{"name":"flags","type":"uint16","internalType":"uint16"},{"name":"volume","type":"uint128","internalType":"uint128"}]}],"stateMutability":"view"},
+  {"type":"function","name":"messenger","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract ITeleporterMessenger"}],"stateMutability":"view"},
   {"type":"function","name":"pointAt","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"},{"name":"period","type":"uint64","internalType":"uint64"}],"outputs":[{"name":"","type":"tuple","internalType":"struct IndexPoint","components":[{"name":"period","type":"uint64","internalType":"uint64"},{"name":"value","type":"uint64","internalType":"uint64"},{"name":"vwap","type":"uint64","internalType":"uint64"},{"name":"publishedAt","type":"uint64","internalType":"uint64"},{"name":"n","type":"uint32","internalType":"uint32"},{"name":"pairs","type":"uint32","internalType":"uint32"},{"name":"flags","type":"uint16","internalType":"uint16"},{"name":"volume","type":"uint128","internalType":"uint128"}]}],"stateMutability":"view"},
-  {"type":"function","name":"receiveTeleporterMessage","inputs":[{"name":"sourceBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"originSenderAddress","type":"address","internalType":"address"},{"name":"message","type":"bytes","internalType":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"receiveTeleporterMessage","inputs":[{"name":"sourceBlockchainID_","type":"bytes32","internalType":"bytes32"},{"name":"originSenderAddress","type":"address","internalType":"address"},{"name":"message","type":"bytes","internalType":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"renounceRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"callerConfirmation","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"revokeRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"setLabel","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32"},{"name":"label_","type":"string","internalType":"string"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"sourceBlockchainID","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
   {"type":"function","name":"supportsInterface","inputs":[{"name":"interfaceId","type":"bytes4","internalType":"bytes4"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
+  {"type":"event","name":"KeyAdded","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"firstPeriod","type":"uint64","internalType":"uint64","indexed":false}],"anonymous":false},
+  {"type":"event","name":"KeyLabelled","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"label","type":"string","internalType":"string","indexed":false}],"anonymous":false},
+  {"type":"event","name":"PointMirrored","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"period","type":"uint64","internalType":"uint64","indexed":true},{"name":"value","type":"uint64","internalType":"uint64","indexed":false},{"name":"vwap","type":"uint64","internalType":"uint64","indexed":false},{"name":"n","type":"uint32","internalType":"uint32","indexed":false},{"name":"pairs","type":"uint32","internalType":"uint32","indexed":false},{"name":"flags","type":"uint16","internalType":"uint16","indexed":false},{"name":"volume","type":"uint128","internalType":"uint128","indexed":false},{"name":"publishedAt","type":"uint64","internalType":"uint64","indexed":false}],"anonymous":false},
   {"type":"event","name":"RoleAdminChanged","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"previousAdminRole","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"newAdminRole","type":"bytes32","internalType":"bytes32","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleGranted","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleRevoked","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
+  {"type":"event","name":"StalePointIgnored","inputs":[{"name":"key","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"period","type":"uint64","internalType":"uint64","indexed":true},{"name":"publishedAt","type":"uint64","internalType":"uint64","indexed":false},{"name":"storedPublishedAt","type":"uint64","internalType":"uint64","indexed":false}],"anonymous":false},
   {"type":"error","name":"AccessControlBadConfirmation","inputs":[]},
   {"type":"error","name":"AccessControlUnauthorizedAccount","inputs":[{"name":"account","type":"address","internalType":"address"},{"name":"neededRole","type":"bytes32","internalType":"bytes32"}]},
+  {"type":"error","name":"InvalidLabel","inputs":[]},
+  {"type":"error","name":"MalformedMessage","inputs":[]},
+  {"type":"error","name":"UnauthorizedMessenger","inputs":[{"name":"caller","type":"address","internalType":"address"}]},
+  {"type":"error","name":"UnauthorizedSource","inputs":[{"name":"sourceBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"originSender","type":"address","internalType":"address"}]},
+  {"type":"error","name":"UnknownMessageKind","inputs":[{"name":"kind","type":"uint8","internalType":"uint8"}]},
+  {"type":"error","name":"ZeroAddress","inputs":[]},
+  {"type":"error","name":"ZeroBlockchainID","inputs":[]},
 ] as const;
 
-/** SettlementTokenHome: fallback (ITeleporterReceiver + OZ AccessControl, ReentrancyGuard, SafeERC20 + SPEC §4: send, setRemote). */
+/** SettlementTokenHome: implementation (contracts/icm/SettlementTokenHome.sol). */
 export const settlementTokenHomeAbi = [
+  {"type":"constructor","inputs":[{"name":"admin","type":"address","internalType":"address"},{"name":"messenger_","type":"address","internalType":"address"},{"name":"token_","type":"address","internalType":"contract IERC20"}],"stateMutability":"nonpayable"},
   {"type":"function","name":"DEFAULT_ADMIN_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"GOVERNOR_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"REQUIRED_GAS_LIMIT","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"getRoleAdmin","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
   {"type":"function","name":"grantRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"hasRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
+  {"type":"function","name":"locked","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
+  {"type":"function","name":"messenger","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract ITeleporterMessenger"}],"stateMutability":"view"},
   {"type":"function","name":"receiveTeleporterMessage","inputs":[{"name":"sourceBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"originSenderAddress","type":"address","internalType":"address"},{"name":"message","type":"bytes","internalType":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"remote","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"view"},
+  {"type":"function","name":"remoteBlockchainID","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
   {"type":"function","name":"renounceRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"callerConfirmation","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"revokeRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
-  {"type":"function","name":"send","inputs":[{"name":"recipient","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
-  {"type":"function","name":"setRemote","inputs":[{"name":"chainId","type":"bytes32"},{"name":"remote","type":"address"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"send","inputs":[{"name":"recipient","type":"address","internalType":"address"},{"name":"amount","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32"}],"stateMutability":"nonpayable"},
+  {"type":"function","name":"setRemote","inputs":[{"name":"chainId","type":"bytes32","internalType":"bytes32"},{"name":"remote_","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"supportsInterface","inputs":[{"name":"interfaceId","type":"bytes4","internalType":"bytes4"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
+  {"type":"function","name":"token","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract IERC20"}],"stateMutability":"view"},
+  {"type":"event","name":"RemoteSet","inputs":[{"name":"remoteBlockchainID","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"remote","type":"address","internalType":"address","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleAdminChanged","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"previousAdminRole","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"newAdminRole","type":"bytes32","internalType":"bytes32","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleGranted","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleRevoked","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
+  {"type":"event","name":"TokensLocked","inputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true},{"name":"recipient","type":"address","internalType":"address","indexed":true},{"name":"amount","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
+  {"type":"event","name":"TokensReleased","inputs":[{"name":"recipient","type":"address","internalType":"address","indexed":true},{"name":"amount","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
   {"type":"error","name":"AccessControlBadConfirmation","inputs":[]},
   {"type":"error","name":"AccessControlUnauthorizedAccount","inputs":[{"name":"account","type":"address","internalType":"address"},{"name":"neededRole","type":"bytes32","internalType":"bytes32"}]},
+  {"type":"error","name":"ExceedsLocked","inputs":[{"name":"amount","type":"uint256","internalType":"uint256"},{"name":"locked","type":"uint256","internalType":"uint256"}]},
+  {"type":"error","name":"MalformedMessage","inputs":[]},
+  {"type":"error","name":"OutstandingLocked","inputs":[{"name":"locked","type":"uint256","internalType":"uint256"}]},
   {"type":"error","name":"ReentrancyGuardReentrantCall","inputs":[]},
-  {"type":"error","name":"SafeERC20FailedDecreaseAllowance","inputs":[{"name":"spender","type":"address","internalType":"address"},{"name":"currentAllowance","type":"uint256","internalType":"uint256"},{"name":"requestedDecrease","type":"uint256","internalType":"uint256"}]},
+  {"type":"error","name":"RemoteNotSet","inputs":[]},
   {"type":"error","name":"SafeERC20FailedOperation","inputs":[{"name":"token","type":"address","internalType":"address"}]},
+  {"type":"error","name":"UnauthorizedMessenger","inputs":[{"name":"caller","type":"address","internalType":"address"}]},
+  {"type":"error","name":"UnauthorizedSource","inputs":[{"name":"sourceBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"originSender","type":"address","internalType":"address"}]},
+  {"type":"error","name":"UnknownMessageKind","inputs":[{"name":"kind","type":"uint8","internalType":"uint8"}]},
+  {"type":"error","name":"ZeroAddress","inputs":[]},
+  {"type":"error","name":"ZeroAmount","inputs":[]},
+  {"type":"error","name":"ZeroBlockchainID","inputs":[]},
 ] as const;
 
-/** SettlementTokenRemote: fallback (ITeleporterReceiver + OZ ERC20, AccessControl + SPEC §4: send). */
+/** SettlementTokenRemote: implementation (contracts/icm/SettlementTokenRemote.sol). */
 export const settlementTokenRemoteAbi = [
+  {"type":"constructor","inputs":[{"name":"admin","type":"address","internalType":"address"},{"name":"messenger_","type":"address","internalType":"address"},{"name":"homeBlockchainID_","type":"bytes32","internalType":"bytes32"},{"name":"home_","type":"address","internalType":"address"}],"stateMutability":"nonpayable"},
   {"type":"function","name":"DEFAULT_ADMIN_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"GOVERNOR_ROLE","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"REQUIRED_GAS_LIMIT","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"allowance","inputs":[{"name":"owner","type":"address","internalType":"address"},{"name":"spender","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
   {"type":"function","name":"approve","inputs":[{"name":"spender","type":"address","internalType":"address"},{"name":"value","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"nonpayable"},
   {"type":"function","name":"balanceOf","inputs":[{"name":"account","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
-  {"type":"function","name":"decimals","inputs":[],"outputs":[{"name":"","type":"uint8","internalType":"uint8"}],"stateMutability":"view"},
+  {"type":"function","name":"decimals","inputs":[],"outputs":[{"name":"","type":"uint8","internalType":"uint8"}],"stateMutability":"pure"},
   {"type":"function","name":"getRoleAdmin","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"}],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
   {"type":"function","name":"grantRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"hasRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
+  {"type":"function","name":"home","inputs":[],"outputs":[{"name":"","type":"address","internalType":"address"}],"stateMutability":"view"},
+  {"type":"function","name":"homeBlockchainID","inputs":[],"outputs":[{"name":"","type":"bytes32","internalType":"bytes32"}],"stateMutability":"view"},
+  {"type":"function","name":"messenger","inputs":[],"outputs":[{"name":"","type":"address","internalType":"contract ITeleporterMessenger"}],"stateMutability":"view"},
   {"type":"function","name":"name","inputs":[],"outputs":[{"name":"","type":"string","internalType":"string"}],"stateMutability":"view"},
   {"type":"function","name":"receiveTeleporterMessage","inputs":[{"name":"sourceBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"originSenderAddress","type":"address","internalType":"address"},{"name":"message","type":"bytes","internalType":"bytes"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"renounceRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"callerConfirmation","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
   {"type":"function","name":"revokeRole","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32"},{"name":"account","type":"address","internalType":"address"}],"outputs":[],"stateMutability":"nonpayable"},
-  {"type":"function","name":"send","inputs":[{"name":"recipient","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"send","inputs":[{"name":"recipient","type":"address","internalType":"address"},{"name":"amount","type":"uint256","internalType":"uint256"}],"outputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32"}],"stateMutability":"nonpayable"},
   {"type":"function","name":"supportsInterface","inputs":[{"name":"interfaceId","type":"bytes4","internalType":"bytes4"}],"outputs":[{"name":"","type":"bool","internalType":"bool"}],"stateMutability":"view"},
   {"type":"function","name":"symbol","inputs":[],"outputs":[{"name":"","type":"string","internalType":"string"}],"stateMutability":"view"},
   {"type":"function","name":"totalSupply","inputs":[],"outputs":[{"name":"","type":"uint256","internalType":"uint256"}],"stateMutability":"view"},
@@ -728,6 +808,8 @@ export const settlementTokenRemoteAbi = [
   {"type":"event","name":"RoleAdminChanged","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"previousAdminRole","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"newAdminRole","type":"bytes32","internalType":"bytes32","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleGranted","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
   {"type":"event","name":"RoleRevoked","inputs":[{"name":"role","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"account","type":"address","internalType":"address","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true}],"anonymous":false},
+  {"type":"event","name":"TokensBridgedIn","inputs":[{"name":"recipient","type":"address","internalType":"address","indexed":true},{"name":"amount","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
+  {"type":"event","name":"TokensBurned","inputs":[{"name":"messageID","type":"bytes32","internalType":"bytes32","indexed":true},{"name":"sender","type":"address","internalType":"address","indexed":true},{"name":"recipient","type":"address","internalType":"address","indexed":true},{"name":"amount","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
   {"type":"event","name":"Transfer","inputs":[{"name":"from","type":"address","internalType":"address","indexed":true},{"name":"to","type":"address","internalType":"address","indexed":true},{"name":"value","type":"uint256","internalType":"uint256","indexed":false}],"anonymous":false},
   {"type":"error","name":"AccessControlBadConfirmation","inputs":[]},
   {"type":"error","name":"AccessControlUnauthorizedAccount","inputs":[{"name":"account","type":"address","internalType":"address"},{"name":"neededRole","type":"bytes32","internalType":"bytes32"}]},
@@ -737,6 +819,14 @@ export const settlementTokenRemoteAbi = [
   {"type":"error","name":"ERC20InvalidReceiver","inputs":[{"name":"receiver","type":"address","internalType":"address"}]},
   {"type":"error","name":"ERC20InvalidSender","inputs":[{"name":"sender","type":"address","internalType":"address"}]},
   {"type":"error","name":"ERC20InvalidSpender","inputs":[{"name":"spender","type":"address","internalType":"address"}]},
+  {"type":"error","name":"MalformedMessage","inputs":[]},
+  {"type":"error","name":"ReentrancyGuardReentrantCall","inputs":[]},
+  {"type":"error","name":"UnauthorizedMessenger","inputs":[{"name":"caller","type":"address","internalType":"address"}]},
+  {"type":"error","name":"UnauthorizedSource","inputs":[{"name":"sourceBlockchainID","type":"bytes32","internalType":"bytes32"},{"name":"originSender","type":"address","internalType":"address"}]},
+  {"type":"error","name":"UnknownMessageKind","inputs":[{"name":"kind","type":"uint8","internalType":"uint8"}]},
+  {"type":"error","name":"ZeroAddress","inputs":[]},
+  {"type":"error","name":"ZeroAmount","inputs":[]},
+  {"type":"error","name":"ZeroBlockchainID","inputs":[]},
 ] as const;
 
 /** Every ABI by contract name. */
@@ -779,9 +869,9 @@ export const abiSources: Readonly<Record<ContractName, AbiSource>> = {
   CapacityExchange: { kind: 'implementation', parts: ["contracts/exchange/CapacityExchange.sol"] },
   CommitmentDesk: { kind: 'implementation', parts: ["contracts/desk/CommitmentDesk.sol"] },
   SettlementKeeper: { kind: 'implementation', parts: ["contracts/keeper/SettlementKeeper.sol"] },
-  MockTeleporterMessenger: { kind: 'fallback', parts: ["ITeleporterMessenger","OZ AccessControl","SPEC §4: MessageSent, deliver"] },
-  IndexBroadcaster: { kind: 'fallback', parts: ["OZ AccessControl","SPEC §4: broadcast"] },
-  IndexMirror: { kind: 'fallback', parts: ["ITeleporterReceiver","IIndexSource","OZ AccessControl"] },
-  SettlementTokenHome: { kind: 'fallback', parts: ["ITeleporterReceiver","OZ AccessControl, ReentrancyGuard, SafeERC20","SPEC §4: send, setRemote"] },
-  SettlementTokenRemote: { kind: 'fallback', parts: ["ITeleporterReceiver","OZ ERC20, AccessControl","SPEC §4: send"] },
+  MockTeleporterMessenger: { kind: 'implementation', parts: ["contracts/icm/MockTeleporterMessenger.sol"] },
+  IndexBroadcaster: { kind: 'implementation', parts: ["contracts/icm/IndexBroadcaster.sol"] },
+  IndexMirror: { kind: 'implementation', parts: ["contracts/icm/IndexMirror.sol"] },
+  SettlementTokenHome: { kind: 'implementation', parts: ["contracts/icm/SettlementTokenHome.sol"] },
+  SettlementTokenRemote: { kind: 'implementation', parts: ["contracts/icm/SettlementTokenRemote.sol"] },
 };
