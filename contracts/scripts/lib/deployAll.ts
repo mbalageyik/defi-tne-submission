@@ -12,7 +12,9 @@
  *
  * Roles (SPEC §4, §9): the deployer is the admin of every contract (DEFAULT_ADMIN_ROLE + GOVERNOR_ROLE)
  * and the Ops account: LISTER_ROLE on the token, KYB / OPERATOR / PAUSER on the desk, PAUSER on the
- * exchange. Attestors: the oracle committee, ATTESTOR_ROLE on the registry and on the desk. The exchange
+ * exchange. Attestors: the oracle committee, and ATTESTOR_ROLE on the registry and on the desk (the same
+ * accounts unless `registryAttestors` / `deskAttestors` name others, which keeps the registry and desk
+ * keys off the gateway host that holds the oracle key). The exchange
  * gets MINTER_ROLE on the token, RECORDER_ROLE on the index, LEVY_ROLE and COVER_ROLE on the vault; the
  * desk RECORDER_ROLE on the index. The consent authority signs for the instrument family
  * PTU.AZURE-OPENAI. Index keys of SPEC §9 are labelled (which makes them known to the index) and get an
@@ -99,9 +101,14 @@ export const localBlockchainID = (chainId: number): Hex => keccak256(stringToByt
 
 /** Accounts the deployment wires in. The admin / Ops account is the deployer of each chain. */
 export interface DeployAccounts {
+  /** DeliveryOracle attestors (the committee that signs delivery reports). */
   readonly attestors: readonly Address[];
   /** Oracle signatures required (default 1). */
   readonly attestorThreshold?: number;
+  /** ATTESTOR_ROLE holders on ProviderRegistry (qualify, derank, suspend); default: `attestors`. */
+  readonly registryAttestors?: readonly Address[];
+  /** ATTESTOR_ROLE holders on CommitmentDesk (attest, reject slices); default: `attestors`. */
+  readonly deskAttestors?: readonly Address[];
   readonly consentAuthority: Address;
   readonly treasury: Address;
   /** Extra RELAYER_ROLE holders on mock messengers (the deployer always has it). */
@@ -126,7 +133,11 @@ export interface DeployOptions {
   readonly tokenBaseURI?: string;
   /** l1 mode: the TeleporterMessenger (same address on both chains). */
   readonly teleporterMessenger?: Address;
-  /** l1 mode: blockchain IDs; read from the Warp precompile when omitted. */
+  /**
+   * l1 mode: the blockchain IDs the operator expects. The IDs are always read from each chain's Warp
+   * precompile (they become immutable in the bridge and the mirror); one given here that differs stops
+   * the deploy before anything is sent.
+   */
   readonly blockchainIDs?: { readonly core?: Hex; readonly cchain?: Hex };
   readonly log?: (line: string) => void;
 }
@@ -150,7 +161,11 @@ export interface DeployResult {
   readonly cchain?: ChainDeployment;
   readonly accounts: {
     readonly ops: Address;
+    /** DeliveryOracle attestors. */
     readonly attestors: readonly Address[];
+    /** ATTESTOR_ROLE holders on ProviderRegistry and on CommitmentDesk. */
+    readonly registryAttestors: readonly Address[];
+    readonly deskAttestors: readonly Address[];
     readonly consentAuthority: Address;
     readonly treasury: Address;
   };
@@ -237,8 +252,36 @@ async function readBlockchainID(target: DeployTarget): Promise<Hex> {
   } catch (error) {
     throw new Error(
       `cannot read the blockchain ID of chain ${target.ctx.chainId} from the Warp precompile (${(error as Error).message.split('\n')[0]}); ` +
-        'set CCHAIN_BLOCKCHAIN_ID / L1_BLOCKCHAIN_ID (hex)',
+        'ICM needs Warp on both chains',
     );
+  }
+}
+
+/**
+ * The chain's own blockchain ID (Warp precompile). `expected` (an operator-supplied value) must match it:
+ * a wrong ID would be frozen into the bridge and the mirror, and USDC sent over it could never arrive.
+ */
+async function blockchainIDOf(target: DeployTarget, expected: Hex | undefined, variable: string, what: string): Promise<Hex> {
+  const id = await readBlockchainID(target);
+  if (expected !== undefined && expected.toLowerCase() !== id.toLowerCase()) {
+    throw new Error(`${variable} ${expected} is not the blockchain ID of ${what} (chain ${target.ctx.chainId}): its Warp precompile says ${id}; nothing was deployed`);
+  }
+  return id;
+}
+
+const decimalsAbi = parseAbi(['function decimals() view returns (uint8)']);
+
+/** An existing settlement token must exist and have 6 decimals, as every price and amount assumes (SPEC §3). */
+async function checkSettlementToken(target: DeployTarget, token: Address): Promise<void> {
+  await requireCode(target, token, 'the settlement token');
+  let decimals: number;
+  try {
+    decimals = await target.ctx.publicClient.readContract({ address: token, abi: decimalsAbi, functionName: 'decimals' });
+  } catch (error) {
+    throw new Error(`the settlement token at ${token} on chain ${target.ctx.chainId} has no decimals() (${(error as Error).message.split('\n')[0]})`);
+  }
+  if (decimals !== 6) {
+    throw new Error(`the settlement token at ${token} on chain ${target.ctx.chainId} has ${decimals} decimals; prices and amounts assume 6 (USDC); nothing was deployed`);
   }
 }
 
@@ -275,10 +318,8 @@ async function deployCore(d: ChainDeployer, usdc: Address, opts: DeployOptions, 
   await d.grant('AssuranceVault', vault, 'LEVY_ROLE', exchange);
   await d.grant('AssuranceVault', vault, 'COVER_ROLE', exchange);
   await d.grant('CapacityExchange', exchange, 'PAUSER_ROLE', admin);
-  for (const a of accounts.attestors) {
-    await d.grant('ProviderRegistry', registry, 'ATTESTOR_ROLE', a);
-    await d.grant('CommitmentDesk', desk, 'ATTESTOR_ROLE', a);
-  }
+  for (const a of accounts.registryAttestors ?? accounts.attestors) await d.grant('ProviderRegistry', registry, 'ATTESTOR_ROLE', a);
+  for (const a of accounts.deskAttestors ?? accounts.attestors) await d.grant('CommitmentDesk', desk, 'ATTESTOR_ROLE', a);
   await d.grant('CommitmentDesk', desk, 'KYB_ROLE', admin);
   await d.grant('CommitmentDesk', desk, 'OPERATOR_ROLE', admin);
   await d.grant('CommitmentDesk', desk, 'PAUSER_ROLE', admin);
@@ -318,10 +359,14 @@ export async function deployAll(targets: { readonly core: DeployTarget; readonly
   const accounts = {
     ops: core.deployer,
     attestors: [...opts.accounts.attestors],
+    registryAttestors: [...(opts.accounts.registryAttestors ?? opts.accounts.attestors)],
+    deskAttestors: [...(opts.accounts.deskAttestors ?? opts.accounts.attestors)],
     consentAuthority: opts.accounts.consentAuthority,
     treasury: opts.accounts.treasury,
   };
   const params = { indexPeriod: Number(indexPeriod), reportGrace: Number(reportGrace) };
+  // an existing settlement token is checked before anything is sent
+  if (opts.settlementToken) await checkSettlementToken(opts.mode === 'single' ? targets.core : (targets.cchain ?? targets.core), opts.settlementToken);
 
   if (opts.mode === 'single') {
     if (targets.cchain) throw new Error('single mode deploys on one chain; do not pass a C-Chain target');
@@ -365,8 +410,8 @@ export async function deployAll(targets: { readonly core: DeployTarget; readonly
     await requireCode(targets.core, messenger, 'the TeleporterMessenger');
     coreMessenger = getAddress(messenger);
     cchainMessenger = getAddress(messenger);
-    coreID = opts.blockchainIDs?.core ?? (await readBlockchainID(targets.core));
-    cchainID = opts.blockchainIDs?.cchain ?? (await readBlockchainID(targets.cchain));
+    coreID = await blockchainIDOf(targets.core, opts.blockchainIDs?.core, 'L1_BLOCKCHAIN_ID', 'the T&E L1');
+    cchainID = await blockchainIDOf(targets.cchain, opts.blockchainIDs?.cchain, 'CCHAIN_BLOCKCHAIN_ID', 'C-Chain');
   }
   if (coreID.toLowerCase() === cchainID.toLowerCase()) throw new Error('the two chains have the same ICM blockchain ID');
 
