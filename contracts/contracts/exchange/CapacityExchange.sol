@@ -254,7 +254,9 @@ contract CapacityExchange is ICapacityExchange, AccessControl, Pausable, Reentra
     /// @inheritdoc ICapacityExchange
     /// @dev Reverts InsufficientCollateral(deposited, required + amount) when less than `amount` is free.
     ///      `required` includes the default exposure of unsettled positions, so the imbalance of a
-    ///      reported failure at the reference price always stays behind until settlement.
+    ///      reported failure at the reference price always stays behind until settlement. Collateral above
+    ///      the requirement stays free, also after a failure report: the part of an imbalance due to the spot
+    ///      moving above the reference after the fill is then the Assurance Fund's (accepted, finding 4).
     function withdrawCollateral(uint256 amount) external nonReentrant {
         if (amount == 0) revert ZeroAmount();
         uint256 deposited = _deposited[msg.sender];

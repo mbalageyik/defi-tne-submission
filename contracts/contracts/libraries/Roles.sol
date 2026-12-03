@@ -3,7 +3,15 @@ pragma solidity ^0.8.28;
 
 /// @title Roles — AccessControl role identifiers shared by every Exchange of AI contract.
 /// @dev DEFAULT_ADMIN_ROLE (0x00) is held by the deployer at deploy time and is meant to be
-///      handed to a multisig / timelock before mainnet. Every role below is granted by it.
+///      handed to a multisig / timelock before mainnet. Every role below is granted by it, so until then
+///      that one key is trusted with everything the roles can do (security review finding 20, accepted for
+///      the testnet): it can grant itself COVER_ROLE and draw up to the cover cap per fresh claim id from the
+///      Assurance Fund, RECORDER_ROLE and record prints (and, as GOVERNOR, release holds), MINTER_ROLE and
+///      mint units (redemption pays only up to a series' primary lots), and, as GOVERNOR of the
+///      DeliveryOracle, change the attestor set and threshold. Hard caps that bound it anyway: fees, levy,
+///      collateral rates, adder alpha and floor, minimum collateral, report grace (CapacityExchange),
+///      capBps and capAbsolute (AssuranceVault), listing bond, execution window and stolen-inventory floor
+///      (CommitmentDesk), exit cooldown and window (AssuranceVault).
 library Roles {
     /// @notice Sets rulebook parameters (fees, collateral, grace periods). Bounded by hard caps in each contract.
     bytes32 internal constant GOVERNOR_ROLE = keccak256("GOVERNOR_ROLE");
