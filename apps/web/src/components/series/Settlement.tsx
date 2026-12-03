@@ -1,0 +1,220 @@
+/**
+ * Settlement of one series (docs/DESIGN.md §9.3): the book's settlement figures, every seller's
+ * position with its delivery report and outcome, a Settle action once CapacityExchange allows it
+ * (permissionless: the report is in, or end + reportGrace has passed), the gateway's provisional
+ * measurement where one runs, and redemption for the connected holder once the series is finalized.
+ */
+import { capacityExchangeAbi, isLocalChain, redeemPayout } from '@tne/sdk';
+import { useChainNow } from '../../lib/clock.js';
+import { bpsText, clockText, countText, lotsText, moneyText, provenanceText, timeCell } from '../../lib/format.js';
+import { nameOf, type SellerRecord, type SeriesDetail } from '../../lib/market.js';
+import type { DeployedProtocol } from '../../lib/protocol.js';
+import { useGatewayDelivery } from '../../lib/queries.js';
+import { graceEndsAt, settleAvailability } from '../../lib/seriesState.js';
+import { DataTable, type Column } from '../DataTable.js';
+import { Stat } from '../Stat.js';
+import { StatusChip } from '../StatusChip.js';
+import { TxButton } from '../TxButton.js';
+import { Account, Missing } from '../Value.js';
+
+export interface SettlementProps {
+  readonly protocol: DeployedProtocol;
+  readonly detail: SeriesDetail;
+  readonly names: ReadonlyMap<string, string>;
+  readonly account: string | undefined;
+}
+
+/** "13:00 UTC" on the day of `ref`, else "5 Dec 13:00 UTC". */
+export function shortTime(ts: bigint, ref: bigint): string {
+  const day = (t: bigint): bigint => t / 86_400n;
+  return day(ts) === day(ref) ? clockText(ts) : `${timeCell(ts)} UTC`;
+}
+
+export function Settlement({ protocol, detail, names, account }: SettlementProps) {
+  const clock = useChainNow(protocol.chainId, 5_000);
+  const now = clock > detail.now ? clock : detail.now;
+  const { series, book, params } = detail;
+  const graceEnd = graceEndsAt(series.end, params.reportGrace);
+  const measuring = isLocalChain(protocol.chainId) && now >= series.start && !book.finalized && book.sellerCount > 0;
+  const gateway = useGatewayDelivery(protocol, detail.id, measuring);
+  const isYou = (a: string): boolean => account !== undefined && a.toLowerCase() === account.toLowerCase();
+  const name = (a: string): string => nameOf(names, protocol.chainId, a) ?? `${a.slice(0, 6)}…${a.slice(-4)}`;
+  const after = (v: bigint, s: SellerRecord) => (s.settled ? moneyText(v) : <Missing why="known after settlement" />);
+
+  const columns: Column<SellerRecord>[] = [
+    {
+      key: 'seller',
+      header: 'Seller',
+      primary: true,
+      render: (s) => <Account address={s.seller} name={nameOf(names, protocol.chainId, s.seller)} you={isYou(s.seller)} />,
+    },
+    { key: 'lots', header: 'Lots', align: 'right', render: (s) => countText(s.lots) },
+    { key: 'notional', header: 'Notional', align: 'right', render: (s) => moneyText(s.notional) },
+    {
+      key: 'report',
+      header: 'Report',
+      nowrap: true,
+      render: (s) => {
+        if (s.report) {
+          const at = detail.reportTimes.get(s.seller.toLowerCase());
+          return <span title={`evidence ${s.report.evidenceHash}`}>signed{at ? ` ${shortTime(at, series.end)}` : ''}</span>;
+        }
+        if (s.settled) return <span className="mut">none · settled as full delivery</span>;
+        if (now < series.end) return <span className="faint">after {shortTime(series.end, series.end)}</span>;
+        if (now < graceEnd) return <span>grace to {shortTime(graceEnd, series.end)}</span>;
+        return <span className="mut">none · grace over</span>;
+      },
+    },
+    {
+      key: 'delivered',
+      header: 'Delivered',
+      align: 'right',
+      render: (s) => {
+        const bps = s.settled ? s.deliveredBps : s.report?.deliveredBps;
+        if (bps === undefined) return <Missing why={now < series.end ? 'the window has not ended' : 'no report yet'} />;
+        return (
+          <span className={bps === 10_000 ? 'tone-ok' : 'tone-critical'} title={s.settled ? 'settled' : 'reported, not settled yet'}>
+            {bpsText(bps)}
+          </span>
+        );
+      },
+    },
+    { key: 'payout', header: 'Payout', align: 'right', render: (s) => after(s.sellerPayout, s) },
+    { key: 'refund', header: 'Refund', align: 'right', render: (s) => after(s.refund, s) },
+    { key: 'imbalance', header: 'Imbalance', align: 'right', render: (s) => after(s.imbalance, s) },
+    { key: 'slashed', header: 'Slashed', align: 'right', render: (s) => after(s.collateralSlashed, s) },
+    { key: 'cover', header: 'Cover', align: 'right', render: (s) => after(s.vaultCovered, s) },
+    {
+      key: 'action',
+      header: 'Action',
+      nowrap: true,
+      render: (s) => {
+        if (s.settled) {
+          return (
+            <span className="chips">
+              <StatusChip tone="ok" variant="solid" label="Settled" />
+              {s.defaulted ? <StatusChip tone="critical" variant="solid" label="Defaulted" title="collateral did not cover the imbalance" /> : null}
+            </span>
+          );
+        }
+        const a = settleAvailability({
+          now,
+          end: series.end,
+          reportGrace: params.reportGrace,
+          lots: s.lots,
+          settled: s.settled,
+          hasReport: s.report !== undefined,
+        });
+        if (!a.can) {
+          return (
+            <span className="reason" title={a.reason}>
+              {a.until !== undefined ? `waiting · ${shortTime(a.until, series.end)}` : a.reason}
+            </span>
+          );
+        }
+        return (
+          <TxButton
+            protocol={protocol}
+            small
+            variant="secondary"
+            label="Settle"
+            note={a.basis === 'grace' ? 'no report: full delivery' : undefined}
+            plan={{
+              steps: [
+                {
+                  label: `Settle ${name(s.seller)}`,
+                  request: { address: protocol.addresses.exchange, abi: capacityExchangeAbi, functionName: 'settleSeller', args: [detail.id, s.seller] },
+                },
+              ],
+            }}
+          />
+        );
+      },
+    },
+  ];
+
+  const provisional = gateway.data?.observed ? gateway.data.sellers.filter((s) => s.provisional) : [];
+  return (
+    <div className="stack">
+      <div className="stats stats--compact">
+        <Stat size="m" label="Primary lots" value={countText(book.primaryLots)} />
+        <Stat size="m" label="Sellers settled" value={`${book.settledSellers} of ${book.sellerCount}`} />
+        <Stat size="m" label="Escrow" value={moneyText(book.escrow)} />
+        <Stat size="m" label="Buyer pool" value={moneyText(book.buyerPool)} note="refunds, slashed collateral and cover for holders" />
+        <Stat size="m" label="Redeemed" value={lotsText(book.redeemedLots)} note={book.redeemedLots > 0n ? moneyText(book.redeemedAmount) : undefined} />
+      </div>
+      <DataTable
+        label="Sellers"
+        mobile="stack2"
+        columns={columns}
+        rows={detail.sellers}
+        rowKey={(s) => s.seller}
+        empty={
+          <span className="caption">
+            {now >= series.end
+              ? 'Nothing to settle: no primary fills in this series.'
+              : 'No primary fills yet. Each seller appears here once one of its asks, or a bid it sold into, is filled.'}
+          </span>
+        }
+        caption={provenanceText({
+          chainId: protocol.chainId,
+          block: detail.head.number,
+          at: detail.now,
+          n: [detail.sellers.length, detail.sellers.length === 1 ? 'seller' : 'sellers'],
+          extra: [`report grace ${countText(params.reportGrace / 60n)} min after the window ends`],
+        })}
+      />
+      {provisional.length > 0 ? (
+        <div className="caption">
+          Gateway measurement on the local devnet, provisional until a report is signed:{' '}
+          {provisional.map((p) => `${name(p.seller)} ${bpsText(p.deliveredBps)} · availability ${bpsText(p.availabilityBps)}`).join('; ')}
+        </div>
+      ) : null}
+      <Holder protocol={protocol} detail={detail} />
+    </div>
+  );
+}
+
+function Holder({ protocol, detail }: { readonly protocol: DeployedProtocol; readonly detail: SeriesDetail }) {
+  const a = detail.account;
+  const { book } = detail;
+  if (!a) return <div className="caption">Connect a wallet to see the units you hold and redeem them after settlement.</div>;
+  if (a.units === 0n) {
+    return (
+      <div className="caption">
+        You hold no units of this series.{book.finalized ? ' Holders redeem pro rata: buyer pool × lots / primary lots.' : ''}
+      </div>
+    );
+  }
+  const payout = book.primaryLots > 0n ? redeemPayout(book.buyerPool, a.units, book.primaryLots) : 0n;
+  return (
+    <div className="row holder">
+      <span>
+        <span className="label">You hold</span> {lotsText(a.units)}
+      </span>
+      <span className="mut">
+        {book.finalized
+          ? `payout ${moneyText(payout)} = buyer pool ${moneyText(book.buyerPool)} × ${countText(a.units)} / ${countText(book.primaryLots)}`
+          : `payout at finalization = buyer pool × ${countText(a.units)} / ${countText(book.primaryLots)}; ${moneyText(payout)} with the pool so far`}
+      </span>
+      <TxButton
+        protocol={protocol}
+        variant={book.finalized ? 'primary' : 'secondary'}
+        label={`Redeem ${lotsText(a.units)}`}
+        reason={book.finalized ? undefined : 'Redeemable once every seller is settled'}
+        plan={
+          book.finalized
+            ? {
+                steps: [
+                  {
+                    label: `Redeem ${lotsText(a.units)} for ${moneyText(payout)}`,
+                    request: { address: protocol.addresses.exchange, abi: capacityExchangeAbi, functionName: 'redeem', args: [detail.id, a.units] },
+                  },
+                ],
+              }
+            : null
+        }
+      />
+    </div>
+  );
+}

@@ -1,0 +1,127 @@
+/**
+ * Order book of one series (docs/DESIGN.md §5, §9.3): individual resting orders, each takeable by id.
+ * Asks above the spread line (best, i.e. lowest, nearest it), bids below (best first). Posted prices in
+ * the accent colour. Own orders carry YOURS and a Cancel action.
+ */
+import { capacityExchangeAbi, Side } from '@tne/sdk';
+import type { Address } from 'viem';
+import { asksForDisplay, type Book, type BookOrder } from '../../lib/book.js';
+import { sourceChip, YOURS_CHIP } from '../../lib/chips.js';
+import { countText, priceText } from '../../lib/format.js';
+import { nameOf } from '../../lib/market.js';
+import type { DeployedProtocol } from '../../lib/protocol.js';
+import { DataTable, type Column } from '../DataTable.js';
+import { StatusChip } from '../StatusChip.js';
+import { TxButton } from '../TxButton.js';
+import { Account, Price } from '../Value.js';
+
+export interface OrderBookProps {
+  readonly protocol: DeployedProtocol;
+  readonly book: Book;
+  readonly names: ReadonlyMap<string, string>;
+  readonly account: Address | undefined;
+  /** Orders can still be taken (the series trades). */
+  readonly takeable: boolean;
+  readonly selectedId: bigint | undefined;
+  readonly onTake: (order: BookOrder) => void;
+}
+
+export function OrderBook({ protocol, book, names, account, takeable, selectedId, onTake }: OrderBookProps) {
+  const mine = (o: BookOrder): boolean => account !== undefined && o.maker.toLowerCase() === account.toLowerCase();
+  const columns = (side: number): Column<BookOrder>[] => [
+    {
+      key: 'id',
+      header: side === Side.Ask ? 'Asks' : 'Bids',
+      label: side === Side.Ask ? 'Ask' : 'Bid',
+      mono: true,
+      nowrap: true,
+      render: (o) => <span className="faint">#{String(o.id)}</span>,
+    },
+    { key: 'price', header: 'Price', align: 'right', render: (o) => <Price value={o.price} kind="posted" /> },
+    { key: 'lots', header: 'Lots', align: 'right', render: (o) => countText(o.remaining) },
+    {
+      key: 'source',
+      header: 'Source',
+      hidePhone: true,
+      render: (o) => (side === Side.Ask ? <StatusChip chip={sourceChip(o.source)} /> : <span className="faint" title="a bid can be filled by new capacity or by resale">any</span>),
+    },
+    {
+      key: 'maker',
+      header: 'Maker',
+      hidePhone: true,
+      render: (o) => (
+        <span className="row">
+          <Account address={o.maker} name={nameOf(names, protocol.chainId, o.maker)} />
+          {mine(o) ? <StatusChip chip={YOURS_CHIP} /> : null}
+        </span>
+      ),
+    },
+    {
+      key: 'action',
+      header: '',
+      label: 'Action',
+      align: 'right',
+      render: (o) =>
+        mine(o) ? (
+          <TxButton
+            protocol={protocol}
+            small
+            variant="danger"
+            label="Cancel"
+            plan={{
+              steps: [
+                {
+                  label: `Cancel ${side === Side.Ask ? 'ask' : 'bid'} #${o.id}`,
+                  request: { address: protocol.addresses.exchange, abi: capacityExchangeAbi, functionName: 'cancel', args: [o.id] },
+                },
+              ],
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="btn btn--small"
+            disabled={!takeable}
+            title={takeable ? undefined : 'This series no longer trades'}
+            aria-pressed={selectedId === o.id}
+            onClick={() => onTake(o)}
+          >
+            {side === Side.Ask ? 'Buy' : 'Sell'}
+          </button>
+        ),
+    },
+  ];
+
+  const spread =
+    book.spread !== undefined ? `spread ${book.spread >= 0n ? priceText(book.spread) : `crossed by ${priceText(-book.spread)}`}` : 'spread —';
+  return (
+    <div className="book">
+      <DataTable
+        label="Asks"
+        dense
+        mobile="scroll"
+        columns={columns(Side.Ask)}
+        rows={asksForDisplay(book)}
+        rowKey={(o) => String(o.id)}
+        rowClass={(o) => (o.id === selectedId ? 'is-selected' : undefined)}
+        empty={<span className="caption">No resting asks.</span>}
+      />
+      <div className="book-spread" aria-label="Spread">
+        <span>{spread}</span>
+        <span>
+          {countText(book.askLots)} lots offered · {countText(book.bidLots)} lots bid · $/M dTok
+        </span>
+      </div>
+      <DataTable
+        label="Bids"
+        dense
+        mobile="scroll"
+        columns={columns(Side.Bid)}
+        rows={book.bids}
+        rowKey={(o) => String(o.id)}
+        rowClass={(o) => (o.id === selectedId ? 'is-selected' : undefined)}
+        empty={<span className="caption">No resting bids.</span>}
+      />
+    </div>
+  );
+}

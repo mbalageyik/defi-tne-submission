@@ -1,0 +1,51 @@
+/**
+ * Network selector: which chain the app reads. Marks networks without a market deployment. A demo
+ * account follows the selection between local chains and disconnects when a public network is picked
+ * (demo accounts exist on the local devnet only); a browser wallet is asked to switch when it writes.
+ */
+import { useId } from 'react';
+import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
+import { isLocalChain, listDeployments } from '@tne/sdk';
+import { CHAINS } from '../lib/chains.js';
+import { isDemoConnector } from '../lib/demoAccounts.js';
+import { setSelectedChainId, useSelectedChainId } from '../lib/network.js';
+import { MARKET_CONTRACTS } from '../lib/protocol.js';
+
+const hasMarket = (chainId: number): boolean => {
+  const d = listDeployments().find((x) => x.chainId === chainId);
+  return d !== undefined && MARKET_CONTRACTS.every((name) => d.contracts[name] !== undefined);
+};
+
+export function useSelectNetwork(): (chainId: number) => void {
+  const { connector } = useAccount();
+  const { switchChain } = useSwitchChain();
+  const { disconnect } = useDisconnect();
+  return (chainId: number) => {
+    setSelectedChainId(chainId);
+    if (isDemoConnector(connector)) {
+      if (isLocalChain(chainId)) switchChain({ chainId: chainId as never });
+      else disconnect({ connector: connector as never });
+    }
+  };
+}
+
+export function NetworkSelector() {
+  const id = useId();
+  const chainId = useSelectedChainId();
+  const select = useSelectNetwork();
+  return (
+    <span className="row">
+      <label className="visually-hidden" htmlFor={id}>
+        Network
+      </label>
+      <select id={id} className="select" value={chainId} onChange={(e) => select(Number(e.target.value))}>
+        {CHAINS.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name} · {c.id}
+            {hasMarket(c.id) ? '' : ' · not deployed'}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
