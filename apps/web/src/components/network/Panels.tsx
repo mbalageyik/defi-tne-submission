@@ -90,8 +90,22 @@ function PrecompileList() {
   );
 }
 
-export function L1Panel({ chain }: { readonly chain: Chain }) {
+export function L1Panel({
+  chain,
+  readerLocal = true,
+}: {
+  readonly chain: Chain;
+  /**
+   * The page is read on a local chain. Off one (Fuji, the Demo snapshot) the L1 in this build is the one
+   * run on a developer's machine: its RPC is a 127.0.0.1 address a visitor cannot reach, so the panel says
+   * how to run it instead of showing the address or offering to add it to a wallet.
+   */
+  readonly readerLocal?: boolean | undefined;
+}) {
   const f = L1_FACTS.feeConfig;
+  const rpc = chain.rpcUrls.default.http[0];
+  const onThisMachine = rpc !== undefined && /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(rpc);
+  const runLocally = !readerLocal && onThisMachine;
   return (
     <div className="flex min-w-0 flex-col gap-10">
       <div className="grid min-w-0 grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-2">
@@ -103,7 +117,16 @@ export function L1Panel({ chain }: { readonly chain: Chain }) {
             { term: 'Gas token', value: `${L1_FACTS.gasToken} · gas only, allocated by the native minter` },
             { term: 'Validators', value: L1_FACTS.validators },
             { term: 'Admin', value: <CopyValue value={L1_FACTS.admin} what="L1 admin address" /> },
-            { term: 'RPC', value: <Code>{chain.rpcUrls.default.http[0] ?? '—'}</Code> },
+            {
+              term: 'RPC',
+              value: runLocally ? (
+                <span>
+                  on your machine: <Code className="whitespace-nowrap">pnpm dev:multichain</Code> runs it
+                </span>
+              ) : (
+                <Code>{rpc ?? '—'}</Code>
+              ),
+            },
           ]}
         />
         <Kv
@@ -122,10 +145,16 @@ export function L1Panel({ chain }: { readonly chain: Chain }) {
         />
       </div>
       <PrecompileList />
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <AddNetworkButton chain={chain} />
-        <span className="text-caption text-fg-3">adds the L1 with this build's RPC URL (wallet_addEthereumChain)</span>
-      </div>
+      {runLocally ? (
+        <p className="max-w-prose text-caption text-fg-3">
+          This build&apos;s L1 runs on a developer&apos;s machine. Start the local stack with <Code className="whitespace-nowrap">pnpm dev:multichain</Code> and open this page there to add it to a wallet.
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <AddNetworkButton chain={chain} />
+          <span className="text-caption text-fg-3">adds the L1 with this build's RPC URL (wallet_addEthereumChain)</span>
+        </div>
+      )}
     </div>
   );
 }

@@ -201,7 +201,7 @@ function NetworkView() {
           title="T&E Compute L1"
           dek="The Avalanche L1 we are building for institutional throughput: KYB-gated senders, its own gas token and ICM to C-Chain, as its genesis defines it (l1/genesis.local.json)."
         />
-        <div className="mt-8">{l1 ? <L1Panel chain={l1} /> : <Empty label="The L1 is not in this build" />}</div>
+        <div className="mt-8">{l1 ? <L1Panel chain={l1} readerLocal={isLocalChain(chainId)} /> : <Empty label="The L1 is not in this build" />}</div>
       </section>
 
       <section aria-labelledby="icm-head">

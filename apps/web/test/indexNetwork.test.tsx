@@ -10,11 +10,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Address, Hex } from 'viem';
-import { indexKey, IndexFlag, parseDeployment, type Deployment } from '@tne/sdk';
+import { indexKey, IndexFlag, parseDeployment, TNE_L1_CHAIN_ID, type Deployment } from '@tne/sdk';
 import { clampedCentre } from '../src/components/atlas/StepLine.js';
 import { flagDots, FLAG_LOOK } from '../src/components/cpi/Flags.js';
 import { keyStatus } from '../src/components/cpi/KeysTable.js';
 import { DeploymentMap, deploymentMapSummary } from '../src/components/network/DeploymentMap.js';
+import { L1Panel } from '../src/components/network/Panels.js';
+import { CHAINS } from '../src/lib/chains.js';
 import { AddressValue, EditionText } from '../src/components/network/Kv.js';
 import { indexHeadline } from '../src/lib/headline.js';
 import { BOARD_HISTORY, historySteps, keyName, loadKeyHistories, officialChange, SDK_THRESHOLDS, thresholdRows } from '../src/lib/indexData.js';
@@ -305,5 +307,21 @@ describe('words that never break badly', () => {
     assert.equal(clampedCentre(295, 40, 0, 300), 280);
     assert.equal(clampedCentre(150, 40, 0, 300), 150);
     assert.equal(clampedCentre(10, 400, 0, 300), 150);
+  });
+});
+
+describe('the L1 read from a public network', () => {
+  it('says how to run the local L1 instead of showing its 127.0.0.1 RPC or offering it to a wallet', () => {
+    const chain = CHAINS.find((c) => c.id === TNE_L1_CHAIN_ID);
+    assert.ok(chain);
+    const out = renderToStaticMarkup(<L1Panel chain={chain} readerLocal={false} />);
+    const t = text(out);
+    assert.ok(!out.includes('127.0.0.1'), 'no local address on Fuji or the Demo snapshot');
+    assert.match(t, /RPC on your machine: pnpm dev:multichain runs it/);
+    assert.match(t, /Start the local stack with pnpm dev:multichain and open this page there to add it to a wallet\./);
+    assert.ok(!t.includes('to wallet'), 'no add-to-wallet button for a chain the visitor cannot reach');
+    // The genesis facts stay, with the precompiles as a ruled list named for screen readers.
+    assert.match(t, /Chain id 202612/);
+    assert.ok(out.includes('aria-label="Precompiles"'));
   });
 });
