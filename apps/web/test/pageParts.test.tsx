@@ -50,7 +50,7 @@ import { TryIt } from '../src/components/use/TryIt.js';
 import { Quickstart, UsagePanel } from '../src/components/use/Usage.js';
 import type { CoverEntry, VaultView } from '../src/lib/assurance.js';
 import { CHAINS } from '../src/lib/chains.js';
-import { demoAccountAt, demoAccountOf } from '../src/lib/demoAccounts.js';
+import { demoAccountAt, demoAccountOf, shortDemoName } from '../src/lib/demoAccounts.js';
 import { consentDeadline, corridorView, sliceTimeline, toSliceRecord, type DeskAccount, type DeskSnapshot, type SliceDetail, type SliceRecord, type SliceTransitionEvent } from '../src/lib/desk.js';
 import { durationText, lotsText, timeCell, timeText, windowText } from '../src/lib/format.js';
 import { keyOfLabel, SDK_THRESHOLDS, type IndexKeyRow, type IndexKeysView } from '../src/lib/indexData.js';
@@ -768,7 +768,7 @@ describe('holdings', () => {
     assert.match(t, /drawing: use the API key/);
     assert.match(t, /\$2\.94 Redeem Connect a wallet/);
     assert.match(t, /redeem after every seller settles/);
-    assert.match(t, /n = 4 of 5 series held · 3 need you now or later · 1 finalized with nothing to redeem · redeemable now \$2\.94 tUSDC in 1 series · 1 unit = 10,000 dTok per minute/);
+    assert.match(t, /n = 4 of 5 series held · 3 active · 1 finalized with nothing to redeem · redeemable now \$2\.94 tUSDC in 1 series · 1 unit = 10,000 dTok per minute/);
   });
 
   it('lists what needs the holder first: drawing, redeemable, settling, then folds the finalized rest into one row', () => {
@@ -789,7 +789,7 @@ describe('holdings', () => {
     const t = text(inApp(<HoldingsTable protocol={LOCAL} view={view} symbol={SYM} />));
     assert.match(t, /Nothing to draw, redeem or wait for: every series held is finalized with nothing left to redeem\. 2 finalized series · 7 units · nothing to redeem Show them/);
     assert.ok(!t.includes('No units held'));
-    assert.match(t, /n = 2 of 5 series held · 0 need you now or later · 2 finalized with nothing to redeem · redeemable now \$0\.00 tUSDC ·/);
+    assert.match(t, /n = 2 of 5 series held · 0 active · 2 finalized with nothing to redeem · redeemable now \$0\.00 tUSDC ·/);
   });
 
   it('points to Markets when nothing is held', () => {
@@ -1062,13 +1062,13 @@ describe('code blocks and the connect prompt', () => {
     const local = inApp(<ConnectPrompt chainId={31337} purpose="register a node and sell capacity" accounts={[9, 5]} />);
     const t = text(local);
     assert.match(t, /Connect a wallet Connect a wallet to register a node and sell capacity, or act as a seed account:/);
-    assert.ok(t.includes(`${demoAccountAt(9).name} · provider`));
-    assert.ok(t.includes(`${demoAccountAt(5).name} · provider`));
+    assert.ok(t.includes(`${shortDemoName(demoAccountAt(9).name)} · provider`));
+    assert.ok(t.includes(`${shortDemoName(demoAccountAt(5).name)} · provider`));
     // Fuji: no demo accounts; the browser wallet, the network helper and where test funds come from.
     const fuji = text(inApp(<ConnectPrompt chainId={43113} purpose="see your units" accounts={[13]} />));
     assert.equal(
       fuji,
-      'Connect a wallet Connect a browser wallet (Core or MetaMask) on Avalanche Fuji to see your units. No browser wallet found: install Core ↗ or MetaMask ↗ , then reload. Add Avalanche Fuji to wallet No browser wallet found Gas: test AVAX from the Fuji faucet ↗ . Test tUSDC: the Faucet button in the header, once connected.',
+      'Connect a wallet Connect a browser wallet (Core or MetaMask) on Avalanche Fuji to see your units. No browser wallet found: install Core ↗ or MetaMask ↗ , then reload. Gas: test AVAX from the Fuji faucet ↗ . Test tUSDC: the Faucet button in the header, once connected.',
     );
     assert.ok(!fuji.includes(demoAccountAt(13).name));
     assert.ok(inApp(<ConnectPrompt chainId={43113} purpose="see your units" accounts={[]} />).includes('href="https://core.app/tools/testnet-faucet/"'));

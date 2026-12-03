@@ -278,3 +278,9 @@ export function demoAccounts(options: DemoConnectorOptions = {}) {
 export function isDemoConnector(connector: { readonly id: string } | undefined): connector is { readonly id: string } & DemoConnectorProperties {
   return connector?.id === DEMO_CONNECTOR_ID;
 }
+
+/**
+ * A demo account's name for a button: "Lisbon Homelab", "Corporate holder" (no hardware note, no role
+ * tail). "(simulated)" stays: the consent authority is labelled simulated wherever it appears.
+ */
+export const shortDemoName = (name: string): string => name.replace(/ \((?!simulated\)).*\)$/, '').replace(/ of an unused commitment$/, '');

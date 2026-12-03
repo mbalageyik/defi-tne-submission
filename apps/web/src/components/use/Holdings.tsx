@@ -110,7 +110,7 @@ export function HoldingsTable({ protocol, view, symbol }: { readonly protocol: D
         at: view.now,
         n: [totals.series, `of ${countText(view.seriesCount)} series held`],
         extra: [
-          `${countText(active.length)} need you now or later · ${countText(done.length)} finalized with nothing to redeem`,
+          `${countText(active.length)} active · ${countText(done.length)} finalized with nothing to redeem`,
           `redeemable now ${moneyText(totals.redeemable)} ${symbol}${totals.redeemableSeries > 0 ? ` in ${plural(totals.redeemableSeries, 'series', 'series')}` : ''}`,
           '1 unit = 10,000 dTok per minute',
         ],

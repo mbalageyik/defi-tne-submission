@@ -24,7 +24,7 @@ import { holdingAction } from '../src/components/use/Holdings.js';
 import { tryItBlocker } from '../src/components/use/TryIt.js';
 import { dTokText } from '../src/components/use/Usage.js';
 import { capText, type VaultView } from '../src/lib/assurance.js';
-import { demoAccountAt } from '../src/lib/demoAccounts.js';
+import { demoAccountAt, shortDemoName } from '../src/lib/demoAccounts.js';
 import { checkIntake, toSliceRecord, type DeskSnapshot, type SliceDetail, type SliceRecord, type SliceTransitionEvent } from '../src/lib/desk.js';
 import { timeCell, timeText } from '../src/lib/format.js';
 import { SDK_THRESHOLDS, type IndexKeysView, type KeyDetail } from '../src/lib/indexData.js';
@@ -122,7 +122,7 @@ describe('pages before their data arrives, with no wallet', () => {
     const t = text(page('/provide', '/provide', <ProvidePage />));
     assert.match(t, /^Provide Sell graded throughput Register a node, post collateral and sell primary lots/);
     assert.ok(
-      t.includes(`Connect a wallet to register a node and sell capacity, or act as a seed account: ${demoAccountAt(9).name} · provider ${demoAccountAt(5).name} · provider`),
+      t.includes(`Connect a wallet to register a node and sell capacity, or act as a seed account: ${shortDemoName(demoAccountAt(9).name)} · provider ${shortDemoName(demoAccountAt(5).name)} · provider`),
       t,
     );
     assert.match(t, /Node tne-node connects your backend to the gateway/);
@@ -135,7 +135,7 @@ describe('pages before their data arrives, with no wallet', () => {
   it('Use offers the seed buyers and the quickstart, and nothing that needs a key', () => {
     const t = text(page('/use', '/use', <UsePage />));
     assert.match(t, /^Use Your capacity Units of a series entitle the wallet to throughput during its delivery window/);
-    assert.ok(t.includes(`or act as a seed account: ${demoAccountAt(13).name} · buyer ${demoAccountAt(11).name} · buyer`), t);
+    assert.ok(t.includes(`or act as a seed account: ${shortDemoName(demoAccountAt(13).name)} · buyer ${shortDemoName(demoAccountAt(11).name)} · buyer`), t);
     assert.match(t, /Quickstart OpenAI-compatible: change the base URL and the key curl OpenAI SDK · JS OpenAI SDK · Python/);
     assert.ok(!t.includes('Try it'));
     assert.ok(!t.includes('API key signed by your wallet, not stored'));
@@ -240,7 +240,7 @@ describe('Desk pages with the chain read', () => {
     // No wallet: the seed accounts that take this flow's steps are offered first, then the role cards.
     assert.match(
       t,
-      /Actions by role; each says why the connected account cannot take it Connect a wallet Connect a wallet to take this slice's next step, or act as a seed account: Corporate holder of an unused commitment · commitment seller Fjord Health · buyer Provider consent desk \(simulated\) · consent authority Consent authority · simulated Sign consent decision/,
+      /Actions by role; each says why the connected account cannot take it Connect a wallet Connect a wallet to take this slice's next step, or act as a seed account: Corporate holder · commitment seller Fjord Health · buyer Provider consent desk \(simulated\) · consent authority Consent authority · simulated Sign consent decision/,
     );
     assert.match(t, /Sign as the authority \(simulated\) Connect a wallet/);
     assert.match(t, /n = 7 transitions/);
@@ -422,7 +422,7 @@ describe('Assurance page with the chain read', () => {
     assert.ok(t.includes(`Cap per claim · ${SYM} $15,000.00 15.00% of assets, at most $250,000.00`), t);
     assert.ok(t.includes(`ERC-4626 shares of T&E Delivery Assurance Fund · ${A.vault}`));
     assert.ok(t.includes(`The cap ${capText(VAULT)} One claim is one seller in one series.`), t);
-    assert.ok(t.includes(`Connect a wallet to deposit to the fund or withdraw your share, or act as a seed account: ${demoAccountAt(16).name} · liquidity provider`), t);
+    assert.ok(t.includes(`Connect a wallet to deposit to the fund or withdraw your share, or act as a seed account: ${shortDemoName(demoAccountAt(16).name)} · liquidity provider`), t);
     assert.match(t, /Levies by source Source Levies Amount · tUSDC Primary buyer fee 7 \$12\.00/);
     assert.match(t, /Cover log Covered events, newest first/);
     assert.match(out, /href="\/series\/7"/);

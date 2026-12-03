@@ -73,6 +73,8 @@ describe('words on buttons and in captions', () => {
     assert.equal(shortDemoName('Lisbon Homelab (RTX 4090)'), 'Lisbon Homelab');
     assert.equal(shortDemoName('Corporate holder of an unused commitment'), 'Corporate holder');
     assert.equal(shortDemoName('Indie developer'), 'Indie developer');
+    // The consent authority keeps its "simulated" label.
+    assert.equal(shortDemoName('Provider consent desk (simulated)'), 'Provider consent desk (simulated)');
   });
 
   it('counts in the singular for one', () => {

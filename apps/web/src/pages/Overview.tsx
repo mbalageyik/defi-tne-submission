@@ -16,7 +16,9 @@ import { Stat } from '../components/Stat.js';
 import { Missing } from '../components/Value.js';
 import { indexFlagChips } from '../lib/chips.js';
 import { useDeployed } from '../lib/deployedContext.js';
-import { demoAccountAt } from '../lib/demoAccounts.js';
+import { demoAccountAt, shortDemoName } from '../lib/demoAccounts.js';
+
+export { shortDemoName };
 import { countText, dataClassText, gradeText, lotsText, moneyText, plural, priceText, provenanceText, sliceValueText } from '../lib/format.js';
 import { indexHeadline, officialCaption } from '../lib/headline.js';
 import { useSelectedChainId } from '../lib/network.js';
@@ -275,9 +277,6 @@ function HowItWorks() {
     </section>
   );
 }
-
-/** A demo account's name for a button: "Lisbon Homelab", "Corporate holder" (no hardware note, no role tail). */
-export const shortDemoName = (name: string): string => name.replace(/ \(.*\)$/, '').replace(/ of an unused commitment$/, '');
 
 // ── Where to start ────────────────────────────────────────────────────────────────────────────
 

@@ -574,3 +574,12 @@
     margin-left: 0;
   }
 }
+
+/* Seed-account buttons wrap their names on narrow screens instead of running past the edge. */
+.connect-prompt__accounts .btn {
+  height: auto;
+  min-height: 24px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
