@@ -3,19 +3,20 @@
  * chain, contracts and seed, gateway, keeper, provider nodes), builds the web app against that
  * deployment and serves the build with `vite preview`, then runs the browser journeys of
  * apps/web/e2e one after the other (node:test, the Playwright library, viem for chain assertions).
- * Logs, each journey's output and screenshots of failed steps go to .tne/e2e, which CI uploads. Exits
- * non-zero when a journey fails or the stack cannot start. Options: `pnpm e2e --help`.
+ * Logs, each journey's output and screenshots of failed steps go to .tne/e2e, which CI uploads (or to
+ * TNE_E2E_DIR, so that two runs on one machine don't share a directory). Exits non-zero when a journey
+ * fails or the stack cannot start. Options: `pnpm e2e --help`.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { E2E_USAGE, E2eUsageError, JOURNEY_SUMMARY, e2eReport, findPlaywright, formatSeconds, parseE2eArgs, parseTestCounts, type E2eArgs, type Journey, type JourneyResult } from './lib/e2eCli.js';
 import { Service } from './lib/proc.js';
 import { REPO_ROOT, StackError, loadDotEnv, stackFilePath, start, type Stack } from './lib/stack.js';
 
 loadDotEnv();
 
-const OUT = join(REPO_ROOT, '.tne', 'e2e');
+const OUT = process.env['TNE_E2E_DIR'] ? resolve(process.env['TNE_E2E_DIR']) : join(REPO_ROOT, '.tne', 'e2e');
 const WEB_DIR = join(REPO_ROOT, 'apps', 'web');
 /** A journey that takes longer than this is stopped and fails. */
 const JOURNEY_TIMEOUT_MS: Readonly<Record<Journey, number>> = { smoke: 300_000, assurance: 120_000, desk: 120_000, provider: 180_000, buyer: 300_000 };

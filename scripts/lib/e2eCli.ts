@@ -46,7 +46,7 @@ Options:
 
 Needs the Playwright library and Chromium: npm install -g playwright@<version in .github/workflows/ci.yml>
 and npx playwright install chromium (NODE_PATH=$(npm root -g) if it is not found). Output, logs and
-screenshots of failed steps: .tne/e2e.`;
+screenshots of failed steps: .tne/e2e, or TNE_E2E_DIR when set (one directory per concurrent run).`;
 
 export function parseE2eArgs(argv: readonly string[]): E2eArgs {
   let only: Journey[] = [...JOURNEYS];
