@@ -11,7 +11,8 @@
  *  3. settlement: through SettlementKeeper, sellers with a report at once and the others once the report
  *     grace is over (as full delivery, recorded as settled without a report).
  *  4. listing: the next KEEPER_HOURS_AHEAD hourly series and tomorrow's daily series of every DGT key the
- *     deployment publishes, where missing.
+ *     deployment publishes, where missing; warns about a key without a reference price on the exchange
+ *     (primary orders on it revert NoReferencePrice).
  *  5. activity (`--activity` or KEEPER_ACTIVITY=1): simulated trades between the SPEC §9 demo accounts
  *     (derived from DEPLOYER_KEY) so the current index period of every KEEPER_ACTIVITY_KEYS key ends
  *     SUFFICIENT; the same engine as the market simulator (lib/activityRunner.ts), with the fewest
@@ -404,6 +405,12 @@ export async function runKeeper(o: KeeperOptions): Promise<KeeperResult> {
       }
     }
     log(`  listing: ${listed.length > 0 ? `${dry ? 'would list ' : 'listed '}${listed.join(', ')}` : 'the next series are already listed'}`);
+    // primary trading on a key needs the exchange's reference price: its index value, else a governance value
+    for (const k of INDEX_KEYS.filter((x) => x.label.startsWith('DGT.'))) {
+      if ((await exchange.read.referencePrice([k.key])) === 0n) {
+        log(`  listing: WARNING ${k.label} has no reference price (no index value, none set with setReferencePrice), so its primary orders revert NoReferencePrice`);
+      }
+    }
   } catch (error) {
     failures.push(`listing: ${errorSummary(error)}`);
   }
