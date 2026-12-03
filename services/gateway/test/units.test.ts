@@ -382,11 +382,10 @@ describe('request parsing', () => {
 });
 
 describe('spot price, probe speed and phases', () => {
-  test('spot: index value, else the last print, else the seller’s VWAP', () => {
+  test('spot: the index value, else the seller’s VWAP (a single print never sets it)', () => {
     const position = { notional: 3_000_000n, lots: 3n };
-    assert.deepEqual(chooseSpot({ indexValue: 7n, lastPrintPrice: 9n }, position, LOT), { price: 7n, source: 'index' });
-    assert.deepEqual(chooseSpot({ indexValue: 0n, lastPrintPrice: 9n }, position, LOT), { price: 9n, source: 'lastPrint' });
-    assert.deepEqual(chooseSpot({ indexValue: 0n, lastPrintPrice: 0n }, position, LOT), { price: vwap(3_000_000n, 3n, LOT), source: 'sellerVwap' });
+    assert.deepEqual(chooseSpot({ indexValue: 7n }, position, LOT), { price: 7n, source: 'index' });
+    assert.deepEqual(chooseSpot({ indexValue: 0n }, position, LOT), { price: vwap(3_000_000n, 3n, LOT), source: 'sellerVwap' });
   });
 
   test('probe speed: measured, or the mock backend’s report when trusted', () => {

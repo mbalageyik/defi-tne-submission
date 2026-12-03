@@ -8,7 +8,10 @@
  *  3. submits it to DeliveryOracle when it holds `threshold` signatures (demo: 1 of 1), otherwise
  *     publishes the signed report (GET /v1/evidence/:seriesId/:seller/report) for co-signers.
  *
- * Spot = the index value `latest(key).value`, else the key's last print, else the seller's VWAP.
+ * Spot = the index value `latest(key).value` (an official value: a SUFFICIENT period's VWAP, or one
+ * carried forward), else the seller's own VWAP, so the imbalance is the adder alone. A single print
+ * (`lastPrint`) never sets the spot: it passes none of the index's sufficiency, concentration or
+ * outlier tests, and one trade by anyone would otherwise price every report of the key.
  * Only series whose window the gateway observed are attested: without observations it has no
  * evidence, and the contract's report grace settles such sellers as full delivery.
  * The evidence file is written once and reused, so a restart re-signs the identical report.
@@ -31,12 +34,11 @@ import { formatScaledDTok, type DeliveryLedger, type DeliveryOutcome } from './d
 import type { Market, SellerPosition, SeriesEntry } from './market.js';
 import type { DataStore } from './storage.js';
 
-export type SpotSource = 'index' | 'lastPrint' | 'sellerVwap';
+export type SpotSource = 'index' | 'sellerVwap';
 
-/** SPEC §5.1 spot rule. */
+/** SPEC §5.1 spot rule: the key's official index value, else the seller's VWAP (never a single print). */
 export function chooseSpot(inputs: SpotInputs, position: { readonly notional: bigint; readonly lots: bigint }, lotDTok: bigint): { price: bigint; source: SpotSource } {
   if (inputs.indexValue > 0n) return { price: inputs.indexValue, source: 'index' };
-  if (inputs.lastPrintPrice > 0n) return { price: inputs.lastPrintPrice, source: 'lastPrint' };
   return { price: vwap(position.notional, position.lots, lotDTok), source: 'sellerVwap' };
 }
 

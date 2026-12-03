@@ -245,7 +245,8 @@ tneL1Local 202612), `dgt.ts` (constants, ticker/labels, lot math mirroring DGT.s
   `S_traffic` = dTok of failed buyer requests routed to the seller (≤ contracted), `S = max`,
   `deliveredBps = floor(1e4 × (1 − S / contracted))`.
 - Attestor: after a series ends, for each seller signs the EIP-712 `DeliveryReport` with `ATTESTOR_KEY`
-  (spot = index `latest(key).value`, else last print, else seller VWAP), writes the evidence JSON, uses
+  (spot = index `latest(key).value`, the key's official value, else the seller's own VWAP so the imbalance
+  is the adder alone; a single print never sets the spot), writes the evidence JSON, uses
   its keccak256 as `evidenceHash`, and submits when the gateway holds `threshold` keys (demo: 1).
 
 ### 5.2 Node agent (`services/node`, CLI `tne-node`)

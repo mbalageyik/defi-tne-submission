@@ -58,7 +58,7 @@ export class FakeChain implements ChainView {
   readonly positions = new Map<string, PositionInfo>();
   readonly providers = new Map<string, ProviderInfo>();
   readonly reports = new Map<string, { report: DeliveryReport; signatures: readonly Hex[] }>();
-  spot: SpotInputs = { indexValue: 0n, lastPrintPrice: 0n };
+  spot: SpotInputs = { indexValue: 0n };
   /** RPC calls by method, for cache tests. */
   readonly calls = new Map<string, number>();
   /** Custom errors the next submitReport calls revert with, in order (e.g. 'WindowNotEnded'). */

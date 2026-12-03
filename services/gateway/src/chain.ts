@@ -37,12 +37,10 @@ export interface ProviderInfo {
   readonly metadataURI: string;
 }
 
-/** Inputs of the spot price rule (SPEC §5.1): index value, else last print, else the seller's VWAP. */
+/** Inputs of the spot price rule (SPEC §5.1): the index value, else the seller's VWAP. */
 export interface SpotInputs {
-  /** `latest(key).value`, 0 when nothing has been published. */
+  /** `latest(key).value`: the key's official value, 0 before its first SUFFICIENT point. */
   readonly indexValue: bigint;
-  /** `lastPrint(key).price`, 0 before the first print. */
-  readonly lastPrintPrice: bigint;
 }
 
 export interface ChainView {
@@ -162,11 +160,8 @@ export function createViemChainView(options: ViemChainViewOptions): ChainView & 
     oracleThreshold: () => client.readContract({ address: oracle, abi: abis.DeliveryOracle, functionName: 'threshold' }),
     isAttestor: (account) => client.readContract({ address: oracle, abi: abis.DeliveryOracle, functionName: 'isAttestor', args: [account] }),
     async spotInputs(indexKey) {
-      const [point, last] = await Promise.all([
-        client.readContract({ address: index, abi: abis.ComputePriceIndex, functionName: 'latest', args: [indexKey] }),
-        client.readContract({ address: index, abi: abis.ComputePriceIndex, functionName: 'lastPrint', args: [indexKey] }),
-      ]);
-      return { indexValue: point.value, lastPrintPrice: last[0] };
+      const point = await client.readContract({ address: index, abi: abis.ComputePriceIndex, functionName: 'latest', args: [indexKey] });
+      return { indexValue: point.value };
     },
     async submitReport(report, signatures) {
       if (!wallet || !options.submitter) throw new TxError('submitReport failed: no submitter account configured');
