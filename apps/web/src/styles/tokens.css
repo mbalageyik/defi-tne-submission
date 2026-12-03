@@ -46,7 +46,7 @@
   --sunk: #f0f0ed;
   --fg: #16202a;
   --mut: #5a6874;
-  --faint: #8593a0;
+  --faint: #626f7b; /* 11 px captions: >= 4.5:1 on --bg, --panel and --sunk */
   --line: #e2e6ea;
   --hair: #eceff2;
 
@@ -85,7 +85,7 @@
     --sunk: #121a1f;
     --fg: #e8edf1;
     --mut: #8fa0ad;
-    --faint: #6d7d8a;
+    --faint: #7a8a97;
     --line: #232e36;
     --hair: #1b242b;
     --accent: #6fb3d6;
@@ -103,7 +103,7 @@
   --sunk: #121a1f;
   --fg: #e8edf1;
   --mut: #8fa0ad;
-  --faint: #6d7d8a;
+  --faint: #7a8a97;
   --line: #232e36;
   --hair: #1b242b;
   --accent: #6fb3d6;

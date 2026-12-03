@@ -389,7 +389,25 @@ describe('loadIndexTiles', () => {
       [10n, 11n, null, 13n],
     );
     assert.equal(calls.get('pointAt'), 3, 'periods outside the window are not read');
-    assert.deepEqual(slice, { spec: specs[1], latest: null, history: [] });
+    assert.deepEqual(slice, { spec: specs[1], latest: null, history: [], official: null, publishedCount: 0 });
+    // No sufficient period yet: no official value, whatever the latest point says.
+    assert.equal(tile?.official, null);
+    assert.equal(tile?.publishedCount, 4);
+  });
+
+  it('reads the official value with the point of its period, inside or before the history window', async () => {
+    const inside = indexState([10n, 11n, 12n, 13n]);
+    inside.index.official.set(KEY, { value: 2_400_011n, period: 11n });
+    const a = await loadIndexTiles(fakeClient(inside).client, P, specs, 4);
+    assert.deepEqual([a.tiles[0]?.official?.value, a.tiles[0]?.official?.period, a.tiles[0]?.official?.point.publishedAt], [2_400_011n, 11n, 1_011n]);
+
+    // The official period ended long before the window: its point is read on its own.
+    const before = indexState([2n, 10n, 11n, 12n, 13n]);
+    before.index.official.set(KEY, { value: 2_400_002n, period: 2n });
+    const { client, calls } = fakeClient(before);
+    const b = await loadIndexTiles(client, P, specs, 4);
+    assert.deepEqual([b.tiles[0]?.official?.period, b.tiles[0]?.official?.point.period, b.tiles[0]?.latest?.period], [2n, 2n, 13n]);
+    assert.equal(calls.get('pointAt'), 5, 'four in the window and the official period');
   });
 
   it('starts the history at the first published period inside the window', async () => {

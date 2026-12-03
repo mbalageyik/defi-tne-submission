@@ -68,6 +68,17 @@ a:hover {
   text-decoration: underline;
 }
 
+/* Links inside running text are underlined: colour alone does not set them apart (WCAG 1.4.1). */
+p a,
+li a,
+dd a,
+.lede a,
+.empty__text a,
+.notice__body a {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+
 button,
 input,
 select,

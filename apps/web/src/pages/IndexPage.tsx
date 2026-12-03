@@ -17,9 +17,11 @@ import { Account, Missing } from '../components/Value.js';
 import { indexFlagChips } from '../lib/chips.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { countText, plural, provenanceText, timeCell, timeText } from '../lib/format.js';
+import { historyRows, indexHeadline, periodRef, type HistoryRow } from '../lib/headline.js';
 import { IndexKeyNotFoundError, indexValueText, indexVolumeText, snippetRow, valueSuffixOf, valueUnitOf, type ExcludedPrint, type KeyDetail } from '../lib/indexData.js';
 import { nameOf, type IndexPointData } from '../lib/market.js';
 import { useIndexKeys, useKeyDetail } from '../lib/pageQueries.js';
+import { safeDecode } from '../lib/routes.js';
 import { useNames } from '../lib/queries.js';
 
 const LEDE =
@@ -116,14 +118,7 @@ export function IndexKeyPage() {
   );
 }
 
-/** decodeURIComponent that never throws (a malformed URL shows "No such key" instead). */
-export function safeDecode(raw: string): string | undefined {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return undefined;
-  }
-}
+export { safeDecode };
 
 /** Sparkline points of a key's history (null where a period published no value). */
 export function sparkPoints(history: readonly IndexPointData[]) {
@@ -165,18 +160,36 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
   const withValue = d.history.filter((h) => h.value > 0n);
   const first = withValue[0];
   const last = withValue[withValue.length - 1];
-  const rows = [...d.history].reverse();
+  const rows = historyRows([...d.history].reverse());
   const bounds = (p: bigint) => periodBounds(p, d.periodLength);
+  const span = (p: IndexPointData) => periodRef(p.period, d.periodLength).text.replace(/ UTC$/, '');
+  const h = indexHeadline({ official: d.official, latest: latest ?? null, publishedCount: d.publishedCount, periodLength: d.periodLength, now: d.head.timestamp });
 
-  const historyColumns: Column<IndexPointData>[] = [
-    { key: 'period', header: 'Period (UTC)', label: 'Period', nowrap: true, primary: true, render: (p) => `${timeCell(bounds(p.period).start)}–${timeCell(bounds(p.period).end).split(' ').pop()}` },
-    { key: 'value', header: 'Value', align: 'right', render: (p) => (p.value > 0n ? <span className="num tone-transacted">{fmt(p.value)}</span> : <Missing why="no official value yet" />) },
-    { key: 'vwap', header: 'VWAP', align: 'right', render: (p) => (p.vwap > 0n ? <span className="num">{fmt(p.vwap)}</span> : <Missing why="no arm's-length print" />) },
-    { key: 'n', header: 'n', align: 'right', render: (p) => countText(p.n) },
-    { key: 'pairs', header: 'Pairs', align: 'right', render: (p) => countText(p.pairs) },
-    { key: 'volume', header: 'Volume', align: 'right', hidePhone: true, render: (p) => indexVolumeText(d.kind, p.volume) },
-    { key: 'flags', header: 'Flags', block: true, render: (p) => <ChipList chips={indexFlagChips(p.flags)} /> },
-    { key: 'published', header: 'Published (UTC)', label: 'Published', align: 'right', hidePhone: true, render: (p) => timeCell(p.publishedAt) },
+  const pointOf = (r: HistoryRow): IndexPointData => (r.kind === 'point' ? r.point : r.last);
+  const historyColumns: Column<HistoryRow>[] = [
+    {
+      key: 'period',
+      header: 'Period (UTC)',
+      label: 'Period',
+      nowrap: true,
+      primary: true,
+      render: (r) =>
+        r.kind === 'point' ? (
+          span(r.point)
+        ) : (
+          <span>
+            {timeCell(bounds(r.first.period).start)} – {timeCell(bounds(r.last.period).end)}
+            <span className="table__sub">{plural(r.count, 'period')} without trades</span>
+          </span>
+        ),
+    },
+    { key: 'value', header: 'Value', align: 'right', render: (r) => (pointOf(r).value > 0n ? <span className="num tone-transacted">{fmt(pointOf(r).value)}</span> : <Missing why="no official value yet" />) },
+    { key: 'vwap', header: 'VWAP', align: 'right', render: (r) => (pointOf(r).vwap > 0n ? <span className="num">{fmt(pointOf(r).vwap)}</span> : <Missing why="no arm's-length print" />) },
+    { key: 'n', header: 'n', align: 'right', render: (r) => countText(pointOf(r).n) },
+    { key: 'pairs', header: 'Pairs', align: 'right', render: (r) => countText(pointOf(r).pairs) },
+    { key: 'volume', header: 'Volume', align: 'right', hidePhone: true, render: (r) => indexVolumeText(d.kind, pointOf(r).volume) },
+    { key: 'flags', header: 'Flags', block: true, render: (r) => <ChipList chips={indexFlagChips(pointOf(r).flags)} /> },
+    { key: 'published', header: 'Published (UTC)', label: 'Published', align: 'right', hidePhone: true, render: (r) => timeCell(pointOf(r).publishedAt) },
   ];
 
   const excludedColumns: Column<ExcludedPrint>[] = [
@@ -192,7 +205,6 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
     <>
       <div className="title-row">
         <h1 className="page-title page-title--s mono-title">{d.label}</h1>
-        {latest ? <ChipList chips={indexFlagChips(latest.flags)} /> : null}
       </div>
       <p className="terms">
         <span>{d.kind === 'slice' ? 'commitment slices, value per $1 of face' : 'graded throughput, $/M dTok'}</span>
@@ -206,20 +218,29 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
       <div className="stats section">
         <Stat
           label="Official value"
-          value={d.officialValue > 0n ? fmt(d.officialValue) : null}
+          value={h.official ? fmt(h.official.value) : null}
           unit={suffix}
           tone="transacted"
-          at={latest?.publishedAt}
-          n={latest ? [latest.n, 'prints'] : undefined}
+          at={h.official?.publishedAt}
+          n={h.official ? [h.official.n, h.official.n === 1 ? 'print' : 'prints'] : undefined}
           missing="no official value yet"
+          note={h.official ? `period ${h.official.period.text} · ${h.official.age}` : `${h.none?.title ?? 'No official value yet'}: ${h.none?.detail ?? ''}`}
         />
-        <Stat label="Official since" value={d.officialValue > 0n ? timeText(bounds(d.officialPeriod).end) : null} missing="no official value yet" note={d.officialValue > 0n ? `period ${d.officialPeriod}` : undefined} />
+        <Stat
+          label="Latest period"
+          size="m"
+          value={h.latest ? h.latest.period.text : null}
+          missing="no period published yet"
+          at={latest?.publishedAt}
+          n={latest ? [latest.n, latest.n === 1 ? 'print' : 'prints'] : undefined}
+          note={h.latest ? <ChipList chips={indexFlagChips(h.latest.flags)} /> : undefined}
+        />
         <Stat
           label="This period so far"
           value={d.provisional.vwap > 0n ? fmt(d.provisional.vwap) : null}
           unit={suffix}
           tone="transacted"
-          n={[d.provisional.n, 'prints']}
+          n={[d.provisional.n, d.provisional.n === 1 ? 'print' : 'prints']}
           missing="no print this period"
           note={`${plural(d.provisional.pairs, 'pair')} · ends ${timeCell(current.end)} UTC`}
         />
@@ -230,7 +251,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           <h2 className="label" id="hist-head">
             History
           </h2>
-          <span className="section__note">dashed: carried forward · gaps: no official value</span>
+          <span className="section__note">dashed: carried forward · gaps: no official value · runs of empty periods fold into one row</span>
         </div>
         {withValue.length > 1 ? (
           <div className="cpi-spark">
@@ -247,13 +268,13 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           mobile="scroll"
           columns={historyColumns}
           rows={rows}
-          rowKey={(p) => String(p.period)}
+          rowKey={(r) => (r.kind === 'point' ? String(r.point.period) : `${r.first.period}-${r.last.period}`)}
           empty={<Empty label="No published point yet">The keeper publishes each period once it has ended.</Empty>}
           caption={provenanceText({
             chainId: protocol.chainId,
             block: d.head.number,
             at: d.head.timestamp,
-            n: [rows.length, `of ${countText(d.publishedCount)} points, newest first`],
+            n: [d.history.length, `of ${countText(d.publishedCount)} points, newest first`],
             extra: [`values ${unit}`],
           })}
         />

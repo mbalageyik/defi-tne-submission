@@ -313,6 +313,11 @@
   overflow-x: auto;
 }
 
+.table-wrap:focus-visible,
+.code:focus-visible {
+  outline-offset: 0;
+}
+
 .table {
   width: 100%;
   font-size: 13px;
@@ -479,6 +484,14 @@
   .table--stack td[data-block]::before {
     display: block;
     margin-bottom: 2px;
+  }
+  /* A button in a stacked row wraps its label rather than running past the edge. */
+  .table--stack td .btn {
+    height: auto;
+    min-height: 24px;
+    max-width: 100%;
+    white-space: normal;
+    text-align: right;
   }
   .table--stack2 tbody:not(.table-state) tr {
     display: grid;
@@ -862,6 +875,17 @@
   outline: none;
 }
 
+.select:focus-visible,
+.input:has(input:focus-visible, textarea:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The header's network picker: as wide as the selected network, not its longest option. */
+.select--network {
+  width: 17em;
+}
+
 .seg {
   display: inline-flex;
   border: 1px solid var(--line);
@@ -897,6 +921,16 @@
 
 .seg button:hover:not([aria-pressed='true']):not([aria-selected='true']) {
   color: var(--fg);
+}
+
+/* The group clips its children (overflow: hidden), so the focus ring sits inside the button. */
+.seg button:focus-visible {
+  outline-offset: -4px;
+}
+
+.seg button[aria-pressed='true']:focus-visible,
+.seg button[aria-selected='true']:focus-visible {
+  outline-color: var(--bg);
 }
 
 .filters {
@@ -1220,6 +1254,10 @@
   background: var(--sunk);
 }
 
+.menu__item:focus-visible {
+  outline-offset: -2px;
+}
+
 .menu__item:disabled {
   color: var(--faint);
 }
@@ -1378,4 +1416,20 @@
     bottom: var(--s2);
     width: auto;
   }
+}
+
+/* ── Index tiles: official value, history, latest period ──────────────────────────────── */
+
+.tile__none {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 23px;
+  color: var(--mut);
+}
+
+.tile__latest {
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--hair);
+  padding-top: 6px;
 }

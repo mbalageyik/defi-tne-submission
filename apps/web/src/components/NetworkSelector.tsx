@@ -16,6 +16,11 @@ const hasMarket = (chainId: number): boolean => {
   return d !== undefined && MARKET_CONTRACTS.every((name) => d.contracts[name] !== undefined);
 };
 
+/** A network as the selector lists it: "Avalanche Fuji · 43113", with "no market" where nothing is deployed. */
+export function networkOptionText(chainId: number, name: string, deployed: boolean): string {
+  return `${name.replace(/^T&E Compute L1/, 'T&E L1')} · ${chainId}${deployed ? '' : ' · no market'}`;
+}
+
 export function useSelectNetwork(): (chainId: number) => void {
   const { connector } = useAccount();
   const { switchChain } = useSwitchChain();
@@ -38,11 +43,10 @@ export function NetworkSelector() {
       <label className="visually-hidden" htmlFor={id}>
         Network
       </label>
-      <select id={id} className="select" value={chainId} onChange={(e) => select(Number(e.target.value))}>
+      <select id={id} className="select select--network" value={chainId} onChange={(e) => select(Number(e.target.value))}>
         {CHAINS.map((c) => (
           <option key={c.id} value={c.id}>
-            {c.name} · {c.id}
-            {hasMarket(c.id) ? '' : ' · not deployed'}
+            {networkOptionText(c.id, c.name, hasMarket(c.id))}
           </option>
         ))}
       </select>

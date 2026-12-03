@@ -282,6 +282,7 @@ describe('Index pages with the chain read', () => {
           kind: 'dgt',
           latest: point(PERIOD - 1n, 2_460_000n),
           periodEnd: START,
+          official: { value: 2_460_000n, period: PERIOD - 1n, point: point(PERIOD - 1n, 2_460_000n) },
           publishedCount: 3,
           provisional: { period: PERIOD, n: 1, pairs: 1, volume: 600_000n, vwap: 2_455_000n, flags: IndexFlag.LOW_N | IndexFlag.LOW_PAIRS },
           lastPrint: { price: 2_455_000n, timestamp: START + 600n },
@@ -303,6 +304,7 @@ describe('Index pages with the chain read', () => {
   it("shows one key's official value, history with a sparkline, provisional figures, exclusions and its feed", () => {
     const history = [point(PERIOD - 3n, 2_400_000n), point(PERIOD - 2n, 2_400_000n, IndexFlag.CARRIED | IndexFlag.NO_TRADES), point(PERIOD - 1n, 2_460_000n)];
     const detail: KeyDetail = {
+      official: { value: 2_460_000n, period: PERIOD - 1n, point: point(PERIOD - 1n, 2_460_000n) },
       head: HEAD,
       key: KEY,
       label: LABEL,
@@ -319,9 +321,10 @@ describe('Index pages with the chain read', () => {
     };
     const out = page(`/index/${LABEL}`, '/index/:label', <IndexKeyPage />, (qc) => qc.setQueryData([31337, 'index-key', A.index, LABEL], detail));
     const t = text(out);
-    assert.match(t, new RegExp(`^Index / ${LABEL.replace(/\./g, '\\.')} ${LABEL.replace(/\./g, '\\.')} Sufficient graded throughput, \\$/M dTok period 3,600 s 3 published points key ${KEY.slice(0, 10)}…`));
-    assert.ok(t.includes(`Official value $2.460 /M dTok ${timeText(START + 30n)} · n = 12 prints`), t);
-    assert.ok(t.includes(`Official since ${timeText(START)} period ${PERIOD - 1n}`), t);
+    assert.match(t, new RegExp(`^Index / ${LABEL.replace(/\./g, '\\.')} ${LABEL.replace(/\./g, '\\.')} graded throughput, \\$/M dTok period 3,600 s 3 published points key ${KEY.slice(0, 10)}…`));
+    const span = `${timeCell(START - HOUR)}–${timeCell(START).split(' ').pop()} UTC`;
+    assert.ok(t.includes(`Official value $2.460 /M dTok period ${span} · 30 min ago ${timeText(START + 30n)} · n = 12 prints`), t);
+    assert.ok(t.includes(`Latest period ${span} Sufficient ${timeText(START + 30n)} · n = 12 prints`), t);
     assert.match(t, /This period so far \$2\.455 \/M dTok 1 pair · ends/);
     // Three published values; the carried one dashes its segment.
     assert.match(out, /<svg class="spark tone-transacted"[^>]*role="img" aria-label="3 published values, from \$2\.400 to \$2\.460 \/M dTok"/);
@@ -346,6 +349,7 @@ describe('Index pages with the chain read', () => {
       publishedCount: 0,
       officialValue: 0n,
       officialPeriod: 0n,
+      official: null,
       provisional: { period: PERIOD, n: 0, pairs: 0, volume: 0n, vwap: 0n, flags: IndexFlag.NO_TRADES },
       excluded: [],
       feed: null,
@@ -358,6 +362,9 @@ describe('Index pages with the chain read', () => {
     assert.match(t, /None excluded Every print under this key so far was between unrelated entities\./);
     assert.ok(none.includes(dash("no arm's-length print this period")));
     assert.ok(!none.includes('<svg'));
+    // No official value: said in words, not only with a dash.
+    assert.ok(t.includes('Official value — No official value yet: no period published yet'), t);
+    assert.ok(t.includes('Latest period — '), t);
     const empty = text(page(`/index/${LABEL}`, '/index/:label', <IndexKeyPage />, seed({ ...base, feed: { address: FEED, description: LABEL, decimals: 6, latest: null } })));
     assert.match(empty, /latestRoundData\(\) reverts NoData\(\): no official value yet/);
   });

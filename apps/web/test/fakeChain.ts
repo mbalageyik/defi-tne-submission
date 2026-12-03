@@ -92,7 +92,7 @@ export interface ChainState {
   params: Record<string, bigint | number>;
   paused: boolean;
   logs: EventLog[];
-  index: { periodLength: bigint; published: Map<Hex, bigint[]>; points: Map<string, RawPoint> };
+  index: { periodLength: bigint; published: Map<Hex, bigint[]>; points: Map<string, RawPoint>; official: Map<Hex, { value: bigint; period: bigint }> };
   providers: { address: Address; record: RawProvider; eligible: boolean }[];
   fund: { totalAssets: bigint; totalLevies: bigint; totalCovered: bigint };
   token: { symbol: string; decimals: number; faucetLimit: bigint | null };
@@ -127,7 +127,7 @@ export function emptyState(head: { number: bigint; timestamp: bigint }): ChainSt
     },
     paused: false,
     logs: [],
-    index: { periodLength: 3_600n, published: new Map(), points: new Map() },
+    index: { periodLength: 3_600n, published: new Map(), points: new Map(), official: new Map() },
     providers: [],
     fund: { totalAssets: 0n, totalLevies: 0n, totalCovered: 0n },
     token: { symbol: 'tUSDC', decimals: 6, faucetLimit: 10_000_000_000n },
@@ -210,6 +210,18 @@ export function fakeClient(state: ChainState): { client: PublicClient; calls: Ma
         switch (functionName) {
           case 'periodLength':
             return state.index.periodLength;
+          case 'keyInfo': {
+            const published = state.index.published.get(a0) ?? [];
+            const official = state.index.official.get(a0);
+            return {
+              known: published.length > 0,
+              firstPeriod: published[0] ?? 0n,
+              nextPeriod: (published[0] ?? 0n) + BigInt(published.length),
+              publishedCount: BigInt(published.length),
+              officialValue: official?.value ?? 0n,
+              officialPeriod: official?.period ?? 0n,
+            };
+          }
           case 'publishedPeriods':
             return state.index.published.get(a0) ?? [];
           case 'pointAt': {

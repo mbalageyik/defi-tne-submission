@@ -128,6 +128,7 @@ describe('Index keys and the provisional period', () => {
     kind,
     latest: null,
     periodEnd: null,
+    official: null,
     publishedCount: 0,
     provisional: { period: PERIOD, n: 0, pairs: 0, volume: 0n, vwap: 0n, flags: IndexFlag.NO_TRADES },
     lastPrint: null,
@@ -144,6 +145,7 @@ describe('Index keys and the provisional period', () => {
       row('DGT.G2.EUW.D2', 'dgt', {
         latest: point(),
         periodEnd: START,
+        official: { value: 2_460_000n, period: PERIOD - 1n, point: point() },
         publishedCount: 5,
         provisional: { period: PERIOD, n: 2, pairs: 2, volume: 1_200_000n, vwap: 2_455_000n, flags: IndexFlag.LOW_N | IndexFlag.LOW_PAIRS },
         lastPrint: { price: 2_455_000n, timestamp: START + 600n },
@@ -151,23 +153,41 @@ describe('Index keys and the provisional period', () => {
       }),
       row('DGT.G3.EUW.D1', 'dgt', { latest: point({ value: 0n, vwap: 0n, n: 1, pairs: 1, flags: IndexFlag.LOW_N | IndexFlag.LOW_PAIRS }), periodEnd: START, publishedCount: 1 }),
       row('SLICE.PTU.AZURE-OPENAI', 'slice'),
+      // The latest period had no trades: it carried the value of a sufficient period two days earlier.
+      row('DGT.G4.EUW.D0', 'dgt', {
+        latest: point({ value: 620_000n, vwap: 0n, n: 0, pairs: 0, volume: 0n, flags: IndexFlag.CARRIED | IndexFlag.NO_TRADES }),
+        periodEnd: START,
+        official: { value: 620_000n, period: PERIOD - 49n, point: point({ period: PERIOD - 49n, value: 620_000n, vwap: 620_000n, n: 9, pairs: 5, volume: 5_400_000n }) },
+        publishedCount: 49,
+      }),
     ],
   };
+  const span = (period: bigint): string => `${timeCell(period * HOUR)}–${timeCell((period + 1n) * HOUR).split(' ').pop()}`;
 
-  it('shows the latest official value in the transacted tone with its unit, period end, n, pairs, volume and flags', () => {
+  it('headlines the official value in the transacted tone with its period, age, n, pairs and volume, then the latest flags', () => {
     const out = inApp(<KeysTable protocol={LOCAL} view={VIEW} />);
     assert.match(out, /href="\/index\/DGT\.G2\.EUW\.D2"[^>]*>DGT\.G2\.EUW\.D2</);
     assert.match(out, /<span class="tone-transacted">\$2\.460<\/span> <span class="faint">\/M dTok<\/span>/);
     const t = text(out);
-    assert.match(t, new RegExp(`DGT\\.G2\\.EUW\\.D2 \\$2\\.460 /M dTok ${timeCell(START)} 12 4 600k dTok Sufficient 5`));
+    // The official period is the latest one here: the latest column says so and shows its flags.
+    assert.ok(t.includes(`DGT.G2.EUW.D2 $2.460 /M dTok ${span(PERIOD - 1n)} 30 min ago 12 4 600k dTok official Sufficient 5`), t);
     // The flag chip carries its description as the tooltip.
     assert.ok(out.includes('<span class="chip chip--ok" title="Every sufficiency test passed; value = period VWAP">Sufficient</span>'));
-    assert.match(t, /n = 3 keys · values are official published points · period 3,600 s/);
+    assert.match(t, /n = 4 keys · official value: the last period that passed every sufficiency test, carried until the next one · period 3,600 s/);
   });
 
-  it('says why a value is missing: no point yet, or a point published without an official value', () => {
+  it('keeps the official value, its period and its sample when the latest period had no trades', () => {
+    const t = text(inApp(<KeysTable protocol={LOCAL} view={VIEW} />));
+    // n and pairs are the official period's (9 and 5), never the empty period's zeros.
+    assert.ok(t.includes(`DGT.G4.EUW.D0 $0.620 /M dTok ${span(PERIOD - 49n)} 2 d ago 9 5 5.4M dTok ${span(PERIOD - 1n)} Carried No trades 49`), t);
+  });
+
+  it('says in words when a key has no official value, and why', () => {
     const out = inApp(<KeysTable protocol={LOCAL} view={VIEW} />);
-    assert.ok(out.includes(dash('published without an official value yet')));
+    const t = text(out);
+    assert.match(t, /DGT\.G3\.EUW\.D1 none yet/);
+    assert.ok(out.includes('title="none of 1 published period passed the sufficiency tests">none yet</span>'));
+    assert.ok(out.includes('title="no period published yet">none yet</span>'));
     assert.ok(out.includes(dash('no published point yet')));
     assert.ok(out.includes('title="Fewer than 3 distinct unrelated buyer–seller pairs">Few pairs</span>'));
     assert.match(text(inApp(<KeysTable protocol={LOCAL} view={{ ...VIEW, rows: [] }} />)), /No keys yet A key appears with its first print/);

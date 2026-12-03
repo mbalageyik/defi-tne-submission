@@ -4,7 +4,7 @@
  * starts (with demo accounts on the local devnet).
  */
 import { Link } from 'react-router-dom';
-import { IndexFlag, isLocalChain, parseKeyLabel, periodBounds, PRICE_UNIT, ProviderKind, ProviderStatus, REGION_INFO } from '@tne/sdk';
+import { IndexFlag, isLocalChain, parseKeyLabel, PRICE_UNIT, ProviderKind, ProviderStatus, REGION_INFO } from '@tne/sdk';
 import { ChipList } from '../components/StatusChip.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { ErrorState } from '../components/States.js';
@@ -14,9 +14,11 @@ import { Stat } from '../components/Stat.js';
 import { indexFlagChips } from '../lib/chips.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { demoAccountAt } from '../lib/demoAccounts.js';
-import { countText, dataClassText, gradeText, lotsText, moneyText, plural, priceText, provenanceText, sliceValueText, timeCell } from '../lib/format.js';
+import { countText, dataClassText, gradeText, lotsText, moneyText, plural, priceText, provenanceText, sliceValueText } from '../lib/format.js';
+import { indexHeadline, officialCaption } from '../lib/headline.js';
 import { useSelectedChainId } from '../lib/network.js';
-import type { IndexTile } from '../lib/market.js';
+import type { IndexPointData, IndexTile } from '../lib/market.js';
+import { keyHref } from '../lib/routes.js';
 import { useFund, useHead, useIndexTiles, useMarket, useProviders, useTokenSymbol } from '../lib/queries.js';
 import { useActAs } from '../lib/useActAs.js';
 
@@ -60,7 +62,7 @@ function IndexSection() {
     <section className="section" aria-labelledby="index-head">
       <div className="section__head">
         <h2 className="label" id="index-head">
-          Index · latest published points
+          Index · official values
         </h2>
         <Link className="section__note" to="/index">
           Methodology and history →
@@ -71,7 +73,7 @@ function IndexSection() {
       ) : (
         <div className="tiles">
           {(tiles.data?.tiles ?? []).map((t) => (
-            <Tile key={t.spec.label} tile={t} periodLength={tiles.data!.periodLength} />
+            <Tile key={t.spec.label} tile={t} periodLength={tiles.data!.periodLength} now={tiles.data!.head.timestamp} />
           ))}
           {tiles.data ? null : <span className="caption">Reading chain {protocol.chainId}…</span>}
         </div>
@@ -80,44 +82,52 @@ function IndexSection() {
   );
 }
 
-function Tile({ tile, periodLength }: { readonly tile: IndexTile; readonly periodLength: bigint }) {
-  const p = tile.latest;
+/**
+ * One key: its official value with the period, age and sample behind it, the history of published
+ * values, then the latest period's flags. An empty latest period never hides the official value.
+ */
+export function Tile({ tile, periodLength, now }: { readonly tile: IndexTile; readonly periodLength: bigint; readonly now: bigint }) {
   const slice = tile.spec.kind === 'slice';
   const fmt = (v: bigint): string => (slice ? sliceValueText(v) : priceText(v));
-  const points = tile.history.map((h) => (h && h.value > 0n ? { value: Number(h.value), carried: (h.flags & IndexFlag.CARRIED) !== 0 } : null));
-  const published = tile.history.filter((h) => h !== null).length;
-  const first = tile.history.find((h) => h !== null && h.value > 0n);
-  let caption = 'no published point yet';
-  if (p) {
-    const b = periodBounds(p.period, periodLength);
-    caption = `${timeCell(b.start)}–${timeCell(b.end).split(' ').pop()} UTC · n = ${p.n} · ${plural(p.pairs, 'pair')}`;
-  }
+  const h = indexHeadline({ official: tile.official, latest: tile.latest, publishedCount: tile.publishedCount, periodLength, now });
+  const points = tile.history.map((p) => (p && p.value > 0n ? { value: Number(p.value), carried: (p.flags & IndexFlag.CARRIED) !== 0 } : null));
+  const withValue = tile.history.filter((p): p is IndexPointData => p !== null && p.value > 0n);
+  const first = withValue[0];
+  const last = withValue[withValue.length - 1];
   return (
     <div className="tile">
-      <div className="tile__key">{tile.spec.label}</div>
-      <div className="tile__name">{tileName(tile)}</div>
-      <div className="tile__value">
-        {p && p.value > 0n ? (
-          <>
-            <span className="tone-transacted">{fmt(p.value)}</span>
-            <span className="tile__unit">{slice ? 'per $1 face' : PRICE_UNIT}</span>
-          </>
-        ) : (
-          <span className="ghost" title={p ? 'published without an official value yet' : 'no published point yet'}>
-            —
-          </span>
-        )}
+      <div className="tile__key">
+        <Link to={keyHref(tile.spec.label)}>{tile.spec.label}</Link>
       </div>
-      {p ? <ChipList chips={indexFlagChips(p.flags)} /> : null}
+      <div className="tile__name">{tileName(tile)}</div>
+      {h.official ? (
+        <>
+          <div className="tile__value">
+            <span className="tone-transacted">{fmt(h.official.value)}</span>
+            <span className="tile__unit">{slice ? 'per $1 face' : PRICE_UNIT}</span>
+          </div>
+          <div className="caption">official · {officialCaption(h.official)}</div>
+        </>
+      ) : (
+        <>
+          <div className="tile__none">{h.none?.title}</div>
+          <div className="caption">{h.none?.detail}</div>
+        </>
+      )}
       <div className="tile__spark">
-        {published > 1 ? (
+        {withValue.length > 1 ? (
           <Sparkline
             points={points}
-            summary={`${plural(published, 'published point')}${first && p ? `, from ${fmt(first.value)} to ${fmt(p.value)}` : ''}`}
+            summary={`${plural(withValue.length, 'published value')}${first && last ? `, from ${fmt(first.value)} to ${fmt(last.value)}` : ''}`}
           />
         ) : null}
       </div>
-      <div className="caption">{caption}</div>
+      {h.latest ? (
+        <div className="tile__latest">
+          <span className="caption">{h.latest.isOfficial ? 'latest period, official' : `latest ${h.latest.period.text}`}</span>
+          <ChipList chips={indexFlagChips(h.latest.flags)} />
+        </div>
+      ) : null}
     </div>
   );
 }

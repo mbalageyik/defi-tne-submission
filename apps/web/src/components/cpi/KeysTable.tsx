@@ -1,11 +1,15 @@
 /**
- * Index keys (docs/DESIGN.md §9.7): every key with its latest published value (transacted tone, unit),
- * the end of that period, n, pairs, volume and flags; and the running period's provisional statistics.
+ * Index keys (docs/DESIGN.md §9.7): every key with its official value (transacted tone, unit) and the
+ * period, age, n, pairs and volume behind it, then the latest published period's flags as secondary
+ * information; and the running period's provisional statistics. A key without an official value says
+ * so in words.
  */
 import { Link } from 'react-router-dom';
 import { periodBounds } from '@tne/sdk';
 import { indexFlagChips } from '../../lib/chips.js';
+import { keyHref } from '../../lib/routes.js';
 import { countText, provenanceText, timeCell, timeText } from '../../lib/format.js';
+import { indexHeadline, type IndexHeadline } from '../../lib/headline.js';
 import { indexValueText, indexVolumeText, valueSuffixOf, type IndexKeyRow, type IndexKeysView } from '../../lib/indexData.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { DataTable, type Column } from '../DataTable.js';
@@ -13,36 +17,74 @@ import { Empty } from '../States.js';
 import { ChipList } from '../StatusChip.js';
 import { Missing } from '../Value.js';
 
-export const keyHref = (label: string): string => `/index/${encodeURIComponent(label)}`;
+export { keyHref };
+
+type KeyLine = IndexKeyRow & { readonly headline: IndexHeadline };
 
 export function KeysTable({ protocol, view }: { readonly protocol: DeployedProtocol; readonly view: IndexKeysView }) {
-  const columns: Column<IndexKeyRow>[] = [
+  const rows: KeyLine[] = view.rows.map((r) => ({
+    ...r,
+    headline: indexHeadline({ official: r.official, latest: r.latest, publishedCount: r.publishedCount, periodLength: view.periodLength, now: view.head.timestamp }),
+  }));
+  const none = (r: KeyLine) => <Missing why={r.headline.none?.detail ?? 'no official value yet'} />;
+  const columns: Column<KeyLine>[] = [
     { key: 'key', header: 'Key', mono: true, nowrap: true, primary: true, render: (r) => <Link to={keyHref(r.label)}>{r.label}</Link> },
     {
       key: 'value',
-      header: 'Latest value',
+      header: 'Official value',
       align: 'right',
-      render: (r) =>
-        r.latest && r.latest.value > 0n ? (
+      render: (r) => {
+        const o = r.headline.official;
+        return o ? (
           <span className="num">
-            <span className="tone-transacted">{indexValueText(r.kind, r.latest.value)}</span> <span className="faint">{valueSuffixOf(r.kind)}</span>
+            <span className="tone-transacted">{indexValueText(r.kind, o.value)}</span> <span className="faint">{valueSuffixOf(r.kind)}</span>
           </span>
         ) : (
-          <Missing why={r.latest ? 'published without an official value yet' : 'no published point yet'} />
+          <span className="mut" title={r.headline.none?.detail}>
+            none yet
+          </span>
+        );
+      },
+    },
+    {
+      key: 'period',
+      header: 'Official period (UTC)',
+      label: 'Period',
+      align: 'right',
+      render: (r) => (r.headline.official ? r.headline.official.period.text.replace(/ UTC$/, '') : none(r)),
+    },
+    { key: 'age', header: 'Age', align: 'right', render: (r) => (r.headline.official ? <span className="mut">{r.headline.official.age}</span> : none(r)) },
+    { key: 'n', header: 'n', align: 'right', render: (r) => (r.headline.official ? countText(r.headline.official.n) : none(r)) },
+    { key: 'pairs', header: 'Pairs', align: 'right', render: (r) => (r.headline.official ? countText(r.headline.official.pairs) : none(r)) },
+    {
+      key: 'volume',
+      header: 'Volume',
+      align: 'right',
+      hidePhone: true,
+      render: (r) => (r.headline.official ? indexVolumeText(r.kind, r.headline.official.volume) : none(r)),
+    },
+    {
+      key: 'latest',
+      header: 'Latest period (UTC)',
+      label: 'Latest period',
+      block: true,
+      render: (r) =>
+        r.headline.latest ? (
+          <span className="keys-latest">
+            <span className="faint">{r.headline.latest.isOfficial ? 'official' : r.headline.latest.period.text.replace(/ UTC$/, '')}</span>
+            <ChipList chips={indexFlagChips(r.headline.latest.flags)} />
+          </span>
+        ) : (
+          <Missing why="no published point yet" />
         ),
     },
-    { key: 'end', header: 'Period end (UTC)', label: 'Period end', align: 'right', render: (r) => (r.periodEnd !== null ? timeCell(r.periodEnd) : <Missing why="no published point yet" />) },
-    { key: 'n', header: 'n', align: 'right', render: (r) => (r.latest ? countText(r.latest.n) : <Missing why="no published point yet" />) },
-    { key: 'pairs', header: 'Pairs', align: 'right', render: (r) => (r.latest ? countText(r.latest.pairs) : <Missing why="no published point yet" />) },
-    { key: 'volume', header: 'Volume', align: 'right', hidePhone: true, render: (r) => (r.latest ? indexVolumeText(r.kind, r.latest.volume) : <Missing why="no published point yet" />) },
-    { key: 'flags', header: 'Flags', block: true, render: (r) => (r.latest ? <ChipList chips={indexFlagChips(r.latest.flags)} /> : <Missing why="no published point yet" />) },
     { key: 'count', header: 'Published', align: 'right', hidePhone: true, render: (r) => countText(r.publishedCount) },
   ];
   return (
     <DataTable
       label="Index keys"
       columns={columns}
-      rows={view.rows}
+      rows={rows}
       rowKey={(r) => r.key}
       empty={<Empty label="No keys yet">A key appears with its first print: a primary trade of a series, or a settled desk slice.</Empty>}
       caption={provenanceText({
@@ -50,7 +92,7 @@ export function KeysTable({ protocol, view }: { readonly protocol: DeployedProto
         block: view.head.number,
         at: view.head.timestamp,
         n: [view.rows.length, 'keys'],
-        extra: ['values are official published points', `period ${countText(view.periodLength)} s`],
+        extra: ['official value: the last period that passed every sufficiency test, carried until the next one', `period ${countText(view.periodLength)} s`],
       })}
     />
   );

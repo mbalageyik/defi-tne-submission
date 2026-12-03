@@ -23,7 +23,7 @@ import { bytes32Text } from './bytes.js';
 import { KNOWN_INSTRUMENTS } from './desk.js';
 import { bpsText, durationText, moneyText, priceText, sliceValueText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
-import { readHead, toPoint, type ChainHead, type IndexPointData } from './market.js';
+import { readHead, readOfficial, toPoint, type ChainHead, type IndexPointData, type OfficialValue } from './market.js';
 import type { DeployedProtocol } from './protocol.js';
 
 export type IndexKeyKind = 'dgt' | 'slice' | 'other';
@@ -170,6 +170,8 @@ export interface IndexKeyRow {
   readonly latest: IndexPointData | null;
   /** End of the latest point's period (unix seconds), or null. */
   readonly periodEnd: bigint | null;
+  /** The official value with the point of its period; null before the key's first sufficient period. */
+  readonly official: OfficialValue | null;
   readonly publishedCount: number;
   /** The running period so far. */
   readonly provisional: ProvisionalStats;
@@ -194,7 +196,7 @@ const KIND_ORDER: Readonly<Record<IndexKeyKind, number>> = { dgt: 0, slice: 1, o
 /** The key the feed snippet shows: the first with a feed and an official value, else the first with a feed. */
 export function snippetRow(rows: readonly IndexKeyRow[]): (IndexKeyRow & { readonly feed: Address }) | undefined {
   const withFeed = rows.filter((r): r is IndexKeyRow & { readonly feed: Address } => r.feed !== undefined);
-  return withFeed.find((r) => r.latest !== null && r.latest.value > 0n) ?? withFeed[0];
+  return withFeed.find((r) => r.official !== null || (r.latest !== null && r.latest.value > 0n)) ?? withFeed[0];
 }
 
 const toStats = (period: bigint, s: readonly [number, number, bigint, bigint, number]): ProvisionalStats => ({
@@ -228,6 +230,7 @@ export async function loadIndexKeys(client: PublicClient, protocol: DeployedProt
       ]);
       const publishedCount = Number(info.publishedCount);
       const latest = publishedCount > 0 ? toPoint(await client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'latest', args: [key] })) : null;
+      const official = await readOfficial(client, index, key, info, [latest]);
       const label = labelOfKey(key, onChainLabel);
       return {
         key,
@@ -235,6 +238,7 @@ export async function loadIndexKeys(client: PublicClient, protocol: DeployedProt
         kind: keyKindOf(label),
         latest,
         periodEnd: latest ? periodBounds(latest.period, len).end : null,
+        official,
         publishedCount,
         provisional: toStats(current, stats),
         lastPrint: BigInt(lastAt) > 0n ? { price: BigInt(lastPrice), timestamp: BigInt(lastAt) } : null,
@@ -287,6 +291,8 @@ export interface KeyDetail {
   /** The official value and the period it comes from (0 before the first sufficient period). */
   readonly officialValue: bigint;
   readonly officialPeriod: bigint;
+  /** The same with the published point of the official period; null before the first sufficient period. */
+  readonly official: OfficialValue | null;
   readonly provisional: ProvisionalStats;
   /** Prints excluded from the key, newest first. */
   readonly excluded: readonly ExcludedPrint[];
@@ -317,7 +323,7 @@ export async function readFeed(client: PublicClient, address: Address): Promise<
 }
 
 /** One key by label: up to `historyLength` published points, the running period, exclusions and its feed. */
-export async function loadKeyDetail(client: PublicClient, protocol: DeployedProtocol, label: string, historyLength = 48): Promise<KeyDetail> {
+export async function loadKeyDetail(client: PublicClient, protocol: DeployedProtocol, label: string, historyLength = 168): Promise<KeyDetail> {
   const index = protocol.addresses.index;
   const head = await readHead(client);
   const [keys, periodLength, currentPeriod] = await Promise.all([
@@ -352,6 +358,7 @@ export async function loadKeyDetail(client: PublicClient, protocol: DeployedProt
   const history = await Promise.all(
     recent.map(async (p) => toPoint(await client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'pointAt', args: [key, p] }))),
   );
+  const official = await readOfficial(client, index, key, info, history);
   const own = logs.filter((l) => String(l.args['key']).toLowerCase() === key.toLowerCase());
   const times = await blockTimestamps(client as never, protocol.chainId, own.map((l) => l.blockNumber));
   const excluded = own
@@ -379,6 +386,7 @@ export async function loadKeyDetail(client: PublicClient, protocol: DeployedProt
     publishedCount: Number(info.publishedCount),
     officialValue: BigInt(info.officialValue),
     officialPeriod: BigInt(info.officialPeriod),
+    official,
     provisional: toStats(current, stats),
     excluded,
     feed,

@@ -379,12 +379,27 @@ export const OVERVIEW_KEYS: readonly IndexKeySpec[] = [
   { label: 'SLICE.PTU.AZURE-OPENAI', key: sliceIndexKey(instrumentId('PTU.AZURE-OPENAI')), kind: 'slice' },
 ];
 
+/**
+ * A key's official value: the value of its last sufficient period (or of an outlier hold the
+ * administrator released), with the published point of that period, whose n, pairs and volume are
+ * the data behind the value. Later insufficient periods carry this value forward.
+ */
+export interface OfficialValue {
+  readonly value: bigint;
+  readonly period: bigint;
+  readonly point: IndexPointData;
+}
+
 export interface IndexTile {
   readonly spec: IndexKeySpec;
   /** Latest published point, or null when none has been published. */
   readonly latest: IndexPointData | null;
   /** Up to `historyLength` latest periods, oldest first; null where a period was not published. */
   readonly history: readonly (IndexPointData | null)[];
+  /** The official value, or null when no period of the key has been sufficient yet. */
+  readonly official: OfficialValue | null;
+  /** Periods published so far. */
+  readonly publishedCount: number;
 }
 
 export interface IndexSnapshot {
@@ -414,7 +429,24 @@ export const toPoint = (p: {
   volume: BigInt(p.volume),
 });
 
-/** Latest point and recent history of each key in `keys`. */
+/** keyInfo's official value with the point of its period (from `known` when it holds it); null before the first. */
+export async function readOfficial(
+  client: PublicClient,
+  index: Address,
+  key: Hex,
+  info: { readonly officialValue: bigint | number; readonly officialPeriod: bigint | number },
+  known: readonly (IndexPointData | null)[] = [],
+): Promise<OfficialValue | null> {
+  const value = BigInt(info.officialValue);
+  if (value === 0n) return null;
+  const period = BigInt(info.officialPeriod);
+  const point =
+    known.find((p) => p !== null && p.period === period) ??
+    toPoint(await client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'pointAt', args: [key, period] }));
+  return { value, period, point };
+}
+
+/** Latest point, recent history and official value of each key in `keys`. */
 export async function loadIndexTiles(
   client: PublicClient,
   protocol: DeployedProtocol,
@@ -428,8 +460,11 @@ export async function loadIndexTiles(
   ]);
   const tiles = await Promise.all(
     keys.map(async (spec): Promise<IndexTile> => {
-      const periods = await client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'publishedPeriods', args: [spec.key] });
-      if (periods.length === 0) return { spec, latest: null, history: [] };
+      const [periods, info] = await Promise.all([
+        client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'publishedPeriods', args: [spec.key] }),
+        client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'keyInfo', args: [spec.key] }),
+      ]);
+      if (periods.length === 0) return { spec, latest: null, history: [], official: null, publishedCount: 0 };
       const last = BigInt(periods[periods.length - 1]!);
       const first = last - BigInt(historyLength) + 1n;
       const published = new Set(periods.map((p) => BigInt(p)).filter((p) => p >= first));
@@ -441,7 +476,8 @@ export async function loadIndexTiles(
         ),
       );
       const firstPublished = history.findIndex((p) => p !== null);
-      return { spec, latest: history[history.length - 1] ?? null, history: history.slice(firstPublished) };
+      const official = await readOfficial(client, index, spec.key, info, history);
+      return { spec, latest: history[history.length - 1] ?? null, history: history.slice(firstPublished), official, publishedCount: periods.length };
     }),
   );
   return { head, periodLength: BigInt(periodLength), tiles };

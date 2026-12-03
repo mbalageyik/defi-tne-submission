@@ -89,6 +89,7 @@ describe('feed snippet', () => {
     kind: keyKindOf(label),
     latest: value === null ? null : { period: PERIOD, value, vwap: value, publishedAt: START, n: 5, pairs: 3, flags: IndexFlag.SUFFICIENT, volume: 1n },
     periodEnd: null,
+    official: null,
     publishedCount: value === null ? 0 : 1,
     provisional: { period: PERIOD + 1n, n: 0, pairs: 0, volume: 0n, vwap: 0n, flags: 0 },
     lastPrint: null,
@@ -101,6 +102,9 @@ describe('feed snippet', () => {
     assert.equal(snippetRow([row('DGT.G1.EUW.D2', undefined, 1n), empty, valued])?.label, 'DGT.G2.EUW.D2');
     assert.equal(snippetRow([empty, row('DGT.G3.EUW.D1', ADDR.fjord, null)])?.label, 'DGT.G1.USE.D2');
     assert.equal(snippetRow([row('DGT.G1.EUW.D2', undefined, 1n)]), undefined);
+    // An official value counts even when the latest period published none.
+    const carried = { ...row('DGT.G4.EUW.D0', ADDR.kestrel, 0n), official: { value: 620_000n, period: PERIOD - 9n, point: { period: PERIOD - 9n, value: 620_000n, vwap: 620_000n, publishedAt: START, n: 6, pairs: 3, flags: IndexFlag.SUFFICIENT, volume: 1n } } };
+    assert.equal(snippetRow([empty, carried, valued])?.label, 'DGT.G4.EUW.D0');
   });
 
   it('writes a consumer that refuses stale or empty answers, in the unit of the key', () => {
@@ -125,6 +129,7 @@ describe('loadIndexKeys', () => {
 
   it('reads every key with its latest point, the running period, the last print and its feed, grouped by kind', async () => {
     const asked: string[] = [];
+    const pointReads: string[] = [];
     const info = new Map<Hex, number>([
       [G2, 3],
       [G1, 0],
@@ -145,7 +150,19 @@ describe('loadIndexKeys', () => {
           MAX_BUYER_SHARE_BPS: 2_000,
           OUTLIER_BAND_BPS: 2_500,
           label: ([key]: readonly unknown[]) => (key === G2 ? 'DGT.G2.EUW.D2' : key === CUSTOM ? 'GPU.H100' : ''),
-          keyInfo: ([key]: readonly unknown[]) => ({ known: true, firstPeriod: 1n, nextPeriod: PERIOD, publishedCount: BigInt(info.get(key as Hex) ?? 0), officialValue: 0n, officialPeriod: 0n }),
+          keyInfo: ([key]: readonly unknown[]) => ({
+            known: true,
+            firstPeriod: 1n,
+            nextPeriod: PERIOD,
+            publishedCount: BigInt(info.get(key as Hex) ?? 0),
+            // G2's official value is its latest point; PTU's comes from an older period.
+            officialValue: key === G2 ? 2_460_000n : key === PTU ? 640_000n : 0n,
+            officialPeriod: key === G2 ? PERIOD - 1n : key === PTU ? PERIOD - 5n : 0n,
+          }),
+          pointAt: ([key, period]: readonly unknown[]) => {
+            pointReads.push(`${String(key).slice(0, 6)}@${String(period)}`);
+            return key === PTU && period === PERIOD - 5n ? point(PERIOD - 5n, 640_000n) : reverts(`pointAt read for ${String(key)}@${String(period)}`)();
+          },
           periodStats: ([key, period]: readonly unknown[]) => {
             asked.push(`${String(key).slice(0, 6)}@${String(period)}`);
             return key === G2 ? [2, 2, 1_200_000n, 2_450_000n, IndexFlag.LOW_N | IndexFlag.LOW_PAIRS] : [0, 0, 0n, 0n, IndexFlag.NO_TRADES];
@@ -175,6 +192,13 @@ describe('loadIndexKeys', () => {
     assert.equal(v.rows[0]?.feed, undefined);
     // The running period is the contract's current period for every key.
     assert.ok(asked.every((a) => a.endsWith(`@${PERIOD}`)));
+    // The official value comes with the point of its own period: the latest one for G2 (not read again),
+    // an older one for the slice key, none for keys without an official value.
+    assert.deepEqual(
+      v.rows.map((r) => (r.official ? [r.official.value, r.official.period, r.official.point.period] : null)),
+      [null, [2_460_000n, PERIOD - 1n, PERIOD - 1n], [640_000n, PERIOD - 5n, PERIOD - 5n], null],
+    );
+    assert.deepEqual(pointReads, [`${PTU.slice(0, 6)}@${PERIOD - 5n}`]);
   });
 });
 
@@ -208,7 +232,7 @@ describe('loadKeyDetail', () => {
   const periods = [PERIOD - 4n, PERIOD - 3n, PERIOD - 2n, PERIOD - 1n];
   const excluded = (block: bigint, key: Hex, period: bigint) =>
     eventLog(CONTRACTS.ComputePriceIndex, 'PrintExcluded', block, { key, period, price: 1_000_000n, buyer: ADDR.atlas, seller: ADDR.brightwater, reason: stringToHex('RELATED', { size: 32 }) });
-  const script = () =>
+  const script = (officialPeriod = PERIOD - 1n) =>
     scriptedClient({
       head: { number: 30n, timestamp: START + 1_800n },
       names: { Feed: FEED },
@@ -218,7 +242,7 @@ describe('loadKeyDetail', () => {
           periodLength: 3_600n,
           currentPeriod: PERIOD,
           label: ([key]: readonly unknown[]) => (key === CUSTOM ? 'GPU.H100' : ''),
-          keyInfo: { known: true, firstPeriod: PERIOD - 4n, nextPeriod: PERIOD, publishedCount: 4n, officialValue: 2_460_000n, officialPeriod: PERIOD - 1n },
+          keyInfo: { known: true, firstPeriod: PERIOD - 4n, nextPeriod: PERIOD, publishedCount: 4n, officialValue: 2_460_000n, officialPeriod },
           publishedPeriods: periods,
           periodStats: [1, 1, 600_000n, 2_500_000n, IndexFlag.LOW_N],
           pointAt: ([, period]: readonly unknown[]) => point(period as bigint, period === PERIOD - 2n ? 0n : 2_460_000n, period === PERIOD - 2n ? IndexFlag.NO_TRADES : IndexFlag.SUFFICIENT),
@@ -252,6 +276,19 @@ describe('loadKeyDetail', () => {
       ],
     );
     assert.deepEqual(d.feed?.latest, { roundId: PERIOD - 1n, answer: 2_460_000n, updatedAt: START });
+    // The official value with its own period's point, taken from the history already read.
+    assert.deepEqual([d.official?.value, d.official?.period, d.official?.point.period, d.official?.point.n], [2_460_000n, PERIOD - 1n, PERIOD - 1n, 6]);
+  });
+
+  it('reads the official period on its own when it is older than the history window', async () => {
+    const { client, calls } = script(PERIOD - 4n);
+    const d = await loadKeyDetail(client, P, 'DGT.G2.EUW.D2', 2);
+    assert.deepEqual(
+      d.history.map((p) => p.period),
+      [PERIOD - 2n, PERIOD - 1n],
+    );
+    assert.deepEqual([d.official?.period, d.official?.point.period], [PERIOD - 4n, PERIOD - 4n]);
+    assert.equal(calls.filter((c) => c === 'ComputePriceIndex.pointAt').length, 3);
   });
 
   it("finds a key outside the DGT and slice families by the contract's label", async () => {
