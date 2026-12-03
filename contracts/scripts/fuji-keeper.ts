@@ -6,8 +6,9 @@
  *     l1 deployments also broadcast the newest points to the C-Chain mirror (the ICM relayer delivers).
  *  2. reports: a seller of an ended series without an on-chain report gets one when the gateway
  *     (GATEWAY_URL) holds its delivery evidence and enough attestor signatures, counting ATTESTOR_KEY's.
- *     The keeper checks the evidence bytes against the report and the chain before it co-signs, and it
- *     never signs a window nobody measured: those sellers settle by the report grace.
+ *     The keeper checks the evidence bytes against the report and the chain before it co-signs, including
+ *     that the spot follows the attestor rule (SPEC §5.1: an index value of the key, else the seller's
+ *     VWAP), and it never signs a window nobody measured: those sellers settle by the report grace.
  *  3. settlement: through SettlementKeeper, sellers with a report at once and the others once the report
  *     grace is over (as full delivery, recorded as settled without a report).
  *  4. listing: the next KEEPER_HOURS_AHEAD hourly series and tomorrow's daily series of every DGT key the
@@ -51,6 +52,7 @@ import {
   recoverDeliveryReportSigner,
   seriesTicker,
   signDeliveryReport,
+  vwap,
   type DeliveryReport,
   type Deployment,
   type SignerSignature,
@@ -64,6 +66,8 @@ const REPORT_SCAN = 500n;
 /** Series read per round trip while scanning (the HTTP transport batches concurrent calls). */
 const SCAN_CHUNK = 100n;
 const FETCH_TIMEOUT_MS = 15_000;
+/** A spot taken from the index must be the value of one of the key's newest this many published points. */
+const SPOT_LOOKBACK_PERIODS = 48n;
 /** Below this native balance the keeper warns that it needs a top-up. */
 const LOW_BALANCE = parseEther('0.2');
 /** Gas one activity run uses at most with the defaults (four keys, measured on a local chain, with headroom). */
@@ -158,7 +162,7 @@ interface GatewayEvidence {
   readonly position?: { readonly lots?: unknown };
   readonly deliveredBps?: unknown;
   readonly servedDTok?: unknown;
-  readonly spot?: { readonly price?: unknown };
+  readonly spot?: { readonly price?: unknown; readonly source?: unknown };
 }
 
 const sameAddress = (a: unknown, b: Address): boolean => typeof a === 'string' && isAddress(a, { strict: false }) && getAddress(a) === b;
@@ -181,8 +185,9 @@ function parseJson<T>(bytes: Uint8Array, what: string): T {
 /**
  * The gateway's report for (seriesId, seller), verified: the evidence bundle hashes to the report's
  * evidenceHash, evidence and report agree on deliveredBps, servedDTok and the spot price, and both name
- * this chain, this oracle, this series (and its end) and the seller's on-chain position. Only signatures
- * of active oracle attestors over exactly this report are kept. When nothing is usable, the result is the reason.
+ * this chain, this oracle, this series (and its end) and the seller's on-chain position; the spot follows
+ * the attestor rule (spotFollowsRule). Only signatures of active oracle attestors over exactly this report
+ * are kept. When nothing is usable, the result is the reason.
  */
 export async function verifiedGatewayReport(p: Protocol, gatewayUrl: string, seriesId: bigint, seller: Address): Promise<VerifiedReport | string> {
   const base = gatewayUrl.replace(/\/+$/, '');
@@ -217,6 +222,8 @@ export async function verifiedGatewayReport(p: Protocol, gatewayUrl: string, ser
     e.servedDTok === r.servedDTok &&
     e.spot?.price === r.spotPrice;
   if (!agrees) return 'the evidence bundle does not match the report or the chain';
+  const spotProblem = await spotFollowsRule(p, series, position, BigInt(r.spotPrice), e.spot?.source);
+  if (spotProblem !== undefined) return spotProblem;
 
   const report: DeliveryReport = {
     seriesId,
@@ -238,6 +245,37 @@ export async function verifiedGatewayReport(p: Protocol, gatewayUrl: string, ser
     signatures.push({ signer, signature: s.signature as Hex });
   }
   return { report, signatures };
+}
+
+/**
+ * Whether a report's spot follows the attestor rule (SPEC §5.1, review S1): the key's index value, else the
+ * seller's own VWAP; a single print never sets it. An index spot must be the value of one of the key's
+ * newest SPOT_LOOKBACK_PERIODS published points (the gateway read `latest(key)` after the series ended), a
+ * VWAP spot the seller's position VWAP. The chain cannot tell whether the key had an index value at the
+ * moment the gateway priced the report, so a VWAP spot is not tested against that. Undefined when it holds,
+ * else the reason.
+ */
+export async function spotFollowsRule(
+  p: Protocol,
+  series: { readonly indexKey: Hex; readonly lotDTok: bigint },
+  position: { readonly notional: bigint; readonly lots: bigint },
+  spot: bigint,
+  source: unknown,
+): Promise<string | undefined> {
+  if (source === 'sellerVwap') {
+    return spot === vwap(position.notional, BigInt(position.lots), series.lotDTok) ? undefined : "the report's spot is not the seller's VWAP";
+  }
+  if (source !== 'index') return "the report's spot is neither an index value nor the seller's VWAP";
+  const index = p.read('ComputePriceIndex');
+  const info = await index.read.keyInfo([series.indexKey]);
+  const next = BigInt(info.firstPeriod) + BigInt(info.publishedCount);
+  const first = next - BigInt(info.firstPeriod) > SPOT_LOOKBACK_PERIODS ? next - SPOT_LOOKBACK_PERIODS : BigInt(info.firstPeriod);
+  if (info.publishedCount > 0n) {
+    const periods = Array.from({ length: Number(next - first) }, (_, i) => first + BigInt(i));
+    const points = await Promise.all(periods.map((period) => index.read.pointAt([series.indexKey, period])));
+    if (spot > 0n && points.some((pt) => BigInt(pt.value) === spot)) return undefined;
+  }
+  return "the report's spot is not a recent index value of the key";
 }
 
 /** Series ids in [from, to] with their terms, read SCAN_CHUNK at a time. */

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { network } from 'hardhat';
 import { getAddress, parseEventLogs, sha256, stringToBytes, zeroHash, type Address, type LocalAccount } from 'viem';
 import { configFromEnv } from '../scripts/deploy.js';
-import { ACTIVITY_GAS_PER_RUN, runKeeper, verifiedGatewayReport } from '../scripts/fuji-keeper.js';
+import { ACTIVITY_GAS_PER_RUN, runKeeper, spotFollowsRule, verifiedGatewayReport } from '../scripts/fuji-keeper.js';
 import { IDX, demoAccounts } from '../scripts/lib/accounts.js';
 import { ACTIVITY_MARKETS } from '../scripts/lib/activity.js';
 import { FUJI_ACTIVITY_DEFAULTS, MarketActivity, SIM_ACTIVITY_DEFAULTS } from '../scripts/lib/activityRunner.js';
@@ -145,8 +145,11 @@ async function trade(p: Protocol, seriesId: bigint, seller: LocalAccount, taker:
   return askId;
 }
 
-/** An evidence bundle in the gateway's format (services/gateway attestor), as canonical JSON. */
-async function gatewayEvidence(p: Protocol, seriesId: bigint, seller: Address, deliveredBps: number, spot: bigint): Promise<string> {
+/**
+ * An evidence bundle in the gateway's format (services/gateway attestor), as canonical JSON. The spot's source
+ * is the seller's VWAP by default: the keys of these fixtures have no index value.
+ */
+async function gatewayEvidence(p: Protocol, seriesId: bigint, seller: Address, deliveredBps: number, spot: bigint, source = 'sellerVwap'): Promise<string> {
   const series = await p.read('CapacityToken').read.getSeries([seriesId]);
   const position = await p.read('CapacityExchange').read.positionOf([seriesId, seller]);
   const contracted = position.lots * series.lotDTok;
@@ -161,7 +164,7 @@ async function gatewayEvidence(p: Protocol, seriesId: bigint, seller: Address, d
     contractedDTok: contracted.toString(),
     deliveredBps,
     servedDTok: ((contracted * BigInt(deliveredBps)) / 10_000n).toString(),
-    spot: { price: spot.toString(), source: 'index' },
+    spot: { price: spot.toString(), source },
   });
 }
 
@@ -558,6 +561,15 @@ describe('fuji-keeper passes', async () => {
       await check(wrongLots, await state({}, attestor, { ...report, evidenceHash: evidenceHash(wrongLots) })),
       'the evidence bundle does not match the report or the chain',
     );
+    // the spot follows the attestor rule: the key's index value, else the seller's VWAP, never anything else
+    for (const [spot, source, reason] of [
+      [2_450_000n, 'index', "the report's spot is not a recent index value of the key"],
+      [2_500_000n, 'sellerVwap', "the report's spot is not the seller's VWAP"],
+      [2_450_000n, 'lastPrint', "the report's spot is neither an index value nor the seller's VWAP"],
+    ] as const) {
+      const other = await gatewayEvidence(p, seriesId, seller, 9_500, spot, source);
+      assert.equal(await check(other, await state({}, attestor, reportFromEvidence(other))), reason, `${source} at ${spot}`);
+    }
     // a signature by a key that is not an oracle attestor is dropped
     const unsigned = await check(text, await state({}, ops));
     assert.ok(typeof unsigned !== 'string');
@@ -751,6 +763,18 @@ describe('seed (SPEC §9) on a fresh deployment', async () => {
     assert.equal(lisbon.imbalance, 71_280_000n);
     assert.ok(lisbon.collateralSlashed < PROVIDERS.find((x) => x.index === IDX.lisbon)!.collateral);
     for (const r of COMPLETED_SERIES.redeemers) assert.equal(await token.read.balanceOf([devAccount(r).address, completed]), 0n, `#${r} redeemed`);
+  });
+
+  it('the Fuji keeper co-signs a seeded key only at one of its recent index values', async () => {
+    const m = HISTORY_MARKETS[1]!;
+    const latest = (await p.read('ComputePriceIndex').read.latest([m.key])).value;
+    const series = { indexKey: m.key, lotDTok: 600_000n };
+    const position = { notional: 14_700_000n, lots: 10n }; // $2.45 VWAP
+    assert.ok(latest > 0n);
+    assert.equal(await spotFollowsRule(p, series, position, latest, 'index'), undefined);
+    assert.equal(await spotFollowsRule(p, series, position, 3_310_500n, 'index'), undefined, 'the released jump is a published value');
+    assert.equal(await spotFollowsRule(p, series, position, latest + 1n, 'index'), "the report's spot is not a recent index value of the key");
+    assert.equal(await spotFollowsRule(p, series, position, 2_450_000n, 'sellerVwap'), undefined);
   });
 
   it('refuses to seed the same deployment twice', async () => {
