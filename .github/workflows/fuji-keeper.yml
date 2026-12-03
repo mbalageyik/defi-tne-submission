@@ -9,12 +9,13 @@ name: Fuji keeper
 # Twice an hour (:07 and :37): GitHub delays or drops scheduled runs under load, and every index period
 # (1 h) needs one run while it is open. The second run of a period finds it SUFFICIENT and sends nothing.
 #
-# Expected cost (activity on, defaults: four keys, one lot per trade): about 12.5 million gas per index
-# period, measured on a local chain (22 trades, about 45 transactions), plus about 2 million gas for
-# publishing, settlement and listing. Per day, about 350 million gas:
-#   at  1 nAVAX per gas ≈ 0.35 AVAX a day
-#   at  5 nAVAX per gas ≈ 1.75 AVAX a day
-#   at 25 nAVAX per gas ≈ 8.75 AVAX a day
+# Expected cost (activity on, defaults: four keys, one lot per trade), measured over six hourly runs on a
+# local chain: about 12.5 million gas per index period for the activity (22 trades, 41-54 transactions)
+# and about 3 million for publishing, listing and settling the positions it creates: about 15.5 million
+# gas per period, 370 million a day:
+#   at  1 nAVAX per gas ≈ 0.37 AVAX a day
+#   at  5 nAVAX per gas ≈ 1.9 AVAX a day
+#   at 25 nAVAX per gas ≈ 9.3 AVAX a day
 # Each run prints its gas and AVAX. Check the Fuji base fee on the explorer and keep FUJI_DEPLOYER_KEY's
 # wallet funded for a few days at that rate; below FUJI_KEEPER_ACTIVITY_MIN_AVAX (default 0.5 AVAX, and
 # below five runs at the current gas price) the activity step is skipped with a warning and the rest of the

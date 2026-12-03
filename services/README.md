@@ -444,12 +444,13 @@ second run of a period finds it SUFFICIENT and sends nothing.
 | `KEEPER_ACTIVITY_MIN_AVAX` | `0.5` | Below this (and below five runs at the current gas price), the step is skipped with a warning. |
 | `KEEPER_ACTIVITY_SEED` | `tne-fuji` | Seed of the price walk. |
 
-**Cost.** Each run prints its transactions, gas and AVAX. Measured on a local chain with the defaults: about
-12.5 million gas per index period (22 trades, about 45 transactions with the asks, top-ups and cleanup of
-stale demo orders), and nothing for the second run of a period. That is about 300 million gas a day: **about
-0.3 AVAX a day at 1 nAVAX per gas, 1.5 AVAX at 5 nAVAX, 7.5 AVAX at 25 nAVAX**, plus about 50 million gas a
-day for the keeper's own publishing, settlement and listing. Check the current Fuji base fee on the explorer
-and keep the deployer funded for a few days at that rate (the Fuji faucet: https://core.app/tools/testnet-faucet/).
+**Cost.** Each run prints its transactions, gas and AVAX. Measured over six hourly runs on a local chain with
+the defaults: about 12.5 million gas per index period for the activity (22 trades, 41–54 transactions with
+the asks, top-ups and the cleanup of stale demo orders) and about 3 million for the keeper's own publishing,
+listing and settlement of the positions it creates; the second run of a period costs nothing. In all about
+15.5 million gas per period, 370 million a day: **about 0.37 AVAX a day at 1 nAVAX per gas, 1.9 AVAX at
+5 nAVAX, 9.3 AVAX at 25 nAVAX**. Check the current Fuji base fee on the explorer and keep the deployer funded
+for a few days at that rate (the Fuji faucet: https://core.app/tools/testnet-faucet/).
 
 ---
 
