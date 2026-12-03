@@ -20,11 +20,26 @@ export interface Backend {
   chat(request: NodeJobRequest, onDelta: (text: string) => void, signal: AbortSignal): Promise<ChatResult>;
 }
 
+/** HTTP statuses by which a backend refuses the request itself (malformed, too large, beyond its context). */
+const REJECTING_STATUSES: ReadonlySet<number> = new Set([400, 413, 422]);
+
 /** A backend could not serve the request (unreachable, HTTP error, model missing, …). */
 export class BackendError extends Error {
-  constructor(message: string) {
+  /** HTTP status of the backend's answer, when it answered with an error. */
+  readonly status: number | undefined;
+
+  constructor(message: string, status?: number) {
     super(message);
     this.name = 'BackendError';
+    this.status = status;
+  }
+
+  /**
+   * True when the backend refused the request itself (HTTP 400, 413 or 422). The gateway does not
+   * count such a refusal against the seller unless another seller served the same request.
+   */
+  get rejected(): boolean {
+    return this.status !== undefined && REJECTING_STATUSES.has(this.status);
   }
 }
 

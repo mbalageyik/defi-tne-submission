@@ -1,8 +1,9 @@
 /**
  * The node agent's gateway connection (SPEC §5.1/§5.2): logs in with the provider key (personal_sign
- * of the login message for the gateway's nonce), answers jobs and probes alike by streaming chunks
- * from the backend, and reconnects with exponential backoff (1 s doubling to 30 s, ±20% jitter) after
- * any disconnect. A silent connection is dropped after the heartbeat timeout.
+ * of the login message for the gateway's nonce), answers every job (availability probes are ordinary
+ * jobs) by streaming chunks from the backend, and reconnects with exponential backoff (1 s doubling
+ * to 30 s, ±20% jitter) after any disconnect. A silent connection is dropped after the heartbeat
+ * timeout. A job the backend refused (HTTP 400, 413 or 422) is reported with reason `rejected`.
  */
 import { WebSocket, type RawData } from 'ws';
 import {
@@ -23,7 +24,7 @@ import {
 } from '@tne/sdk';
 import type { LocalAccount } from 'viem';
 import { errorMessage, type Logger } from '../../shared/log.js';
-import type { Backend } from './backends/types.js';
+import { BackendError, type Backend } from './backends/types.js';
 
 export interface NodeClientOptions {
   /** Gateway WebSocket URL; `/v1/nodes/connect` is appended when the URL has no path. */
@@ -326,8 +327,9 @@ export class NodeClient {
       if (controller.signal.aborted) return;
       this.jobsFailed++;
       const message = errorMessage(error).slice(0, 500);
-      this.o.logger.warn(job.probe ? 'probe failed' : 'job failed', { jobId: job.jobId, model: job.request.model, error: message });
-      this.send(ws, { type: 'error', jobId: job.jobId, message });
+      const rejected = error instanceof BackendError && error.rejected;
+      this.o.logger.warn(rejected ? 'job refused by the backend' : 'job failed', { jobId: job.jobId, model: job.request.model, error: message });
+      this.send(ws, { type: 'error', jobId: job.jobId, message, ...(rejected ? { reason: 'rejected' as const } : {}) });
     } finally {
       this.jobs.delete(job.jobId);
     }

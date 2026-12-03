@@ -11,10 +11,10 @@ import { Authenticator } from '../src/auth.js';
 import { readGatewayEnv } from '../src/config.js';
 import { DeliveryLedger, computeDelivery, formatScaledDTok, type ProbeRecord, type UsageReceipt } from '../src/delivery.js';
 import { Market, phaseOf } from '../src/market.js';
-import { Meter, TokenBucket, dTokOfUsage, estimateRequest, formatScaled, ratePerMinuteScaled } from '../src/metering.js';
+import { Meter, TokenBucket, boundUsage, dTokOfUsage, estimateRequest, formatScaled, ratePerMinuteScaled, tokenAllowance, tokenCeiling, usageLimits } from '../src/metering.js';
 import { measureTokPerSec, type JobOutcome, type NodeSession } from '../src/nodes.js';
 import { OpenAIError, parseChatRequest, toNodeJob } from '../src/openai.js';
-import { probeSpeed } from '../src/probes.js';
+import { judgeProbe, probeRequest } from '../src/probes.js';
 import { NodeRegistry, Router, normalizeModelId } from '../src/router.js';
 import { DataStore, instanceId } from '../src/storage.js';
 import { FakeChain, T0 } from './helpers.js';
@@ -177,9 +177,40 @@ describe('metering', () => {
   test('request estimates: prompt by length, output by max_tokens (512 when unset)', () => {
     const request = parseChatRequest({ messages: [{ role: 'user', content: 'Count the lots.' }], max_tokens: 4 });
     // 3 + (⌈15/4⌉ + 4) = 11 prompt tokens
-    assert.deepEqual(estimateRequest(request, 2), { inputScaled: S(11n), totalScaled: S(11n + 20n) });
+    const e = estimateRequest(request, 2);
+    assert.deepEqual([e.inputScaled, e.totalScaled, e.promptTokens], [S(11n), S(11n + 20n), 11]);
+    // bounds of what a node may report: 15 bytes + 16 per message + 512 per request; billed at ⌈15/2⌉ + 16 + 512
+    assert.deepEqual(e.limits, { promptCeiling: 543, promptAllowance: 536, maxTokens: 4, outputSlack: 16 });
     const open = parseChatRequest({ messages: [{ role: 'user', content: 'Count the lots.' }] });
     assert.equal(estimateRequest(open, 2).totalScaled, S(11n + 512n * 5n));
+  });
+
+  test('usage a node reports is billed at most at what the gateway observed; impossible reports are flagged', () => {
+    const limits = usageLimits([{ role: 'user', content: 'Count the lots.' }], 8, ['STOP']);
+    assert.equal(limits.outputSlack, 16 + 4);
+    // honest: unchanged
+    assert.deepEqual(boundUsage({ prompt_tokens: 11, completion_tokens: 8 }, 'one two three four five six seven eight', limits), {
+      usage: { prompt_tokens: 11, completion_tokens: 8 },
+      capped: false,
+    });
+    // more prompt tokens than the prompt can hold: impossible
+    const lie = boundUsage({ prompt_tokens: Number.MAX_SAFE_INTEGER, completion_tokens: 1 }, 'x', limits);
+    assert.match(lie.violation ?? '', /prompt_tokens .* exceed the 543 tokens the prompt can hold/);
+    assert.equal(lie.usage.prompt_tokens, limits.promptAllowance);
+    // more completion tokens than max_tokens: impossible; billed at most max_tokens
+    const long = boundUsage({ prompt_tokens: 11, completion_tokens: 100 }, 'a'.repeat(400), limits);
+    assert.match(long.violation ?? '', /exceed max_tokens 8/);
+    assert.equal(long.usage.completion_tokens, 8);
+    // more visible tokens than the streamed text holds: billed at what it holds (⌈3/2⌉ + slack)
+    const padded = boundUsage({ prompt_tokens: 11, completion_tokens: 8 }, 'abc', usageLimits([{ role: 'user', content: 'x' }]));
+    assert.deepEqual([padded.usage.completion_tokens, padded.capped, padded.violation], [8, false, undefined]);
+    const inflated = boundUsage({ prompt_tokens: 11, completion_tokens: 900 }, 'abc', usageLimits([{ role: 'user', content: 'x' }]));
+    assert.deepEqual([inflated.usage.completion_tokens, inflated.capped], [2 + 16, true]);
+    // reasoning reported apart from visible output is kept (normalization caps it at ρ × visible)
+    const reasoning = boundUsage({ prompt_tokens: 11, completion_tokens: 40, reasoning_tokens: 32 }, 'eight visible tokens here, honestly', usageLimits([{ role: 'user', content: 'x' }], 64));
+    assert.deepEqual(reasoning.usage, { prompt_tokens: 11, completion_tokens: 40, reasoning_tokens: 32 });
+    // non-ASCII text: a token per byte at most
+    assert.deepEqual([tokenCeiling('日本'), tokenAllowance('日本'), tokenAllowance('abcd')], [6, 6, 2]);
   });
 
   test('formats scaled amounts exactly', () => {
@@ -388,13 +419,25 @@ describe('spot price, probe speed and phases', () => {
     assert.deepEqual(chooseSpot({ indexValue: 0n }, position, LOT), { price: vwap(3_000_000n, 3n, LOT), source: 'sellerVwap' });
   });
 
-  test('probe speed: measured, or the mock backend’s report when trusted', () => {
-    const outcome = { measuredTokPerSec: 20, metrics: { tokPerSec: 500 } } as unknown as JobOutcome;
+  test('probe speed: measured over the streamed generation, or the mock backend’s report when trusted', () => {
+    const request = probeRequest('m', (min) => min); // 64 tokens
+    const text = 'one hundred, '.repeat(40); // 520 ASCII characters: room for 260 tokens
+    const outcome = (o: Partial<JobOutcome>): JobOutcome =>
+      ({ content: text, usage: { prompt_tokens: 20, completion_tokens: 64 }, finishReason: 'length', metrics: { tokPerSec: 500 }, ttftMs: 200, durationMs: 1_200, chunks: 64, measuredTokPerSec: 64, ...o }) as JobOutcome;
     const mock = session(devAccount(4).address, ['m']);
     const real = session(devAccount(4).address, ['m'], { backend: 'ollama' });
-    assert.equal(probeSpeed(mock, outcome, true), 500);
-    assert.equal(probeSpeed(mock, outcome, false), 20);
-    assert.equal(probeSpeed(real, outcome, true), 20);
+    assert.deepEqual(judgeProbe(mock, outcome({}), request, true), { completed: true, tokPerSec: 500, error: null });
+    assert.deepEqual(judgeProbe(mock, outcome({}), request, false), { completed: true, tokPerSec: 64, error: null });
+    assert.deepEqual(judgeProbe(real, outcome({}), request, true), { completed: true, tokPerSec: 64, error: null });
+    // the node's token count is capped by the streamed text and max_tokens
+    assert.equal(judgeProbe(real, outcome({ content: 'one, two', usage: { prompt_tokens: 20, completion_tokens: 64 } }), request, false).error, 'too little output to time (20 tokens; at least 32)');
+    assert.match(judgeProbe(real, outcome({ usage: { prompt_tokens: 20, completion_tokens: 1_000_000 } }), request, false).error ?? '', /exceed max_tokens 64/);
+    assert.match(judgeProbe(real, outcome({ chunks: 1 }), request, false).error ?? '', /not streamed/);
+    assert.equal(judgeProbe(real, outcome({ usage: { prompt_tokens: 20, completion_tokens: 0 } }), request, false).completed, false);
+    // probes are unpredictable counting tasks of 64–96 tokens
+    const a = probeRequest('m');
+    assert.ok(a.max_tokens! >= 64 && a.max_tokens! <= 96);
+    assert.match(a.messages[0]!.content, /^Write out every whole number from \d+ to \d+ in words/);
     // generation phase when it lasted 100 ms or more, else the whole job
     assert.equal(measureTokPerSec(100, 200, 1_200), 100);
     assert.equal(measureTokPerSec(10, 50, 100), 100);

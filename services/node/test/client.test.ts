@@ -6,6 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { NODE_PROTOCOL_VERSION, NodeCloseCode, devAccount, verifyNodeLogin, type NodeToGatewayMessage } from '@tne/sdk';
 import { silentLogger } from '../../shared/log.js';
 import { MockBackend } from '../src/backends/mock.js';
+import { BackendError, type Backend } from '../src/backends/types.js';
 import { NodeClient, backoffDelay, gatewayUrl } from '../src/client.js';
 
 const PROVIDER = devAccount(4);
@@ -79,7 +80,7 @@ describe('node client', () => {
     await new Promise<void>((resolve) => wss.close(() => resolve()));
   });
 
-  const client = (extra: Partial<ConstructorParameters<typeof NodeClient>[0]> = {}, backend = new MockBackend({ tokPerSec: 5_000, ttftMs: 1 })): NodeClient => {
+  const client = (extra: Partial<ConstructorParameters<typeof NodeClient>[0]> = {}, backend: Backend = new MockBackend({ tokPerSec: 5_000, ttftMs: 1 })): NodeClient => {
     const c = new NodeClient({
       url,
       account: PROVIDER,
@@ -140,6 +141,34 @@ describe('node client', () => {
     await c.stop();
     assert.equal((await peer.closed).code, 1000);
     assert.equal(c.state, 'stopped');
+  });
+
+  test('a request the backend refuses (HTTP 400) is reported as rejected; other failures are not', async () => {
+    let status = 400;
+    const refusing: Backend = {
+      name: 'openai',
+      listModels: async () => [{ id: 'mock-1', digest: null }],
+      chat: async () => {
+        throw new BackendError(`HTTP ${status}: no`, status);
+      },
+    };
+    const arrival = nextPeer();
+    const c = client({}, refusing);
+    c.start();
+    const peer = await arrival;
+    await peer.login();
+    await c.ready(2_000);
+    peer.send({ type: 'job', jobId: 'job_400', request: { model: 'mock-1', messages: [{ role: 'user', content: 'hi' }], max_tokens: 5 } });
+    const refused = await peer.next('error', (m) => m.jobId === 'job_400');
+    assert.equal(refused.reason, 'rejected');
+    status = 503;
+    peer.send({ type: 'job', jobId: 'job_503', request: { model: 'mock-1', messages: [{ role: 'user', content: 'hi' }], max_tokens: 5 } });
+    const failed = await peer.next('error', (m) => m.jobId === 'job_503');
+    assert.equal(failed.reason, undefined);
+    assert.equal(new BackendError('x', 422).rejected, true);
+    assert.equal(new BackendError('x', 429).rejected, false);
+    assert.equal(new BackendError('x').rejected, false);
+    await c.stop();
   });
 
   test('a cancelled job sends nothing more', async () => {

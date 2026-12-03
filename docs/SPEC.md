@@ -228,21 +228,34 @@ tneL1Local 202612), `dgt.ts` (constants, ticker/labels, lot math mirroring DGT.s
   where the key = `tne_` + base64url(JSON `{v:1,buyer,exp,nonce}`) + `.` + signature (EIP-191 personal_sign
   of the canonical message built by `@tne/sdk/apiKey`). Gateway verifies the signature and that the buyer
   holds units of a series whose window is active (header `X-TNE-Series` selects one; else the largest
-  balance). Rate limit: token bucket of `lots × 10,000` dTok per minute per (buyer, series). Routes to a
-  connected seller of that series (weighted by lots, filtered by requested model unless `model` is `auto`).
-  Response = OpenAI shape + `tne: {seriesId, provider, dTok, receiptId}`. Every request writes a usage
-  receipt (JSONL under `.tne/gateway/receipts/`).
+  balance; the balance of the series drawn on is read afresh per request). Rate limit: token bucket of
+  `lots × 10,000` dTok per minute per (buyer, series); admission reserves the request's estimate (prompt +
+  max_tokens × R_out, the check asking for at most one minute of the bucket), so a buyer's requests in
+  flight stay within its entitlement. Refused before routing: a job larger than a node frame (413) and a
+  request whose prompt + max_tokens exceed the grade's context at par (400 `context_length_exceeded`).
+  Routes to a connected seller of that series (weighted by lots, filtered by requested model unless
+  `model` is `auto`). Response = OpenAI shape + `tne: {seriesId, provider, dTok, receiptId}`. Every request
+  writes a usage receipt (JSONL under `.tne/gateway/receipts/`). Usage is the node's report bounded by what
+  the gateway observed: prompt tokens by the prompt text, completion tokens by max_tokens and the streamed
+  text; a report no honest backend can produce is a protocol failure of the seller.
 - `GET /v1/usage` (buyer, authed) · `GET /v1/providers` (connected nodes + measured tok/s, availability,
   probes) · `GET /v1/series/:id/delivery` (per-seller contracted dTok, availability, traffic shortfall,
   provisional deliveredBps) · `GET /v1/evidence/:seriesId/:seller`.
 - Node WebSocket `GET /v1/nodes/connect`: `challenge{nonce}` → `hello{provider, signature, models[{id,
   digest}], backend, version}` (personal_sign of `"Exchange of AI node login\nnonce: <nonce>"`) → `welcome`;
-  `job{jobId, request, probe?}` → `chunk{jobId, delta}`* → `done{jobId, usage{prompt_tokens,
-  completion_tokens, reasoning_tokens?}, finish_reason}` | `error{jobId, message}`; ping/pong.
+  `job{jobId, request}` → `chunk{jobId, delta}`* → `done{jobId, usage{prompt_tokens,
+  completion_tokens, reasoning_tokens?}, finish_reason}` | `error{jobId, message, reason?}` (`reason:
+  "rejected"` when the backend refused the request itself: HTTP 400, 413 or 422); ping/pong.
 - Measurement: probes every `PROBE_INTERVAL` (10 s local, 60 s testnet) per seller with an open position in
-  an active series; a probe passes if it completes and measured tok/s ≥ the grade's speed floor
-  (mock backends report their configured speed). `S_avail = (1 − availability) × contracted`,
-  `S_traffic` = dTok of failed buyer requests routed to the seller (≤ contracted), `S = max`,
+  an active series. A probe is an ordinary job (nothing marks it) with an unpredictable prompt and length;
+  it passes if it completes, was streamed, and its speed, measured by the gateway (visible tokens, capped
+  by what the streamed text can hold, over first chunk → done), meets the grade's speed floor (mock
+  backends report their configured speed, trusted only on local devnets). `S_avail = (1 − availability) ×
+  contracted`, `S_traffic` = dTok of failed buyer requests routed to the seller that the seller caused
+  (≤ contracted): not counted are requests beyond the grade's context at par (by the gateway's upper bound
+  of their tokens), refusals no other seller served, jobs sent while the seller already had a minute of its
+  contracted dTok in flight, and outputs streamed at the speed floor past the job time limit (which fits
+  max_tokens at the floor); each buyer's failures count for at most its entitlement so far. `S = max`,
   `deliveredBps = floor(1e4 × (1 − S / contracted))`.
 - Attestor: after a series ends, for each seller signs the EIP-712 `DeliveryReport` with `ATTESTOR_KEY`
   (spot = index `latest(key).value`, the key's official value, else the seller's own VWAP so the imbalance

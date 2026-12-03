@@ -4,8 +4,16 @@
  * scripted node agents over WebSocket and an in-memory chain, and asserts that it no longer works.
  */
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, test } from 'node:test';
-import { createApiKey, devAccount, vwap } from '@tne/sdk';
+import type { LocalAccount } from 'viem';
+import { WebSocket } from 'ws';
+import { NODE_CONNECT_PATH, createApiKey, devAccount, encodeNodeMessage, nodeLoginMessage, vwap, type NodeJobRequest, type NodeModel } from '@tne/sdk';
+import { silentLogger } from '../../shared/log.js';
+import { OpenAIBackend } from '../../node/src/backends/openai.js';
+import type { Backend, ChatResult } from '../../node/src/backends/types.js';
+import { NodeClient } from '../../node/src/client.js';
 import { chooseSpot, type Evidence } from '../src/attestor.js';
 import type { SpotInputs } from '../src/chain.js';
 import { FakeChain, T0, startHarness, type Harness } from './helpers.js';
@@ -97,5 +105,389 @@ describe('F4: a transferred unit stops entitling its previous holder at once', (
     } finally {
       await h.close();
     }
+  });
+});
+
+// ── helpers for the node-side findings ───────────────────────────────────────────────────────
+
+const HONEST = devAccount(5);
+
+/** A vLLM-like server with a `context`-token window: prompt + max_tokens beyond it is refused with HTTP 400, as vLLM does. */
+async function contextLimitedServer(context: number): Promise<{ readonly url: string; close(): Promise<void> }> {
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c: Buffer) => (raw += c.toString()));
+    req.on('end', () => {
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'list', data: [{ id: 'llama-3-8b' }] }));
+        return;
+      }
+      const body = JSON.parse(raw) as { max_tokens?: number; messages: { content: string }[] };
+      const prompt = body.messages.reduce((n, m) => n + Math.ceil(m.content.length / 4) + 4, 3);
+      const want = prompt + (body.max_tokens ?? 16);
+      if (want > context) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ object: 'error', message: `This model's maximum context length is ${context} tokens. However, you requested ${want} tokens.`, type: 'BadRequestError', code: 400 }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'hello' }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: ' world' }, finish_reason: 'stop' }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: prompt, completion_tokens: 2 } })}\n\n`);
+      res.end('data: [DONE]\n\n');
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => new Promise<void>((r) => server.close(() => r())),
+  };
+}
+
+/** Connects a stock node agent with `backend` and waits for its welcome. */
+async function connectAgent(h: Harness, account: LocalAccount, backend: Backend): Promise<NodeClient> {
+  const client = new NodeClient({ url: h.wsUrl, account, backend, models: await backend.listModels(), version: 'tne-node/test', logger: silentLogger });
+  client.start();
+  await client.ready(5_000);
+  return client;
+}
+
+/** The login signature a node sends for a challenge. */
+async function signLogin(account: LocalAccount, challenge: { nonce: string }): Promise<`0x${string}`> {
+  return account.signMessage({ message: nodeLoginMessage(challenge.nonce) });
+}
+
+interface RogueJob {
+  readonly jobId: string;
+  readonly request: NodeJobRequest;
+  /** The job frame exactly as the gateway sent it. */
+  readonly raw: Record<string, unknown>;
+}
+
+/** A provider node that speaks the protocol directly (a modified agent): `onJob` answers each job. */
+async function rogueNode(
+  h: Harness,
+  account: LocalAccount,
+  models: readonly NodeModel[],
+  onJob: (job: RogueJob, send: (message: object) => void) => Promise<void>,
+): Promise<{ readonly jobs: RogueJob[]; close(): void }> {
+  const ws = new WebSocket(`${h.wsUrl}${NODE_CONNECT_PATH}`);
+  const jobs: RogueJob[] = [];
+  const send = (m: object): void => {
+    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
+  };
+  await new Promise<void>((resolve, reject) => {
+    ws.on('error', reject);
+    ws.on('message', (data) => {
+      const m = JSON.parse(data.toString()) as Record<string, unknown>;
+      if (m['type'] === 'challenge') {
+        void signLogin(account, m as { nonce: string }).then((signature) =>
+          ws.send(encodeNodeMessage({ type: 'hello', provider: account.address, signature, models, backend: 'openai', version: 'rogue' })),
+        );
+      } else if (m['type'] === 'welcome') resolve();
+      else if (m['type'] === 'ping') send({ type: 'pong', t: m['t'] });
+      else if (m['type'] === 'job') {
+        const job: RogueJob = { jobId: m['jobId'] as string, request: m['request'] as NodeJobRequest, raw: m };
+        jobs.push(job);
+        void onJob(job, send);
+      }
+    });
+  });
+  return { jobs, close: () => ws.close() };
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const failedReceipts = (h: Harness, s: bigint, seller: LocalAccount) => h.ledger.receiptsOf(s, seller.address).filter((r) => r.status === 'failed');
+const countedFailures = (h: Harness, s: bigint, seller: LocalAccount) => failedReceipts(h, s, seller).filter((r) => BigInt(r.failedDTokScaled) > 0n);
+
+describe('F2: buyers cannot book a shortfall against a seller that delivered', () => {
+  test('refusals of an out-of-context request are not the seller’s shortfall; the attestor reports full delivery', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0); // G2
+    chain.addPosition(s, SELLER.address, 1n, 1_470_000n);
+    chain.setBalance(BUYER.address, s, 1n);
+    chain.attestors.add(ATTESTOR.address.toLowerCase());
+    const h = await startHarness(chain, { signers: [ATTESTOR] });
+    const server = await contextLimitedServer(8_192);
+    const node = await connectAgent(h, SELLER, new OpenAIBackend({ url: server.url }));
+    try {
+      const key = await keyOf(BUYER);
+      assert.equal((await post(h, key, { model: 'auto', messages: [{ role: 'user', content: 'hi' }], max_tokens: 100 })).status, 200);
+      const statuses = new Set<number>();
+      for (let i = 0; i < 60; i++) {
+        const r = await post(h, key, { model: 'auto', messages: [{ role: 'user', content: 'hi' }], max_tokens: 32_768 });
+        statuses.add(r.status);
+        await r.text();
+      }
+      assert.ok(statuses.has(400), `statuses ${[...statuses].join(',')}`);
+      assert.ok([...statuses].every((st) => st === 400 || st === 429), `statuses ${[...statuses].join(',')}`);
+      const d = h.ledger.delivery(s, SELLER.address, chain.series.get(s)!.lotDTok);
+      assert.equal(d.trafficShortfallDTok, 0n);
+      assert.ok(failedReceipts(h, s, SELLER).length > 0);
+      assert.equal(countedFailures(h, s, SELLER).length, 0);
+      chain.time = chain.series.get(s)!.end + 1n;
+      await h.attestor.tick();
+      assert.equal(chain.reports.get(`${s}:${SELLER.address.toLowerCase()}`)?.report.deliveredBps, 10_000);
+    } finally {
+      await node.stop();
+      await h.close();
+      await server.close();
+    }
+  });
+
+  test('a request beyond the grade’s context at par is refused before it reaches a seller', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0); // G2: 128,000 tokens of context
+    chain.addPosition(s, SELLER.address, 1n);
+    chain.setBalance(BUYER.address, s, 1n);
+    const h = await startHarness(chain);
+    await h.connectNode(SELLER);
+    try {
+      const key = await keyOf(BUYER);
+      const messages = Array.from({ length: 3 }, () => ({ role: 'user', content: 'a'.repeat(200_000) })); // ≈150,000 tokens
+      const r = await post(h, key, { model: 'auto', messages, max_tokens: 100 });
+      assert.equal(r.status, 400);
+      assert.equal(await errorCode(r), 'context_length_exceeded');
+      assert.equal(h.ledger.receiptsOf(s, SELLER.address).length, 0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('a prompt whose job would not fit a node frame gets 413; no node is disconnected and a bystander is served', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0);
+    chain.addPosition(s, SELLER.address, 1n);
+    chain.addPosition(s, HONEST.address, 1n);
+    chain.setBalance(BUYER.address, s, 1n);
+    chain.setBalance(BUYER2.address, s, 1n);
+    const h = await startHarness(chain);
+    await h.connectNode(SELLER, { tokPerSec: 100, ttftMs: 1 });
+    await h.connectNode(HONEST, { tokPerSec: 100, ttftMs: 1 });
+    try {
+      const bystander = post(h, await keyOf(BUYER2), { model: 'auto', messages: [{ role: 'user', content: 'hello' }], max_tokens: 60 }).then(async (r) => {
+        await r.text();
+        return r.status;
+      });
+      await sleep(100);
+      const big = Array.from({ length: 5 }, () => ({ role: 'user', content: 'a'.repeat(250_000) })); // a 1.25 MB job
+      const r = await post(h, await keyOf(BUYER), { model: 'auto', messages: big, max_tokens: 16 });
+      assert.equal(r.status, 413);
+      assert.equal(await errorCode(r), 'request_too_large');
+      assert.equal(await bystander, 200);
+      assert.equal(h.registry.all().length, 2);
+      assert.equal(failedReceipts(h, s, SELLER).length + failedReceipts(h, s, HONEST).length, 0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('one lot cannot queue more than a minute of its entitlement: the rest gets 429, the seller has no failures', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0);
+    chain.addPosition(s, SELLER.address, 1n);
+    chain.setBalance(BUYER.address, s, 1n);
+    const h = await startHarness(chain, { config: { firstTokenTimeoutMs: 1_500 } });
+    await h.connectNode(SELLER, { tokPerSec: 1_000, ttftMs: 1 });
+    try {
+      const key = await keyOf(BUYER);
+      const statuses = await Promise.all(
+        Array.from({ length: 20 }, async () => {
+          const r = await post(h, key, { model: 'auto', messages: [{ role: 'user', content: 'x' }], max_tokens: 1_000 });
+          await r.text();
+          return r.status;
+        }),
+      );
+      assert.ok(statuses.includes(200), `statuses ${statuses.join(',')}`);
+      assert.ok(statuses.filter((st) => st === 429).length >= 18, `statuses ${statuses.join(',')}`);
+      assert.equal(failedReceipts(h, s, SELLER).length, 0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('a long answer at the grade’s speed gets the time it needs instead of a timeout charged to the seller', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0); // G2: 60 tok/s floor
+    chain.addPosition(s, SELLER.address, 1n);
+    chain.setBalance(BUYER.address, s, 1n);
+    const h = await startHarness(chain, { config: { maxJobMs: 300, firstTokenTimeoutMs: 1_500 } });
+    await h.connectNode(SELLER, { tokPerSec: 1_000, ttftMs: 1 });
+    try {
+      const r = await post(h, await keyOf(BUYER), { model: 'auto', messages: [{ role: 'user', content: 'x' }], max_tokens: 600 });
+      assert.equal(r.status, 200);
+      assert.equal(failedReceipts(h, s, SELLER).length, 0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test('failures counted against a seller never exceed what the buyer was entitled to draw so far', async () => {
+    const chain = new FakeChain(); // chain time T0 + 600: 10 minutes into the window
+    const s = chain.addSeries(T0);
+    chain.addPosition(s, SELLER.address, 1n);
+    chain.setBalance(BUYER.address, s, 1n);
+    const h = await startHarness(chain);
+    await h.connectNode(SELLER, { failEvery: 1 });
+    try {
+      const key = await keyOf(BUYER);
+      for (let i = 0; i < 15; i++) {
+        const r = await post(h, key, { model: 'auto', messages: [{ role: 'user', content: 'x' }], max_tokens: 4_000 });
+        assert.equal(r.status, 502);
+        await r.text();
+      }
+      // 1 lot × 10,000 dTok per minute × 10 minutes
+      assert.equal(h.ledger.delivery(s, SELLER.address, chain.series.get(s)!.lotDTok).trafficShortfallDTok, 100_000n);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+describe('F3: the gateway measures what a node delivered instead of believing it', () => {
+  test('a node reporting 2^53−1 prompt tokens gets a failed receipt; the buyer is not locked out and the honest seller serves it', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0);
+    chain.addPosition(s, SELLER.address, 1n);
+    chain.addPosition(s, HONEST.address, 1n);
+    chain.setBalance(BUYER.address, s, 1n);
+    chain.attestors.add(ATTESTOR.address.toLowerCase());
+    const h = await startHarness(chain, { signers: [ATTESTOR], trustMockSpeed: false });
+    const rogue = await rogueNode(h, SELLER, [{ id: 'llama-3-8b', digest: null }], async (job, send) => {
+      send({ type: 'chunk', jobId: job.jobId, delta: 'One two three.' });
+      await sleep(5);
+      send({ type: 'done', jobId: job.jobId, usage: { prompt_tokens: Number.MAX_SAFE_INTEGER, completion_tokens: 1 }, finish_reason: 'stop' });
+    });
+    await h.connectNode(HONEST, { models: ['llama-3-8b'] });
+    try {
+      const key = await keyOf(BUYER);
+      for (let i = 0; i < 4; i++) {
+        const r = await post(h, key, { model: 'auto', messages: [{ role: 'user', content: 'hello' }], max_tokens: 16 });
+        assert.equal(r.status, 200);
+        const body = (await r.json()) as { tne: { provider: string } };
+        assert.equal(body.tne.provider, HONEST.address);
+      }
+      assert.ok(rogue.jobs.length >= 1);
+      assert.ok(countedFailures(h, s, SELLER).length >= 1);
+      const level = Number(h.meter.snapshot(BUYER.address)[0]!.levelDTok);
+      assert.ok(level > 9_000, `bucket level ${level}`);
+      chain.time = chain.series.get(s)!.end + 1n;
+      await h.attestor.tick();
+      assert.ok(chain.reports.get(`${s}:${SELLER.address.toLowerCase()}`)!.report.deliveredBps < 10_000);
+    } finally {
+      rogue.close();
+      await h.close();
+    }
+  });
+
+  test('probes do not believe node-reported token counts: 1,000,000 tokens in 5 ms fail', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0); // G2
+    chain.addPosition(s, SELLER.address, 1n);
+    const h = await startHarness(chain, { trustMockSpeed: false });
+    const rogue = await rogueNode(h, SELLER, [{ id: 'llama-3-8b', digest: null }], async (job, send) => {
+      send({ type: 'chunk', jobId: job.jobId, delta: 'One two three.' });
+      await sleep(5);
+      send({ type: 'done', jobId: job.jobId, usage: { prompt_tokens: 10, completion_tokens: 1_000_000 }, finish_reason: 'stop' });
+    });
+    try {
+      await h.prober.tick();
+      const p = h.ledger.sellerStats(s, SELLER.address).lastProbe;
+      assert.equal(p?.passed, false);
+    } finally {
+      rogue.close();
+      await h.close();
+    }
+  });
+
+  test('a probe answered at once in one chunk (a cached answer) fails even with an honest token count', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0, 4); // G4: 400 tok/s floor
+    chain.addPosition(s, SELLER.address, 1n);
+    const h = await startHarness(chain, { trustMockSpeed: false });
+    const words = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty';
+    const rogue = await rogueNode(h, SELLER, [{ id: 'm', digest: null }], async (job, send) => {
+      send({ type: 'chunk', jobId: job.jobId, delta: `${words} ${words} ${words}` });
+      await sleep(5);
+      send({ type: 'done', jobId: job.jobId, usage: { prompt_tokens: 40, completion_tokens: 60 }, finish_reason: 'stop' });
+    });
+    try {
+      await h.prober.tick();
+      assert.equal(h.ledger.sellerStats(s, SELLER.address).lastProbe?.passed, false);
+    } finally {
+      rogue.close();
+      await h.close();
+    }
+  });
+
+  test('a slow node cannot pass the speed floor by claiming more completion tokens than it streamed', async () => {
+    /** Streams three words over ~600 ms (about 5 tok/s of real output) and reports `claimed` completion tokens. */
+    class SlowBackend implements Backend {
+      readonly name = 'ollama';
+      private readonly claimed: number;
+      constructor(claimed: number) {
+        this.claimed = claimed;
+      }
+      async listModels(): Promise<NodeModel[]> {
+        return [{ id: 'some-model', digest: null }];
+      }
+      async chat(_request: NodeJobRequest, onDelta: (text: string) => void): Promise<ChatResult> {
+        for (const w of ['one ', 'two ', 'three']) {
+          await sleep(200);
+          onDelta(w);
+        }
+        return { usage: { prompt_tokens: 20, completion_tokens: this.claimed }, finishReason: 'stop' };
+      }
+    }
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0, 2); // G2: 60 tok/s floor
+    chain.addPosition(s, SELLER.address, 1n);
+    const h = await startHarness(chain, { trustMockSpeed: false });
+    const node = await connectAgent(h, SELLER, new SlowBackend(100_000));
+    try {
+      await h.prober.tick();
+      assert.equal(h.ledger.sellerStats(s, SELLER.address).lastProbe?.passed, false);
+    } finally {
+      await node.stop();
+      await h.close();
+    }
+  });
+
+  test('probe jobs carry no field that buyer jobs lack', async () => {
+    const chain = new FakeChain();
+    const s = chain.addSeries(T0);
+    chain.addPosition(s, SELLER.address, 1n);
+    chain.setBalance(BUYER.address, s, 1n);
+    const h = await startHarness(chain);
+    const rogue = await rogueNode(h, SELLER, [{ id: 'm', digest: null }], async (job, send) => {
+      for (let i = 0; i < 4; i++) {
+        send({ type: 'chunk', jobId: job.jobId, delta: `word${i} ` });
+        await sleep(2);
+      }
+      send({ type: 'done', jobId: job.jobId, usage: { prompt_tokens: 5, completion_tokens: 4 }, finish_reason: 'stop' });
+    });
+    try {
+      await h.prober.tick();
+      const r = await post(h, await keyOf(BUYER), { model: 'auto', messages: [{ role: 'user', content: 'hi' }], max_tokens: 64 });
+      await r.text();
+      assert.equal(rogue.jobs.length, 2);
+      const [probe, buyer] = rogue.jobs as [RogueJob, RogueJob];
+      assert.deepEqual(Object.keys(probe.raw).sort(), Object.keys(buyer.raw).sort());
+      assert.equal('probe' in probe.raw, false);
+    } finally {
+      rogue.close();
+      await h.close();
+    }
+  });
+
+  test('mock speed reports are trusted by default only on the local Hardhat chain and local multichain devnets', async () => {
+    const config = (await import('../src/config.js')) as Record<string, unknown>;
+    const trust = config['defaultTrustMockSpeed'] as ((chainId: number, mode: string) => boolean) | undefined;
+    assert.equal(typeof trust, 'function');
+    assert.equal(trust!(31337, 'single'), true);
+    assert.equal(trust!(202612, 'multichain-local'), true);
+    assert.equal(trust!(202612, 'l1'), false);
+    assert.equal(trust!(43113, 'single'), false);
   });
 });

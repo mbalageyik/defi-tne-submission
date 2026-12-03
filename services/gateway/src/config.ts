@@ -4,6 +4,7 @@
  * id is known.
  */
 import { join } from 'node:path';
+import { LOCALHOST_CHAIN_ID } from '@tne/sdk';
 import { ConfigError, Env, dataDir } from '../../shared/env.js';
 import { parseLogLevel, type LogLevel } from '../../shared/log.js';
 
@@ -26,7 +27,7 @@ export interface GatewayEnv {
   readonly probeIntervalSeconds: number | undefined;
   /** ATTEST_INTERVAL_SECONDS, default 5. */
   readonly attestIntervalSeconds: number;
-  /** TRUST_MOCK_SPEED; default true on local chains only. */
+  /** TRUST_MOCK_SPEED; default `defaultTrustMockSpeed` (the local Hardhat chain and local multichain devnets). */
   readonly trustMockSpeed: boolean | undefined;
   /** GATEWAY_CORS_ORIGINS, comma-separated; default any origin. */
   readonly corsOrigins: readonly string[];
@@ -64,4 +65,13 @@ export function readGatewayEnv(source: Readonly<Record<string, string | undefine
     dataDir: join(dataDir(source as NodeJS.ProcessEnv, cwd), 'gateway'),
     logLevel,
   };
+}
+
+/**
+ * Default of TRUST_MOCK_SPEED: whether a node that says its backend is `mock` is judged by the speed
+ * it reports. Only on the local Hardhat chain (31337) and on a local multichain devnet: the T&E L1's
+ * chain id 202612 is also the local L1's, and a node on a deployed L1 must not pass probes by saying so.
+ */
+export function defaultTrustMockSpeed(chainId: number, mode: string): boolean {
+  return chainId === LOCALHOST_CHAIN_ID || mode === 'multichain-local';
 }

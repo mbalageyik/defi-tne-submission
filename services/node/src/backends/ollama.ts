@@ -89,7 +89,7 @@ export class OllamaBackend implements Backend {
       if (signal.aborted) throw error;
       throw new BackendError(`cannot reach Ollama at ${this.base}: ${(error as Error).message}`);
     }
-    if (!res.ok || !res.body) throw new BackendError(`Ollama /api/chat: ${await httpErrorMessage(res)}`);
+    if (!res.ok || !res.body) throw new BackendError(`Ollama /api/chat: ${await httpErrorMessage(res)}`, res.ok ? undefined : res.status);
     const decoder = new TextDecoder();
     const reader = res.body.getReader();
     let buffer = '';

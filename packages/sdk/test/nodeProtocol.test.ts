@@ -71,6 +71,12 @@ describe('node protocol', () => {
       jobId: 'j1',
       message: 'boom',
     });
+    assert.deepEqual(parseNodeToGatewayMessage('{"type":"error","jobId":"j1","message":"HTTP 400: too long","reason":"rejected"}'), {
+      type: 'error',
+      jobId: 'j1',
+      message: 'HTTP 400: too long',
+      reason: 'rejected',
+    });
     assert.deepEqual(parseNodeToGatewayMessage('{"type":"ping","t":5}'), { type: 'ping', t: 5 });
   });
 
@@ -81,6 +87,7 @@ describe('node protocol', () => {
       '{"type":"nope"}',
       '{"type":"chunk","jobId":"has space","delta":"x"}',
       '{"type":"chunk","jobId":"j","delta":"x","extra":1}',
+      '{"type":"error","jobId":"j","message":"x","reason":"blame-the-buyer"}',
       '{"type":"done","jobId":"j","usage":{"prompt_tokens":1,"completion_tokens":2,"reasoning_tokens":3},"finish_reason":"stop"}',
       '{"type":"done","jobId":"j","usage":{"prompt_tokens":-1,"completion_tokens":2},"finish_reason":"stop"}',
       '{"type":"hello","provider":"0x1","signature":"0x00","models":[],"backend":"x","version":"1"}',
@@ -97,12 +104,13 @@ describe('node protocol', () => {
         request: { model: 'm', messages: [{ role: 'user', content: 'Hello' }], max_tokens: 16, temperature: 0, stop: ['\n\n'] },
       }),
     );
+    // an earlier gateway's probe flag is accepted and dropped: nothing in a job tells a probe apart
     assert.deepEqual(job, {
       type: 'job',
       jobId: 'job_1',
-      probe: true,
       request: { model: 'm', messages: [{ role: 'user', content: 'Hello' }], max_tokens: 16, temperature: 0, stop: ['\n\n'] },
     });
+    assert.throws(() => parseGatewayToNodeMessage('{"type":"job","jobId":"j","probe":1,"request":{"model":"m","messages":[{"role":"user","content":"x"}]}}'), NodeProtocolError);
     assert.deepEqual(parseGatewayToNodeMessage(`{"type":"challenge","nonce":"${nonce}","protocol":1,"chainId":31337}`), {
       type: 'challenge',
       nonce,

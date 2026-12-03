@@ -26,23 +26,27 @@ import {
   NodeCloseCode,
   ProviderStatus,
   SSE_DONE,
+  encodeNodeMessage,
   encodeSseComment,
   encodeSseEvent,
   formatIsoUtc,
+  gradeSpec,
 } from '@tne/sdk';
 import { getAddress, isAddress, type Address } from 'viem';
 import { errorMessage, type Logger } from '../../shared/log.js';
 import type { Attestor } from './attestor.js';
 import type { Authenticator, Entitlement } from './auth.js';
 import type { ChainView } from './chain.js';
-import { formatScaledDTok, type DeliveryLedger, type UsageReceipt } from './delivery.js';
+import { formatScaledDTok, type DeliveryLedger, type FailureExcuse, type UsageReceipt } from './delivery.js';
 import { phaseOf, type Market, type SellerPosition } from './market.js';
 import {
+  boundUsage,
   dTokOfUsage,
   estimateOutputScaled,
   estimateRequest,
   formatScaled,
   ratePerMinuteScaled,
+  tokenAllowance,
   type Meter,
   type RequestEstimate,
   type Reservation,
@@ -126,6 +130,66 @@ function parseSellerParam(raw: string): Address {
 }
 
 const sse = (data: unknown): string => encodeSseEvent(JSON.stringify(data));
+
+/** A job frame at least as long as any the gateway sends for a request: job id `job_` + 24 hex, a 256-character model id. */
+const FRAME_JOB_ID = `job_${'0'.repeat(24)}`;
+const FRAME_MODEL_ID = 'm'.repeat(256);
+
+/** A request against the terms of its series, decided before it is routed. */
+interface RequestTerms {
+  /** Within the grade's context at par by the gateway's upper bound of its tokens: failures can be the seller's. */
+  readonly atPar: boolean;
+  /** Speed floor of the series grade, tok/s. */
+  readonly floor: number;
+  /** Job deadlines; the time limit fits max_tokens at the speed floor. */
+  readonly timeouts: { readonly firstTokenTimeoutMs: number; readonly idleTimeoutMs: number; readonly maxDurationMs: number };
+}
+
+type ReceiptBase = Pick<UsageReceipt, 'id' | 'requestId' | 'attempt' | 'at' | 'chainTime' | 'seriesId' | 'buyer' | 'seller' | 'node' | 'backend' | 'model' | 'stream'>;
+
+/** A request that failed on every seller tried. */
+class RequestFailed extends Error {
+  /** The last attempt's failure. */
+  readonly failure: JobFailure;
+  /** Not the buyer's doing (a seller failed, or was beyond its contracted load): the buyer is not charged. */
+  readonly refund: boolean;
+  /** Every attempt was refused by the seller's backend. */
+  readonly allRejected: boolean;
+
+  constructor(failure: JobFailure, refund: boolean, allRejected: boolean) {
+    super(failure.message);
+    this.name = 'RequestFailed';
+    this.failure = failure;
+    this.refund = refund;
+    this.allRejected = allRejected;
+  }
+}
+
+/** Visible tokens per second the node streamed before a failure (a generous count, in the seller's favour). */
+function streamedRate(failure: JobFailure): number {
+  if (failure.ttftMs === undefined) return 0;
+  const genMs = failure.durationMs - failure.ttftMs;
+  return genMs > 0 ? tokenAllowance(failure.partial) / (genMs / 1_000) : 0;
+}
+
+/**
+ * Why a failed attempt is not the seller's shortfall, or null when it is. Refusals of an at-par
+ * request are decided once the request ends (they count when another seller served it).
+ */
+function excuseOf(failure: JobFailure, terms: RequestTerms, withinLoad: boolean): FailureExcuse | null {
+  if (!terms.atPar) return 'outside_terms';
+  switch (failure.kind) {
+    case 'rejected':
+      return 'request_rejected';
+    case 'timeout':
+      if (failure.detail === 'job_limit' && streamedRate(failure) >= terms.floor) return 'output_beyond_time_limit';
+      return withinLoad ? null : 'over_contracted_load';
+    case 'protocol':
+      return failure.detail === 'output_limit' ? 'output_limit' : null;
+    default:
+      return null;
+  }
+}
 
 export function createGateway(config: GatewayConfig, services: GatewayServices): Gateway {
   const { chain, market, auth, meter, registry, router, ledger, logger } = services;
@@ -333,7 +397,7 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
         contractedDTok: contracted,
         availabilityBps: o.availabilityBps,
         probes: { total: st.probesTotal, passed: st.probesPassed },
-        requests: { total: st.requests, ok: st.ok, failed: st.failed, cancelled: st.cancelled },
+        requests: { total: st.requests, ok: st.ok, failed: st.failed, excused: st.excused, cancelled: st.cancelled },
         servedDTok: formatScaledDTok(st.servedScaled),
         failedDTok: formatScaledDTok(st.failedScaled),
         availabilityShortfallDTok: o.availabilityShortfallDTok,
@@ -404,25 +468,66 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
     readonly dTokScaled: bigint;
   }
 
-  /** Runs a request on `first`, failing over to other sellers while `canRetry()` allows; writes one receipt per attempt. */
+  /** Reserved dTok in flight per (series, seller): a seller with a minute of its contracted dTok in flight is not charged for timeouts. */
+  const sellerLoad = new Map<string, bigint>();
+
+  /**
+   * Writes a failed attempt's receipt. `amount` (scaled dTok) counts against the seller unless the
+   * attempt is excused, and a buyer's failures count against a seller for at most what the buyer was
+   * entitled to draw since the window opened.
+   */
+  const recordFailure = (base: ReceiptBase, failure: JobFailure, ent: Entitlement, amount: bigint, excuse: FailureExcuse | null): void => {
+    let counted = 0n;
+    let why = excuse;
+    if (why === null) {
+      const elapsed = chain.peekNow() - ent.entry.series.start;
+      const entitled = (ratePerMinuteScaled(ent.lots) * (elapsed > 60n ? elapsed : 60n)) / 60n;
+      const room = entitled - ledger.failedOf(ent.entry.id, base.seller, ent.buyer);
+      counted = amount < room ? amount : room > 0n ? room : 0n;
+      if (counted === 0n) why = 'buyer_entitlement';
+    }
+    ledger.recordReceipt({
+      ...base,
+      status: 'failed',
+      error: failure.message,
+      dTok: '0',
+      dTokScaled: '0',
+      failedDTokScaled: counted.toString(),
+      ...(why !== null ? { excused: why } : {}),
+      ...(failure.ttftMs !== undefined ? { ttftMs: failure.ttftMs } : {}),
+      durationMs: failure.durationMs,
+    });
+  };
+
+  /**
+   * Runs a request on `first`, failing over to other sellers while `canRetry()` allows; writes one
+   * receipt per attempt. Throws the JobFailure of a cancelled request, or RequestFailed.
+   */
   async function serve(args: {
     readonly requestId: string;
     readonly ent: Entitlement;
     readonly request: ChatRequest;
     readonly estimate: RequestEstimate;
+    readonly terms: RequestTerms;
     readonly positions: readonly SellerPosition[];
     readonly first: Route;
     readonly signal: AbortSignal;
     readonly onDelta?: (delta: string, route: Route) => void;
     readonly canRetry: () => boolean;
   }): Promise<Served> {
-    const { ent, request, estimate } = args;
+    const { ent, request, estimate, terms } = args;
     const grade = ent.entry.series.grade;
+    const buyerMinute = ratePerMinuteScaled(ent.lots);
+    // what one failed attempt can count against a seller: the request's estimate, at most one minute of the buyer's entitlement
+    const failedAmount = estimate.totalScaled < buyerMinute ? estimate.totalScaled : buyerMinute;
     const exclude = new Set<string>();
+    const refused: { readonly base: ReceiptBase; readonly failure: JobFailure }[] = [];
+    let refund = false;
+    let allRejected = true;
     let route = args.first;
     for (let attempt = 1; ; attempt++) {
       const current = route;
-      const base = {
+      const base: ReceiptBase = {
         id: `rcpt_${randomBytes(8).toString('hex')}`,
         requestId: args.requestId,
         attempt,
@@ -436,17 +541,27 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
         model: current.model,
         stream: request.stream,
       };
+      const loadKey = `${ent.entry.id}:${current.seller.toLowerCase()}`;
+      const loadBefore = sellerLoad.get(loadKey) ?? 0n;
+      const withinLoad = loadBefore < ratePerMinuteScaled(current.lots);
+      sellerLoad.set(loadKey, loadBefore + failedAmount);
+      let failure: JobFailure;
       try {
         const outcome = await current.node.runJob(toNodeJob(request, current.model), {
           signal: args.signal,
           ...(args.onDelta ? { onDelta: (d: string) => args.onDelta!(d, current) } : {}),
-          ...jobTimeouts,
+          ...terms.timeouts,
         });
-        const dTok = dTokOfUsage(outcome.usage, grade);
+        const bounded = boundUsage(outcome.usage, outcome.content, estimate.limits);
+        if (bounded.violation !== undefined) {
+          throw new JobFailure('protocol', `impossible usage report: ${bounded.violation}`, outcome.content, outcome.ttftMs, outcome.durationMs, 'usage');
+        }
+        const dTok = dTokOfUsage(bounded.usage, grade);
         const receipt: UsageReceipt = {
           ...base,
           status: 'ok',
-          usage: outcome.usage,
+          usage: bounded.usage,
+          ...(bounded.capped ? { reportedUsage: outcome.usage } : {}),
           dTok: formatScaled(dTok.totalScaled),
           dTokScaled: dTok.totalScaled.toString(),
           failedDTokScaled: '0',
@@ -455,49 +570,57 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
           ...(outcome.measuredTokPerSec !== undefined ? { tokPerSec: Math.round(outcome.measuredTokPerSec * 10) / 10 } : {}),
         };
         ledger.recordReceipt(receipt);
-        return { outcome, route: current, receipt, dTokScaled: dTok.totalScaled };
+        // another seller served the request: the earlier refusals were the refusing sellers' shortfall
+        const served = dTok.totalScaled < buyerMinute ? dTok.totalScaled : buyerMinute;
+        for (const r of refused) recordFailure(r.base, r.failure, ent, served, null);
+        return { outcome: { ...outcome, usage: bounded.usage }, route: current, receipt, dTokScaled: dTok.totalScaled };
       } catch (error) {
-        const failure = error instanceof JobFailure ? error : new JobFailure('protocol', errorMessage(error));
-        if (failure.kind === 'cancelled') {
-          const partial = estimate.inputScaled + estimateOutputScaled(failure.partial, grade);
-          ledger.recordReceipt({
-            ...base,
-            status: 'cancelled',
-            error: 'client disconnected',
-            dTok: formatScaled(partial),
-            dTokScaled: partial.toString(),
-            failedDTokScaled: '0',
-            durationMs: failure.durationMs,
-          });
-          throw failure;
-        }
-        // a failed request counts against the seller, at most one minute of the buyer's entitlement
-        const cap = meter.capacityOf(ent.buyer, ent.entry.id) ?? estimate.totalScaled;
-        const failed = estimate.totalScaled < cap ? estimate.totalScaled : cap;
+        failure = error instanceof JobFailure ? error : new JobFailure('protocol', errorMessage(error));
+      } finally {
+        const left = (sellerLoad.get(loadKey) ?? 0n) - failedAmount;
+        if (left > 0n) sellerLoad.set(loadKey, left);
+        else sellerLoad.delete(loadKey);
+      }
+      const unserved = (): void => {
+        for (const r of refused) recordFailure(r.base, r.failure, ent, 0n, 'request_rejected');
+      };
+      if (failure.kind === 'cancelled') {
+        const partial = estimate.inputScaled + estimateOutputScaled(failure.partial, grade);
         ledger.recordReceipt({
           ...base,
-          status: 'failed',
-          error: failure.message,
-          dTok: '0',
-          dTokScaled: '0',
-          failedDTokScaled: failed.toString(),
-          ...(failure.ttftMs !== undefined ? { ttftMs: failure.ttftMs } : {}),
+          status: 'cancelled',
+          error: 'client disconnected',
+          dTok: formatScaled(partial),
+          dTokScaled: partial.toString(),
+          failedDTokScaled: '0',
           durationMs: failure.durationMs,
         });
-        log.warn('request attempt failed', { id: args.requestId, attempt, seller: current.seller, kind: failure.kind, error: failure.message });
-        exclude.add(current.seller.toLowerCase());
-        if (attempt >= maxAttempts || !args.canRetry() || args.signal.aborted) throw failure;
-        const next = router.pick(ent.entry.id, args.positions, request.model, exclude);
-        if (!next.ok) throw failure;
-        route = next.route;
+        unserved();
+        throw failure;
       }
+      if (failure.kind !== 'rejected') allRejected = false;
+      const excuse = excuseOf(failure, terms, withinLoad);
+      if (excuse === null || excuse === 'over_contracted_load') refund = true;
+      if (failure.kind === 'rejected' && terms.atPar) refused.push({ base, failure });
+      else recordFailure(base, failure, ent, failedAmount, excuse);
+      log.warn('request attempt failed', { id: args.requestId, attempt, seller: current.seller, kind: failure.kind, excused: excuse ?? undefined, error: failure.message });
+      exclude.add(current.seller.toLowerCase());
+      const next = attempt < maxAttempts && args.canRetry() && !args.signal.aborted ? router.pick(ent.entry.id, args.positions, request.model, exclude) : undefined;
+      if (!next?.ok) {
+        unserved();
+        throw new RequestFailed(failure, refund, allRejected);
+      }
+      route = next.route;
     }
   }
 
-  const failureError = (failure: JobFailure): OpenAIError =>
-    failure.kind === 'timeout'
+  const failureError = (failed: RequestFailed): OpenAIError => {
+    const { failure } = failed;
+    if (failed.allRejected) return new OpenAIError(400, `The provider refused the request: ${failure.message}`, { code: 'request_rejected' });
+    return failure.kind === 'timeout'
       ? new OpenAIError(504, `The provider did not answer in time: ${failure.message}`, { code: 'provider_timeout' })
       : new OpenAIError(502, `The provider failed to complete the request: ${failure.message}`, { code: 'provider_failed' });
+  };
 
   app.post(
     '/v1/chat/completions',
@@ -516,8 +639,37 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
       }
       const request = parseChatRequest(body);
       const seriesId = ent.entry.id;
-      const estimate = estimateRequest(request, ent.entry.series.grade);
-      const admission = meter.admit(ent.buyer, seriesId, ent.lots, estimate.inputScaled);
+      const grade = ent.entry.series.grade;
+      // a job larger than a node frame would close the node's connection and fail its other jobs
+      const frameBytes = Buffer.byteLength(encodeNodeMessage({ type: 'job', jobId: FRAME_JOB_ID, request: toNodeJob(request, FRAME_MODEL_ID) }));
+      if (frameBytes > NODE_MAX_MESSAGE_BYTES) {
+        throw new OpenAIError(413, `The request is ${frameBytes} bytes as a job for a provider node; nodes accept at most ${NODE_MAX_MESSAGE_BYTES}.`, {
+          code: 'request_too_large',
+        });
+      }
+      const estimate = estimateRequest(request, grade);
+      const spec = gradeSpec(grade);
+      if (estimate.promptTokens + (request.maxTokens ?? 1) > spec.minContextTokens) {
+        throw new OpenAIError(
+          400,
+          `About ${estimate.promptTokens} prompt tokens${request.maxTokens !== undefined ? ` plus max_tokens ${request.maxTokens}` : ''} exceed the ` +
+            `${spec.minContextTokens}-token context that ${spec.code} capacity serves at par. Shorten the prompt or lower max_tokens.`,
+          { code: 'context_length_exceeded', param: 'messages' },
+        );
+      }
+      const terms: RequestTerms = {
+        atPar: estimate.limits.promptCeiling + (request.maxTokens ?? 0) <= spec.minContextTokens,
+        floor: spec.speedFloorTokPerSec,
+        timeouts: {
+          ...jobTimeouts,
+          maxDurationMs:
+            request.maxTokens === undefined
+              ? jobTimeouts.maxDurationMs
+              : Math.max(jobTimeouts.maxDurationMs, jobTimeouts.firstTokenTimeoutMs + Math.ceil((request.maxTokens * 1_000) / spec.speedFloorTokPerSec)),
+        },
+      };
+      // the whole estimate is reserved, so a buyer's requests in flight stay within its entitlement
+      const admission = meter.admit(ent.buyer, seriesId, ent.lots, estimate.totalScaled);
       if (!admission.ok) {
         throw new OpenAIError(
           429,
@@ -547,27 +699,34 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
         dTok: served.receipt.dTok,
         receiptId: served.receipt.id,
       });
-      const settle = (result: { served?: Served; failure?: JobFailure }): void => {
-        if (result.served) meter.settle(reservation, result.served.dTokScaled);
-        else if (result.failure?.kind === 'cancelled') {
-          meter.settle(reservation, estimate.inputScaled + estimateOutputScaled(result.failure.partial, ent.entry.series.grade));
-        } else meter.refund(reservation);
+      /**
+       * Served: the bounded usage. Cancelled: the prompt and what was streamed. Failed: refunded when a
+       * seller was at fault; otherwise (the request itself could not be served) the prompt and what was streamed.
+       */
+      const settle = (error: unknown, served?: Served): void => {
+        if (served) meter.settle(reservation, served.dTokScaled);
+        else if (error instanceof RequestFailed && error.refund) meter.refund(reservation);
+        else {
+          const partial = error instanceof RequestFailed ? error.failure.partial : error instanceof JobFailure ? error.partial : '';
+          meter.settle(reservation, estimate.inputScaled + (request.stream ? estimateOutputScaled(partial, grade) : 0n));
+        }
       };
+      const asError = (error: unknown): OpenAIError =>
+        error instanceof RequestFailed ? failureError(error) : new OpenAIError(502, `The provider failed to complete the request: ${errorMessage(error)}`, { code: 'provider_failed' });
       ledger.begin(seriesId);
 
       if (!request.stream) {
         let served: Served;
         try {
-          served = await serve({ requestId, ent, request, estimate, positions, first: first.route, signal: c.req.raw.signal, canRetry: () => true });
+          served = await serve({ requestId, ent, request, estimate, terms, positions, first: first.route, signal: c.req.raw.signal, canRetry: () => true });
         } catch (error) {
-          const failure = error instanceof JobFailure ? error : new JobFailure('protocol', errorMessage(error));
-          settle({ failure });
-          if (failure.kind === 'cancelled') return new Response(null, { status: 499 }); // client closed the request
-          throw failureError(failure);
+          settle(error);
+          if (error instanceof JobFailure && error.kind === 'cancelled') return new Response(null, { status: 499 }); // client closed the request
+          throw asError(error);
         } finally {
           ledger.end(seriesId);
         }
-        settle({ served });
+        settle(undefined, served);
         c.header('X-TNE-Series', seriesId.toString());
         c.header('X-TNE-Provider', served.route.seller);
         c.header('X-TNE-Receipt', served.receipt.id);
@@ -623,6 +782,7 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
             ent,
             request,
             estimate,
+            terms,
             positions,
             first: first.route,
             signal: abort.signal,
@@ -633,16 +793,15 @@ export function createGateway(config: GatewayConfig, services: GatewayServices):
             },
             canRetry: () => !sentContent,
           });
-          settle({ served });
+          settle(undefined, served);
           const args = { id, created, model: served.route.model };
           role(served.route.model);
           write(sse(chunkBody(args, {}, served.outcome.finishReason, tneOf(served))));
           if (request.includeUsage) write(sse(usageChunkBody(args, served.outcome.usage, tneOf(served))));
           write(encodeSseEvent(SSE_DONE));
         } catch (error) {
-          const failure = error instanceof JobFailure ? error : new JobFailure('protocol', errorMessage(error));
-          settle({ failure });
-          if (failure.kind !== 'cancelled') write(sse(failureError(failure).toJSON()));
+          settle(error);
+          if (!(error instanceof JobFailure && error.kind === 'cancelled')) write(sse(asError(error).toJSON()));
         } finally {
           clearInterval(keepAlive);
           ledger.end(seriesId);

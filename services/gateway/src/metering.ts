@@ -3,9 +3,15 @@
  * token bucket of SPEC §5.1: `lots × 10,000` dTok per minute, one minute of burst.
  *
  * Amounts are exact integers of 1/100,000 dTok ("scaled", DTOK_SCALE). Admission reserves the
- * request's estimated input (capped at one minute of the bucket so a long prompt is never refused
- * forever); when the node reports usage the reservation is replaced by the measured dTok, so the
- * level can go negative and the next request waits until it refills. A failed request is refunded.
+ * request's whole estimate, prompt and output by max_tokens (the check asks for at most one minute of
+ * the bucket, so a large request is never refused forever), which bounds the work a buyer can have
+ * in flight at once by its entitlement. When the request completes, the reservation is replaced by
+ * the dTok of its usage, so the level can go negative and the next request waits until it refills.
+ *
+ * Usage is the node's report, bounded by what the gateway observed (`boundUsage`): prompt tokens by
+ * the prompt text, completion tokens by max_tokens and the streamed text. A report no honest backend
+ * can produce (more prompt tokens than the prompt has bytes, more completion tokens than max_tokens)
+ * is a protocol failure of the seller.
  */
 import {
   DTOK_SCALE,
@@ -13,6 +19,7 @@ import {
   normalizeUsage,
   usageFromOpenAI,
   type DTokBreakdown,
+  type NodeChatMessage,
   type NodeUsage,
 } from '@tne/sdk';
 import type { Address } from 'viem';
@@ -20,6 +27,94 @@ import { estimatePromptTokens, estimateTokens, type ChatRequest } from './openai
 
 /** Output tokens assumed for a request without max_tokens (failure accounting only). */
 export const DEFAULT_OUTPUT_ESTIMATE_TOKENS = 512;
+
+/** Prompt tokens a chat template may add per message (role markers, separators), beyond the text. */
+export const PROMPT_TOKENS_PER_MESSAGE = 16;
+/** Prompt tokens a chat template may add per request (a default system prompt, special tokens). */
+export const PROMPT_TOKENS_PER_REQUEST = 512;
+/** Output tokens a backend may count without streaming them (end-of-sequence and other special tokens). */
+export const OUTPUT_TOKENS_SLACK = 16;
+
+/** The most tokens `text` can hold for a byte-level tokenizer: its UTF-8 length (a hard upper bound). */
+export function tokenCeiling(text: string): number {
+  return Buffer.byteLength(text, 'utf8');
+}
+
+/**
+ * A generous token count of `text`, for billing what a node reports: half a token per ASCII
+ * character (English runs about a quarter) and one per UTF-8 byte of any other character (an upper
+ * bound). A reported count above it is billed at it.
+ */
+export function tokenAllowance(text: string): number {
+  let ascii = 0;
+  let other = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    if (c < 0x80) ascii++;
+    else other += c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return Math.ceil(ascii / 2) + other;
+}
+
+/** What the gateway can tell about a request's token counts before (and after) it runs. */
+export interface UsageLimits {
+  /** Hard upper bound of the prompt tokens: no backend can count more. */
+  readonly promptCeiling: number;
+  /** Generous prompt count: the most prompt tokens billed. */
+  readonly promptAllowance: number;
+  /** max_tokens sent to the node, if any: completion tokens (reasoning included) never exceed it. */
+  readonly maxTokens: number | undefined;
+  /** Completion tokens a backend may count without streaming them (special tokens, a matched stop sequence). */
+  readonly outputSlack: number;
+}
+
+/** Limits of the usage a node may report for a job with these messages, max_tokens and stop sequences. */
+export function usageLimits(messages: readonly NodeChatMessage[], maxTokens?: number, stop?: readonly string[]): UsageLimits {
+  let ceiling = PROMPT_TOKENS_PER_REQUEST;
+  let allowance = PROMPT_TOKENS_PER_REQUEST;
+  for (const m of messages) {
+    const text = m.name ? `${m.name}${m.content}` : m.content;
+    ceiling += tokenCeiling(text) + PROMPT_TOKENS_PER_MESSAGE;
+    allowance += tokenAllowance(text) + PROMPT_TOKENS_PER_MESSAGE;
+  }
+  const stopSlack = Math.max(0, ...(stop ?? []).map(tokenCeiling));
+  return { promptCeiling: ceiling, promptAllowance: Math.min(allowance, ceiling), maxTokens, outputSlack: OUTPUT_TOKENS_SLACK + stopSlack };
+}
+
+export interface BoundedUsage {
+  /** What is billed: each reported count, capped by what the gateway observed. */
+  readonly usage: NodeUsage;
+  /** True when a reported count was capped. */
+  readonly capped: boolean;
+  /** Set when the report is impossible for an honest backend (a protocol failure of the seller). */
+  readonly violation?: string;
+}
+
+/**
+ * Bounds a node's reported usage of a completed job by what the gateway saw: the prompt (its upper
+ * bound `promptCeiling`, billed at most at `promptAllowance`), max_tokens, and the visible text the
+ * node streamed (`text`; reasoning the node reports separately is billed under the ρ cap of SPEC §3).
+ */
+export function boundUsage(reported: NodeUsage, text: string, limits: UsageLimits): BoundedUsage {
+  let violation: string | undefined;
+  if (reported.prompt_tokens > limits.promptCeiling) {
+    violation = `prompt_tokens ${reported.prompt_tokens} exceed the ${limits.promptCeiling} tokens the prompt can hold`;
+  } else if (limits.maxTokens !== undefined && reported.completion_tokens > limits.maxTokens + 1) {
+    violation = `completion_tokens ${reported.completion_tokens} exceed max_tokens ${limits.maxTokens}`;
+  }
+  const cap = limits.maxTokens ?? Number.MAX_SAFE_INTEGER;
+  const prompt = Math.min(reported.prompt_tokens, limits.promptAllowance);
+  const reasoningReported = reported.reasoning_tokens ?? 0;
+  const visible = Math.min(reported.completion_tokens - reasoningReported, tokenAllowance(text) + limits.outputSlack, cap);
+  const reasoning = Math.min(reasoningReported, cap - visible);
+  const usage: NodeUsage = {
+    prompt_tokens: prompt,
+    completion_tokens: visible + reasoning,
+    ...(reported.reasoning_tokens !== undefined ? { reasoning_tokens: reasoning } : {}),
+  };
+  const capped = usage.prompt_tokens !== reported.prompt_tokens || usage.completion_tokens !== reported.completion_tokens;
+  return { usage, capped, ...(violation !== undefined ? { violation } : {}) };
+}
 
 /** Normalized dTok of a completed request's reported usage at the series grade. */
 export function dTokOfUsage(usage: NodeUsage, grade: number): DTokBreakdown {
@@ -34,10 +129,14 @@ export function dTokOfUsage(usage: NodeUsage, grade: number): DTokBreakdown {
 }
 
 export interface RequestEstimate {
-  /** Estimated input dTok (reserved at admission). */
+  /** Estimated input dTok (what a request that fails without the seller at fault is charged). */
   readonly inputScaled: bigint;
-  /** Estimated input + output dTok (what a failed request would have drawn). */
+  /** Estimated input + output dTok by max_tokens (reserved at admission; what a failed request would have drawn). */
   readonly totalScaled: bigint;
+  /** Estimated prompt tokens (about four characters per token). */
+  readonly promptTokens: number;
+  /** Bounds of the usage a node may report for the request. */
+  readonly limits: UsageLimits;
 }
 
 /** dTok estimate of a request before it runs: prompt by length, output by max_tokens. */
@@ -46,7 +145,12 @@ export function estimateRequest(request: ChatRequest, grade: number): RequestEst
   const outputTokens = request.maxTokens ?? DEFAULT_OUTPUT_ESTIMATE_TOKENS;
   const input = normalizeUsage({ inputTokens: promptTokens }, { grade });
   const total = normalizeUsage({ inputTokens: promptTokens, outputTokens }, { grade });
-  return { inputScaled: input.totalScaled, totalScaled: total.totalScaled };
+  return {
+    inputScaled: input.totalScaled,
+    totalScaled: total.totalScaled,
+    promptTokens,
+    limits: usageLimits(request.messages, request.maxTokens, request.stop),
+  };
 }
 
 /** dTok estimate of partial output (a cancelled stream) from its text. */

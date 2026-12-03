@@ -82,6 +82,8 @@ export interface Evidence {
     readonly requests: number;
     readonly ok: number;
     readonly failed: number;
+    /** Failed attempts that do not count against the seller (failedDTokScaled 0; the receipts say why). */
+    readonly excused: number;
     readonly cancelled: number;
     readonly servedDTok: string;
     readonly failedDTok: string;
@@ -98,7 +100,9 @@ export interface Evidence {
 
 export const DELIVERY_RULE =
   'deliveredBps = floor(1e4 × (1 − S / contracted)); S = max(S_avail, S_traffic); S_avail = (1 − probes passed / probes run) × contracted; ' +
-  'S_traffic = dTok of failed buyer requests routed to the seller, at most contracted; contracted = lots × lotDTok (SPEC §5.1)';
+  'S_traffic = dTok of failed buyer requests routed to the seller that the seller caused, at most contracted ' +
+  '(not counted: requests beyond the grade’s context at par, refusals no other seller served, jobs sent while the seller had a minute of its contracted dTok in flight, ' +
+  'outputs streamed at the speed floor past the job time limit; each buyer counts for at most its entitlement so far); contracted = lots × lotDTok (SPEC §5.1)';
 
 export type ReportStatus = 'awaiting_signatures' | 'signed' | 'onchain' | 'failed';
 
@@ -287,6 +291,7 @@ export class Attestor {
         requests: stats.requests,
         ok: stats.ok,
         failed: stats.failed,
+        excused: stats.excused,
         cancelled: stats.cancelled,
         servedDTok: formatScaledDTok(stats.servedScaled),
         failedDTok: formatScaledDTok(stats.failedScaled),

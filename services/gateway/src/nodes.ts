@@ -3,11 +3,13 @@
  *
  *   gateway → challenge{nonce}            node → hello{provider, signature, models, backend, version}
  *   gateway → welcome{connectionId}       (signature = personal_sign of the login message for the nonce)
- *   gateway → job{jobId, request, probe?} node → chunk{jobId, delta}* then done{jobId, usage, …} | error{jobId, message}
+ *   gateway → job{jobId, request}         node → chunk{jobId, delta}* then done{jobId, usage, …} | error{jobId, message, reason?}
  *   gateway → cancel{jobId}               either side → ping{t} / pong{t}
  *
  * A NodeSession wraps one authenticated connection and turns jobs into promises with first-token,
- * idle and total deadlines. Closing the connection fails every job it was running.
+ * idle and total deadlines. Closing the connection fails every job it was running. Probes are sent
+ * exactly like buyer jobs. A failure says what happened (`kind`, `detail`), so the gateway can tell a
+ * seller's failure from a request the seller could not be expected to serve.
  */
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
@@ -29,8 +31,16 @@ import {
 } from '@tne/sdk';
 import { getAddress, type Address } from 'viem';
 import { errorMessage, type Logger } from '../../shared/log.js';
+import { OUTPUT_TOKENS_SLACK, tokenAllowance } from './metering.js';
 
-export type JobFailureKind = 'node_error' | 'disconnected' | 'timeout' | 'cancelled' | 'protocol';
+/**
+ * `rejected`: the node's backend refused the request itself (HTTP 400, 413 or 422). `protocol`: the node
+ * broke the protocol (an impossible usage report, output beyond the per-job limit, an invalid frame).
+ */
+export type JobFailureKind = 'node_error' | 'rejected' | 'disconnected' | 'timeout' | 'cancelled' | 'protocol';
+
+/** Which deadline a timeout missed, or which protocol limit a node broke. */
+export type JobFailureDetail = 'first_token' | 'idle' | 'job_limit' | 'output_limit' | 'usage';
 
 /** A job that did not complete; `partial` is the text the node streamed before it stopped. */
 export class JobFailure extends Error {
@@ -38,19 +48,22 @@ export class JobFailure extends Error {
   readonly partial: string;
   readonly ttftMs: number | undefined;
   readonly durationMs: number;
+  readonly detail: JobFailureDetail | undefined;
 
-  constructor(kind: JobFailureKind, message: string, partial = '', ttftMs?: number, durationMs = 0) {
+  constructor(kind: JobFailureKind, message: string, partial = '', ttftMs?: number, durationMs = 0, detail?: JobFailureDetail) {
     super(message);
     this.name = 'JobFailure';
     this.kind = kind;
     this.partial = partial;
     this.ttftMs = ttftMs;
     this.durationMs = durationMs;
+    this.detail = detail;
   }
 }
 
 export interface JobOutcome {
   readonly content: string;
+  /** Usage as the node reported it (the gateway bounds it before billing). */
   readonly usage: NodeUsage;
   readonly finishReason: string;
   /** What the node reported about the job. */
@@ -58,12 +71,13 @@ export interface JobOutcome {
   /** Milliseconds from dispatch to the first non-empty chunk. */
   readonly ttftMs: number | undefined;
   readonly durationMs: number;
-  /** Completion tokens per second of generation, measured by the gateway. */
+  /** Non-empty chunks the node streamed. */
+  readonly chunks: number;
+  /** Visible tokens per second of generation, measured by the gateway (token count bounded by the streamed text). */
   readonly measuredTokPerSec: number | undefined;
 }
 
 export interface RunJobOptions {
-  readonly probe?: boolean;
   readonly signal?: AbortSignal;
   readonly onDelta?: (delta: string) => void;
   /** Deadline for the first chunk (default 60 s). */
@@ -85,8 +99,14 @@ interface PendingJob {
   readonly reject: (failure: JobFailure) => void;
   readonly cleanup: () => void;
   text: string;
+  chunks: number;
   firstMs: number | undefined;
   lastMs: number;
+}
+
+/** Visible output tokens of a report, at most what the streamed text can hold. */
+export function visibleTokens(usage: NodeUsage, text: string): number {
+  return Math.min(usage.completion_tokens - (usage.reasoning_tokens ?? 0), tokenAllowance(text) + OUTPUT_TOKENS_SLACK);
 }
 
 /** Gateway-side measurement: completion tokens over the generation phase (first chunk → done). */
@@ -190,7 +210,7 @@ export class NodeSession {
         if (timer) clearTimeout(timer);
         options.signal?.removeEventListener('abort', onAbort);
       };
-      const job: PendingJob = { jobId, startedMs, onDelta: options.onDelta, resolve, reject, cleanup, text: '', firstMs: undefined, lastMs: startedMs };
+      const job: PendingJob = { jobId, startedMs, onDelta: options.onDelta, resolve, reject, cleanup, text: '', chunks: 0, firstMs: undefined, lastMs: startedMs };
       const check = (): void => {
         if (!this.jobs.has(jobId)) return;
         const now = this.now();
@@ -200,14 +220,15 @@ export class NodeSession {
         );
         if (now >= deadline) {
           this.send({ type: 'cancel', jobId });
-          const what = now >= job.startedMs + maxDurationMs ? 'the job time limit' : job.firstMs === undefined ? 'the first-token deadline' : 'the idle deadline';
-          this.fail(job, 'timeout', `node missed ${what}`);
+          const detail: JobFailureDetail = now >= job.startedMs + maxDurationMs ? 'job_limit' : job.firstMs === undefined ? 'first_token' : 'idle';
+          const what = { job_limit: 'the job time limit', first_token: 'the first-token deadline', idle: 'the idle deadline' }[detail as 'job_limit' | 'first_token' | 'idle'];
+          this.fail(job, 'timeout', `node missed ${what}`, detail);
         } else timer = setTimeout(check, deadline - now);
       };
       this.jobs.set(jobId, job);
       options.signal?.addEventListener('abort', onAbort, { once: true });
       timer = setTimeout(check, Math.min(firstTokenTimeoutMs, maxDurationMs));
-      if (!this.send({ type: 'job', jobId, request, ...(options.probe ? { probe: true } : {}) })) {
+      if (!this.send({ type: 'job', jobId, request })) {
         this.fail(job, 'disconnected', 'node is not connected');
       }
     });
@@ -233,9 +254,10 @@ export class NodeSession {
         if (job.firstMs === undefined) job.firstMs = now;
         job.lastMs = now;
         job.text += message.delta;
+        job.chunks++;
         if (job.text.length > MAX_JOB_OUTPUT_CHARS) {
           this.send({ type: 'cancel', jobId: job.jobId });
-          this.fail(job, 'protocol', 'node output exceeded the per-job limit');
+          this.fail(job, 'protocol', 'node output exceeded the per-job limit', 'output_limit');
           return;
         }
         try {
@@ -252,7 +274,7 @@ export class NodeSession {
         const end = this.now();
         const ttftMs = job.firstMs !== undefined ? job.firstMs - job.startedMs : undefined;
         const durationMs = end - job.startedMs;
-        const measured = measureTokPerSec(message.usage.completion_tokens, ttftMs, durationMs);
+        const measured = measureTokPerSec(visibleTokens(message.usage, job.text), ttftMs, durationMs);
         this.jobsCompleted++;
         if (measured !== undefined) this.lastTokPerSec = measured;
         job.resolve({
@@ -262,6 +284,7 @@ export class NodeSession {
           metrics: message.metrics,
           ttftMs,
           durationMs,
+          chunks: job.chunks,
           measuredTokPerSec: measured,
         });
         return;
@@ -269,7 +292,8 @@ export class NodeSession {
       case 'error': {
         const job = this.jobs.get(message.jobId);
         if (!job) return;
-        this.fail(job, 'node_error', `node error: ${message.message}`);
+        if (message.reason === 'rejected') this.fail(job, 'rejected', `node backend refused the request: ${message.message}`);
+        else this.fail(job, 'node_error', `node error: ${message.message}`);
         return;
       }
     }
@@ -288,12 +312,12 @@ export class NodeSession {
     job.cleanup();
   }
 
-  private fail(job: PendingJob, kind: JobFailureKind, message: string): void {
+  private fail(job: PendingJob, kind: JobFailureKind, message: string, detail?: JobFailureDetail): void {
     if (!this.jobs.has(job.jobId)) return;
     this.finish(job);
     if (kind !== 'cancelled') this.jobsFailed++;
     const ttftMs = job.firstMs !== undefined ? job.firstMs - job.startedMs : undefined;
-    job.reject(new JobFailure(kind, message, job.text, ttftMs, this.now() - job.startedMs));
+    job.reject(new JobFailure(kind, message, job.text, ttftMs, this.now() - job.startedMs, detail));
   }
 }
 

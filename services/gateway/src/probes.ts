@@ -1,27 +1,51 @@
 /**
  * Availability probes (SPEC §5.1): every PROBE_INTERVAL, each seller with an open position in an
  * active series gets one short generation job. The probe passes for a series if it completes and its
- * speed meets the series grade's floor (G1 40 · G2 60 · G3 150 · G4 400 tok/s). Speed is measured by the
- * gateway (completion tokens over the generation phase); a `mock` backend reports its configured speed
- * and that report is used when TRUST_MOCK_SPEED is on (default on local chains only). A seller with
- * no connected node fails the probe.
+ * speed meets the series grade's floor (G1 40 · G2 60 · G3 150 · G4 400 tok/s).
+ *
+ * A probe is an ordinary job (the protocol has no probe flag) with an unpredictable prompt (a counting
+ * task from a random number) and length, so a node can neither answer probes from a cache nor serve
+ * them ahead of buyers. Speed is measured by the gateway: visible tokens over the generation phase
+ * (first chunk → done), the token count capped by what the streamed text can hold. An answer that was
+ * not streamed (one chunk), is too short to time, or reports impossible usage fails. A `mock` backend
+ * reports its configured speed and that report is used when TRUST_MOCK_SPEED is on (by default only on
+ * the local Hardhat chain and local multichain devnets). A seller with no connected node fails.
  */
-import { probePasses, speedFloor } from '@tne/sdk';
-import { randomBytes } from 'node:crypto';
+import { probePasses, speedFloor, type NodeJobRequest } from '@tne/sdk';
+import { randomBytes, randomInt } from 'node:crypto';
 import type { Address } from 'viem';
 import { errorMessage, type Logger } from '../../shared/log.js';
 import type { ChainView } from './chain.js';
 import type { DeliveryLedger, ProbeRecord } from './delivery.js';
 import type { Market, SeriesEntry } from './market.js';
+import { boundUsage, usageLimits } from './metering.js';
 import { JobFailure, type JobOutcome, type NodeSession } from './nodes.js';
 import type { NodeRegistry } from './router.js';
 
-/** The fixed probe prompt: short, deterministic for the mock backend, cheap for real ones. */
-export const PROBE_MESSAGES = [
-  { role: 'system' as const, content: 'You are answering an availability probe. Reply briefly.' },
-  { role: 'user' as const, content: 'Count from one to thirty in words, separated by spaces.' },
-];
-export const PROBE_MAX_TOKENS = 64;
+/** Probe length bounds: max_tokens is drawn from [PROBE_MIN_MAX_TOKENS, PROBE_MAX_MAX_TOKENS]. */
+export const PROBE_MIN_MAX_TOKENS = 64;
+export const PROBE_MAX_MAX_TOKENS = 96;
+/** Fewest visible tokens a probe answer needs before its speed is judged. */
+export const PROBE_MIN_TOKENS = 32;
+
+/** A probe job for `model`: count in words from a random number (an answer no node can prepare). */
+export function probeRequest(model: string, random: (min: number, max: number) => number = randomInt): NodeJobRequest {
+  const from = random(100, 10_000);
+  return {
+    model,
+    messages: [{ role: 'user', content: `Write out every whole number from ${from} to ${from + 400} in words, separated by commas.` }],
+    max_tokens: random(PROBE_MIN_MAX_TOKENS, PROBE_MAX_MAX_TOKENS + 1),
+  };
+}
+
+export interface ProbeJudgement {
+  /** The job completed. */
+  readonly completed: boolean;
+  /** Speed the probe is judged by, tok/s; null when it cannot be measured. */
+  readonly tokPerSec: number | null;
+  /** Why the probe cannot pass (whatever its speed), or null. */
+  readonly error: string | null;
+}
 
 export interface ProberOptions {
   readonly chain: ChainView;
@@ -56,11 +80,21 @@ interface SellerProbe {
   readonly node: NodeSession | undefined;
 }
 
-/** Speed used to judge a probe: the measured one, or the mock backend's report when trusted. */
-export function probeSpeed(session: NodeSession, outcome: JobOutcome, trustMockSpeed: boolean): number {
+/**
+ * Judges a completed probe job: the mock backend's reported speed when trusted, otherwise visible
+ * tokens (bounded by the streamed text and max_tokens) over the generation phase as the gateway saw it.
+ */
+export function judgeProbe(session: NodeSession, outcome: JobOutcome, request: NodeJobRequest, trustMockSpeed: boolean): ProbeJudgement {
+  if (outcome.usage.completion_tokens === 0) return { completed: false, tokPerSec: 0, error: 'probe produced no tokens' };
   const reported = outcome.metrics?.tokPerSec;
-  if (trustMockSpeed && session.backend === 'mock' && reported !== undefined) return reported;
-  return outcome.measuredTokPerSec ?? 0;
+  if (trustMockSpeed && session.backend === 'mock' && reported !== undefined) return { completed: true, tokPerSec: reported, error: null };
+  const bounded = boundUsage(outcome.usage, outcome.content, usageLimits(request.messages, request.max_tokens, request.stop));
+  if (bounded.violation !== undefined) return { completed: true, tokPerSec: null, error: `impossible usage report: ${bounded.violation}` };
+  const tokens = bounded.usage.completion_tokens - (bounded.usage.reasoning_tokens ?? 0);
+  const genMs = outcome.ttftMs !== undefined ? outcome.durationMs - outcome.ttftMs : 0;
+  if (outcome.chunks < 2 || genMs <= 0) return { completed: true, tokPerSec: null, error: 'the answer was not streamed, so its speed cannot be measured' };
+  if (tokens < PROBE_MIN_TOKENS) return { completed: true, tokPerSec: null, error: `too little output to time (${tokens} tokens; at least ${PROBE_MIN_TOKENS})` };
+  return { completed: true, tokPerSec: tokens / (genMs / 1000), error: null };
 }
 
 export class Prober {
@@ -151,17 +185,18 @@ export class Prober {
     const model = node.models[0]?.id;
     if (!model) return { completed: false, tokPerSec: null, durationMs: null, error: 'node serves no model', node };
     const timeout = this.o.timeoutMs ?? 30_000;
+    const request = probeRequest(model);
     try {
-      const outcome = await node.runJob(
-        { model, messages: PROBE_MESSAGES, max_tokens: PROBE_MAX_TOKENS, temperature: 0, seed: 7 },
-        { probe: true, signal: this.controller.signal, firstTokenTimeoutMs: timeout, idleTimeoutMs: timeout, maxDurationMs: timeout },
-      );
-      if (outcome.usage.completion_tokens === 0) {
-        return { completed: false, tokPerSec: 0, durationMs: outcome.durationMs, error: 'probe produced no tokens', node };
-      }
-      const tokPerSec = probeSpeed(node, outcome, this.o.trustMockSpeed);
-      node.lastTokPerSec = tokPerSec;
-      return { completed: true, tokPerSec: Math.round(tokPerSec * 10) / 10, durationMs: outcome.durationMs, error: null, node };
+      const outcome = await node.runJob(request, { signal: this.controller.signal, firstTokenTimeoutMs: timeout, idleTimeoutMs: timeout, maxDurationMs: timeout });
+      const judged = judgeProbe(node, outcome, request, this.o.trustMockSpeed);
+      if (judged.tokPerSec !== null && judged.completed) node.lastTokPerSec = judged.tokPerSec;
+      return {
+        completed: judged.completed,
+        tokPerSec: judged.tokPerSec === null ? null : Math.round(judged.tokPerSec * 10) / 10,
+        durationMs: outcome.durationMs,
+        error: judged.error,
+        node,
+      };
     } catch (error) {
       const durationMs = error instanceof JobFailure ? error.durationMs : null;
       return { completed: false, tokPerSec: null, durationMs, error: errorMessage(error), node };
@@ -171,7 +206,7 @@ export class Prober {
   /** Writes the probe outcome for one series; true when it passed. */
   private record(entry: SeriesEntry, seller: Address, probe: SellerProbe, now: bigint): boolean {
     const floor = speedFloor(entry.series.grade);
-    const passed = probe.completed && probePasses(entry.series.grade, { completed: true, tokPerSec: probe.tokPerSec ?? 0 });
+    const passed = probe.completed && probe.error === null && probePasses(entry.series.grade, { completed: true, tokPerSec: probe.tokPerSec ?? 0 });
     const record: ProbeRecord = {
       kind: 'probe',
       id: `probe_${randomBytes(8).toString('hex')}`,
@@ -183,7 +218,7 @@ export class Prober {
       tokPerSec: probe.tokPerSec,
       floorTokPerSec: floor,
       durationMs: probe.durationMs,
-      error: probe.completed && !passed ? `below the ${floor} tok/s floor of the series grade` : probe.error,
+      error: probe.error ?? (passed ? null : `below the ${floor} tok/s floor of the series grade`),
       node: probe.node?.connectionId ?? null,
       backend: probe.node?.backend ?? null,
     };

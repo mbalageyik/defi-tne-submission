@@ -70,7 +70,7 @@ pnpm --filter @tne/gateway start
 | `ATTESTOR_ENABLED` | `true` | `false` runs the gateway without the attestor: requests are still metered and recorded, but no evidence bundles or reports are made (the report grace then settles sellers on chain). |
 | `ATTEST_INTERVAL_SECONDS` | `5` | How often ended series are checked for evidence and reports to make and submit. |
 | `PROBE_INTERVAL_SECONDS` | `10` local, `60` elsewhere | How often each selling node is probed for availability and speed. |
-| `TRUST_MOCK_SPEED` | `true` on local chains only | Judge `mock` nodes by the speed they report rather than the measured one (keeps CI and demos deterministic). |
+| `TRUST_MOCK_SPEED` | `true` on the local Hardhat chain (31337) and local multichain devnets only | Judge `mock` nodes by the speed they report rather than the measured one (keeps CI and demos deterministic). Off on a deployed L1, whose chain id 202612 is also the local L1's. |
 | `GATEWAY_CORS_ORIGINS` | any origin | Comma-separated list of allowed browser origins. |
 | `REVOKED_KEY_NONCES` | none | API key nonces to refuse (16–64 hex characters each), comma-separated. |
 
@@ -169,12 +169,14 @@ Errors use the OpenAI shape `{"error": {"message", "type", "param", "code"}}`:
 | Status | `code` | When |
 | --- | --- | --- |
 | 400 | `invalid_json`, `invalid_series`, … | Malformed request (the message names the field). |
+| 400 | `context_length_exceeded` | The prompt (about four characters per token) plus `max_tokens` exceed the context the series grade serves at par (G1 200,000 · G2 128,000 · G3 64,000 · G4 32,000 tokens). |
+| 400 | `request_rejected` | Every provider tried refused the request itself (its backend answered HTTP 400, 413 or 422). |
 | 401 | `missing_api_key`, `expired_api_key`, `revoked_api_key`, `invalid_api_key` | No key, or the key does not verify. |
 | 403 | `no_units`, `no_active_capacity`, `series_not_active` | The buyer holds no units of a series whose window is open now. |
 | 404 | `model_not_found`, `series_not_found`, … | Unknown model or series. |
-| 413 | `request_too_large` | Body over the limit. |
-| 429 | `rate_limit_exceeded` | The units held allow fewer dTok per minute than requested; `Retry-After` says when to retry. |
-| 502 / 504 | `provider_failed` / `provider_timeout` | The provider failed or timed out, after the gateway tried the other sellers of the series where it could. Each failed attempt counts against that seller in its delivery evidence. |
+| 413 | `request_too_large` | Body over the limit, or a job too large for a provider node (1 MiB). |
+| 429 | `rate_limit_exceeded` | The units held allow fewer dTok per minute than requested; `Retry-After` says when to retry. Admission reserves the whole estimate, prompt plus `max_tokens` (at output weight), so a large `max_tokens` leaves less room for requests in flight at the same time. |
+| 502 / 504 | `provider_failed` / `provider_timeout` | The provider failed or timed out, after the gateway tried the other sellers of the series where it could. A failed attempt counts against that seller in its delivery evidence when the seller caused it (the receipt's `excused` says why one does not), and the buyer is not charged for it. |
 | 503 | `no_provider_available`, `chain_unavailable` | No connected node serves the model for this series, or the RPC is down. |
 
 ---

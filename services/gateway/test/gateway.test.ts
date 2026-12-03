@@ -79,7 +79,7 @@ interface SellerDelivery {
   readonly contractedDTok: string;
   readonly availabilityBps: number | null;
   readonly probes: { readonly total: number; readonly passed: number };
-  readonly requests: { readonly total: number; readonly ok: number; readonly failed: number; readonly cancelled: number };
+  readonly requests: { readonly total: number; readonly ok: number; readonly failed: number; readonly excused: number; readonly cancelled: number };
   readonly availabilityShortfallDTok: string;
   readonly trafficShortfallDTok: string;
   readonly shortfallDTok: string;
@@ -575,7 +575,7 @@ describe('delivery accounting and attestation', () => {
     const b = delivery.get(B.address)!;
     assert.equal(b.availabilityBps, 10_000);
     assert.deepEqual(b.probes, { total: 2, passed: 2 });
-    assert.deepEqual(b.requests, { total: 1, ok: 0, failed: 1, cancelled: 0 });
+    assert.deepEqual(b.requests, { total: 1, ok: 0, failed: 1, excused: 0, cancelled: 0 });
     assert.equal(b.trafficShortfallDTok, '5011');
     assert.equal(b.availabilityShortfallDTok, '0');
     assert.equal(b.deliveredBps, Math.floor(((600_000 - 5_011) * 10_000) / 600_000)); // 9916

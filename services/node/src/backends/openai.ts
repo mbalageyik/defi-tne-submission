@@ -101,7 +101,7 @@ export class OpenAIBackend implements Backend {
       if (signal.aborted) throw error;
       throw new BackendError(`cannot reach ${this.base}: ${(error as Error).message}`);
     }
-    if (!res.ok || !res.body) throw new BackendError(`${this.base}/v1/chat/completions: ${await httpErrorMessage(res)}`);
+    if (!res.ok || !res.body) throw new BackendError(`${this.base}/v1/chat/completions: ${await httpErrorMessage(res)}`, res.ok ? undefined : res.status);
     let text = '';
     let firstAt: number | undefined;
     let finishReason: string | undefined;

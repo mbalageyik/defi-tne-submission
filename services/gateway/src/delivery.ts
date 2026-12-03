@@ -3,12 +3,14 @@
  *
  *   contracted = position lots × series lotDTok
  *   S_avail    = (1 − availability) × contracted,   availability = probes passed / probes run in the window
- *   S_traffic  = dTok of failed buyer requests routed to the seller, at most contracted
+ *   S_traffic  = dTok of failed buyer requests routed to the seller that the seller caused, at most contracted
  *   S          = max(S_avail, S_traffic)
  *   deliveredBps = floor(1e4 × (1 − S / contracted))
  *
- * The ledger is rebuilt from the append-only JSONL files at startup, so a restart keeps the evidence.
- * A seller without probes has unknown availability, which is not evidence of a shortfall (S_avail = 0).
+ * Which failures the seller caused is decided per attempt by the gateway (server.ts): a failed receipt
+ * with failedDTokScaled 0 carries the reason it does not count (`excused`). The ledger is rebuilt from
+ * the append-only JSONL files at startup, so a restart keeps the evidence. A seller without probes has
+ * unknown availability, which is not evidence of a shortfall (S_avail = 0).
  */
 import { DTOK_SCALE, type NodeUsage } from '@tne/sdk';
 import { getAddress, type Address } from 'viem';
@@ -103,6 +105,23 @@ export function computeDelivery(inputs: DeliveryInputs): DeliveryOutcome {
 
 export type ReceiptStatus = 'ok' | 'failed' | 'cancelled';
 
+/**
+ * Why a failed attempt is not the seller's shortfall:
+ * - `outside_terms`: the request may exceed the grade's context at par (by the gateway's upper bound of its tokens);
+ * - `request_rejected`: the backend refused the request itself and no other seller served it;
+ * - `over_contracted_load`: the seller already had a minute of its contracted dTok in flight when it got the job;
+ * - `output_beyond_time_limit`: the output streamed at the grade's speed floor or faster until the job time limit;
+ * - `output_limit`: the output exceeded the gateway's per-job limit;
+ * - `buyer_entitlement`: the buyer's failures against this seller already equal its entitlement so far.
+ */
+export type FailureExcuse =
+  | 'outside_terms'
+  | 'request_rejected'
+  | 'over_contracted_load'
+  | 'output_beyond_time_limit'
+  | 'output_limit'
+  | 'buyer_entitlement';
+
 /** One routed request attempt (JSONL under receipts/). */
 export interface UsageReceipt {
   readonly id: string;
@@ -122,12 +141,17 @@ export interface UsageReceipt {
   readonly stream: boolean;
   readonly status: ReceiptStatus;
   readonly error?: string;
+  /** Usage billed: the node's report bounded by what the gateway observed. */
   readonly usage?: NodeUsage;
+  /** The node's own report, when it was more than the gateway billed. */
+  readonly reportedUsage?: NodeUsage;
   /** Served normalized dTok (decimal) and the exact scaled amount. */
   readonly dTok: string;
   readonly dTokScaled: string;
   /** Scaled dTok this attempt adds to the seller's traffic shortfall (failed attempts only). */
   readonly failedDTokScaled: string;
+  /** Why a failed attempt does not count against the seller (failedDTokScaled 0), when it does not. */
+  readonly excused?: FailureExcuse;
   readonly ttftMs?: number;
   readonly durationMs: number;
   readonly tokPerSec?: number;
@@ -161,6 +185,8 @@ export interface SellerStats {
   readonly requests: number;
   readonly ok: number;
   readonly failed: number;
+  /** Failed attempts that do not count against the seller (their receipts say why). */
+  readonly excused: number;
   readonly cancelled: number;
   readonly servedScaled: bigint;
   readonly failedScaled: bigint;
@@ -173,6 +199,7 @@ interface MutableSellerStats {
   requests: number;
   ok: number;
   failed: number;
+  excused: number;
   cancelled: number;
   servedScaled: bigint;
   failedScaled: bigint;
@@ -201,6 +228,7 @@ const emptyStats = (): MutableSellerStats => ({
   requests: 0,
   ok: 0,
   failed: 0,
+  excused: 0,
   cancelled: 0,
   servedScaled: 0n,
   failedScaled: 0n,
@@ -213,6 +241,8 @@ const emptyStats = (): MutableSellerStats => ({
 export class DeliveryLedger {
   private readonly series = new Map<string, SeriesState>();
   private readonly buyers = new Map<string, { perSeries: Map<string, { requests: number; failed: number; dTokScaled: bigint }>; recent: UsageReceipt[] }>();
+  /** Σ failedDTokScaled per (series, seller, buyer). */
+  private readonly failedByBuyer = new Map<string, bigint>();
   readonly store: DataStore;
 
   constructor(store: DataStore) {
@@ -301,10 +331,16 @@ export class DeliveryLedger {
     const st = this.seller(r.seriesId, getAddress(r.seller));
     st.requests++;
     if (r.status === 'ok') st.ok++;
-    else if (r.status === 'failed') st.failed++;
-    else st.cancelled++;
+    else if (r.status === 'failed') {
+      st.failed++;
+      if (BigInt(r.failedDTokScaled) === 0n) st.excused++;
+    } else st.cancelled++;
     st.servedScaled += BigInt(r.dTokScaled);
     st.failedScaled += BigInt(r.failedDTokScaled);
+    if (BigInt(r.failedDTokScaled) > 0n) {
+      const fk = `${r.seriesId}:${r.seller.toLowerCase()}:${r.buyer.toLowerCase()}`;
+      this.failedByBuyer.set(fk, (this.failedByBuyer.get(fk) ?? 0n) + BigInt(r.failedDTokScaled));
+    }
 
     const bk = r.buyer.toLowerCase();
     let b = this.buyers.get(bk);
@@ -329,6 +365,11 @@ export class DeliveryLedger {
     st.probesTotal++;
     if (p.passed) st.probesPassed++;
     st.lastProbe = p;
+  }
+
+  /** Scaled dTok of `buyer`'s failed requests counted against `seller` in a series. */
+  failedOf(seriesId: bigint, seller: Address, buyer: Address): bigint {
+    return this.failedByBuyer.get(`${seriesId}:${seller.toLowerCase()}:${buyer.toLowerCase()}`) ?? 0n;
   }
 
   sellerStats(seriesId: bigint, seller: Address): SellerStats {

@@ -6,13 +6,17 @@
  *   node → gateway   hello{provider, signature, models[{id, digest}], backend, version}
  *                    signature = EIP-191 personal_sign of nodeLoginMessage(nonce) by `provider`
  *   gateway → node   welcome{provider, connectionId}            (or close 4001 on a bad login)
- *   gateway → node   job{jobId, request, probe?}                 · cancel{jobId}
- *   node → gateway   chunk{jobId, delta}* then done{jobId, usage, finish_reason, metrics?} | error{jobId, message}
+ *   gateway → node   job{jobId, request}                         · cancel{jobId}
+ *   node → gateway   chunk{jobId, delta}* then done{jobId, usage, finish_reason, metrics?} | error{jobId, message, reason?}
  *   either way       ping{t} → pong{t}
  *
+ * Availability probes are ordinary jobs: nothing in a job tells a probe from a buyer's request.
  * `usage` follows OpenAI semantics: `completion_tokens` counts every generated token, reasoning
  * included; `reasoning_tokens` (optional) is the reasoning part of it. `metrics.tokPerSec` is the
- * node's own measurement of generation speed (a mock backend reports its configured speed).
+ * node's own measurement of generation speed (a mock backend reports its configured speed). Both are
+ * the node's claims: the gateway bounds them by what it observed (the streamed text, max_tokens).
+ * `error.reason` is `rejected` when the backend refused the request itself (HTTP 400, 413 or 422:
+ * for example a prompt beyond the model's context) and `failed` (the default) for any other failure.
  * Parsers are strict: unknown message types, missing fields and out-of-range values are rejected
  * with a NodeProtocolError. Browser-safe.
  */
@@ -124,7 +128,6 @@ export interface JobMessage {
   readonly type: 'job';
   readonly jobId: string;
   readonly request: NodeJobRequest;
-  readonly probe?: boolean;
 }
 export interface CancelMessage {
   readonly type: 'cancel';
@@ -158,10 +161,16 @@ export interface DoneMessage {
   readonly finish_reason: string;
   readonly metrics?: NodeJobMetrics;
 }
+/** Why a job failed: the backend refused the request itself (`rejected`), or anything else (`failed`). */
+export type JobErrorReason = 'rejected' | 'failed';
+export const JOB_ERROR_REASONS: readonly JobErrorReason[] = ['rejected', 'failed'];
+
 export interface JobErrorMessage {
   readonly type: 'error';
   readonly jobId: string;
   readonly message: string;
+  /** Default `failed`. */
+  readonly reason?: JobErrorReason;
 }
 
 /** Messages the gateway sends. */
@@ -362,9 +371,14 @@ export function parseNodeToGatewayMessage(raw: string | Uint8Array): NodeToGatew
       };
       return o['metrics'] === undefined ? base : { ...base, metrics: parseMetrics(o['metrics']) };
     }
-    case 'error':
-      only(o, ['type', 'jobId', 'message'], 'error');
-      return { type: 'error', jobId: jobId(o['jobId']), message: str(o['message'], 'error.message', 2_000) };
+    case 'error': {
+      only(o, ['type', 'jobId', 'message', 'reason'], 'error');
+      const base = { type: 'error' as const, jobId: jobId(o['jobId']), message: str(o['message'], 'error.message', 2_000) };
+      const reason = o['reason'];
+      if (reason === undefined) return base;
+      if (typeof reason !== 'string' || !(JOB_ERROR_REASONS as readonly string[]).includes(reason)) fail(`error.reason must be one of ${JOB_ERROR_REASONS.join(', ')}`);
+      return { ...base, reason: reason as JobErrorReason };
+    }
     case 'ping':
     case 'pong':
       only(o, ['type', 't'], String(o['type']));
@@ -394,11 +408,10 @@ export function parseGatewayToNodeMessage(raw: string | Uint8Array): GatewayToNo
         protocol: uint(o['protocol'], 'welcome.protocol'),
       };
     case 'job': {
+      // `probe` is accepted and dropped: earlier gateways flagged their availability probes
       only(o, ['type', 'jobId', 'request', 'probe'], 'job');
-      const base = { type: 'job' as const, jobId: jobId(o['jobId']), request: parseNodeJobRequest(o['request']) };
-      if (o['probe'] === undefined) return base;
-      if (typeof o['probe'] !== 'boolean') fail('job.probe must be a boolean');
-      return { ...base, probe: o['probe'] as boolean };
+      if (o['probe'] !== undefined && typeof o['probe'] !== 'boolean') fail('job.probe must be a boolean');
+      return { type: 'job', jobId: jobId(o['jobId']), request: parseNodeJobRequest(o['request']) };
     }
     case 'cancel':
       only(o, ['type', 'jobId'], 'cancel');

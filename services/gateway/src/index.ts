@@ -23,7 +23,7 @@ import { createLogger, errorMessage, type Logger } from '../../shared/log.js';
 import { Attestor } from './attestor.js';
 import { Authenticator } from './auth.js';
 import { createPublic, createViemChainView } from './chain.js';
-import { readGatewayEnv, type GatewayEnv } from './config.js';
+import { defaultTrustMockSpeed, readGatewayEnv, type GatewayEnv } from './config.js';
 import { DeliveryLedger } from './delivery.js';
 import { Market } from './market.js';
 import { Meter } from './metering.js';
@@ -79,7 +79,7 @@ export async function startGateway(env: GatewayEnv, logger: Logger): Promise<Sta
   const registry = new NodeRegistry();
   const router = new Router(registry);
   const probeIntervalSeconds = env.probeIntervalSeconds ?? (local ? 10 : 60);
-  const trustMockSpeed = env.trustMockSpeed ?? local;
+  const trustMockSpeed = env.trustMockSpeed ?? defaultTrustMockSpeed(chainId, deployment.mode);
   const prober = new Prober({ chain, market, registry, ledger, logger: logger.child('probes'), intervalMs: probeIntervalSeconds * 1000, trustMockSpeed });
   const attestor = new Attestor({
     chain,
