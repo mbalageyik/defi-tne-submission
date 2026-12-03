@@ -88,6 +88,16 @@ export function writeDeployment(doc: Deployment, local: boolean, force: boolean)
   return files.map((f) => relative(REPO_ROOT, f));
 }
 
+/**
+ * Writes `doc` to `<dir>/<chainId>.json` only, leaving the repository's records alone (a throwaway local
+ * deployment, e.g. `pnpm dev`); resolves to the path written.
+ */
+export function writeDeploymentFile(doc: Deployment, dir: string): string {
+  const file = join(dir, `${doc.chainId}.json`);
+  writeJsonAtomic(file, doc);
+  return file;
+}
+
 /** Reads and validates the deployment of `chainId` from packages/sdk/deployments (or `file`). */
 export function readDeployment(chainId: number, file?: string): Deployment {
   const path = file ?? sdkDeploymentFile(chainId);

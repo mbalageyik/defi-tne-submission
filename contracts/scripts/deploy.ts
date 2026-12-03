@@ -7,12 +7,17 @@
  *
  * Environment (.env.example): RPC_URL, DEPLOYER_KEY, DEPLOY_MODE, SETTLEMENT_TOKEN, INDEX_PERIOD,
  * REPORT_GRACE, SEED, CCHAIN_RPC_URL, L1_RPC_URL, TELEPORTER_MESSENGER, CCHAIN_BLOCKCHAIN_ID,
- * L1_BLOCKCHAIN_ID, FORCE. A `.env` at the repository root is read when present.
+ * L1_BLOCKCHAIN_ID, FORCE, DEPLOYMENTS_OUT_DIR. A `.env` at the repository root is read when present.
  *
  * Writes packages/sdk/deployments/<chainId>.json and contracts/deployments/<network>.json for every chain
  * deployed to, then regenerates the SDK's deployments index and ABIs. A deployment record of a non-local
  * chain is never overwritten unless FORCE=1. SEED (default: true on local devnets, false elsewhere) runs
  * scripts/seed.ts afterwards (`--live` off local devnets).
+ *
+ * DEPLOYMENTS_OUT_DIR (or `--out-dir <dir>`; a relative path is taken from the repository root) writes
+ * each document to <dir>/<chainId>.json instead and leaves the repository's records and the generated
+ * SDK files untouched: throwaway local chains (`pnpm dev`, `pnpm e2e`) hand that file to the services
+ * (DEPLOYMENTS_FILE) and the web app.
  */
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -20,9 +25,9 @@ import type { Address, Hex } from 'viem';
 import { accountSource, at, demoAccounts, IDX, type DemoAccount } from './lib/accounts.js';
 import { connect, errorSummary, type ChainContext } from './lib/chain.js';
 import { deployAll, type DeployResult, type DeployTarget } from './lib/deployAll.js';
-import { networkName, regenerateSdk, toDocument, writeDeployment, assertWritable } from './lib/deployments.js';
+import { networkName, regenerateSdk, toDocument, writeDeployment, writeDeploymentFile, assertWritable } from './lib/deployments.js';
 import { argValue, envAddress, envBool, envBytes32, envSeconds, envString, envUrl, loadDotEnv } from './lib/env.js';
-import { DEPLOYMENT_MODES, type Deployment, type DeploymentMode } from './lib/sdk.js';
+import { DEPLOYMENT_MODES, REPO_ROOT, type Deployment, type DeploymentMode } from './lib/sdk.js';
 
 export interface DeployConfig {
   readonly mode: DeploymentMode;
@@ -40,6 +45,8 @@ export interface DeployConfig {
   readonly force: boolean;
   /** Seed afterwards; undefined = on local devnets only. */
   readonly seed?: boolean;
+  /** Write the documents to `<outDir>/<chainId>.json` only (no repository records, no SDK regeneration). */
+  readonly outDir?: string;
   readonly log?: (line: string) => void;
 }
 
@@ -66,6 +73,7 @@ export function configFromEnv(argv: readonly string[] = process.argv.slice(2)): 
   const settlementToken = envAddress('SETTLEMENT_TOKEN');
   const cchainBlockchainID = envBytes32('CCHAIN_BLOCKCHAIN_ID');
   const l1BlockchainID = envBytes32('L1_BLOCKCHAIN_ID');
+  const outDir = argValue(argv, 'out-dir') ?? envString('DEPLOYMENTS_OUT_DIR');
   const config: DeployConfig = {
     mode,
     rpcUrl:
@@ -89,6 +97,7 @@ export function configFromEnv(argv: readonly string[] = process.argv.slice(2)): 
     ...(l1BlockchainID !== undefined ? { l1BlockchainID } : {}),
     force: envBool('FORCE', false),
     ...(seedRaw !== undefined ? { seed: envBool('SEED', false) } : {}),
+    ...(outDir !== undefined ? { outDir: resolve(REPO_ROOT, outDir) } : {}),
   };
   return config;
 }
@@ -113,7 +122,7 @@ export async function runDeploy(config: DeployConfig): Promise<DeployOutcome> {
   const deployer = at(accounts, IDX.ops);
 
   // Refuse before spending anything when a record would be overwritten.
-  for (const ctx of [core, cchain]) if (ctx) assertWritable(ctx.chainId, ctx.local, config.force);
+  if (config.outDir === undefined) for (const ctx of [core, cchain]) if (ctx) assertWritable(ctx.chainId, ctx.local, config.force);
   for (const ctx of [core, cchain]) {
     if (!ctx) continue;
     const balance = await ctx.publicClient.getBalance({ address: deployer.address });
@@ -154,10 +163,10 @@ export async function runDeploy(config: DeployConfig): Promise<DeployOutcome> {
     ...(cchain && result.cchain ? ([[cchain, result.cchain]] as const) : []),
   ] as const) {
     const doc = toDocument(result, chain, { network: networkName(ctx.chainId, ctx.local), deployedAt });
-    files.push(...writeDeployment(doc, ctx.local, config.force));
+    files.push(...(config.outDir === undefined ? writeDeployment(doc, ctx.local, config.force) : [writeDeploymentFile(doc, config.outDir)]));
     documents.push(doc);
   }
-  const regenerated = await regenerateSdk();
+  const regenerated = config.outDir === undefined ? await regenerateSdk() : undefined;
 
   const txs = core.stats.txs + (cchain?.stats.txs ?? 0);
   log('');
@@ -172,7 +181,9 @@ export async function runDeploy(config: DeployConfig): Promise<DeployOutcome> {
   log('');
   log(`Wrote ${files.join(', ')}`);
   log(
-    `SDK: deployments index ${regenerated.deployments ? 'regenerated' : 'up to date'}, ABIs ${regenerated.abis ? 'regenerated' : 'up to date'}.`,
+    regenerated
+      ? `SDK: deployments index ${regenerated.deployments ? 'regenerated' : 'up to date'}, ABIs ${regenerated.abis ? 'regenerated' : 'up to date'}.`
+      : 'SDK: not regenerated (DEPLOYMENTS_OUT_DIR): the repository deployment records are unchanged.',
   );
   return { result, documents, files, accounts, core, ...(cchain ? { cchain } : {}) };
 }

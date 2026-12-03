@@ -1,7 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { network } from 'hardhat';
 import { getAddress, parseEventLogs, sha256, stringToBytes, zeroHash, type Address, type LocalAccount } from 'viem';
 import { configFromEnv } from '../scripts/deploy.js';
@@ -10,7 +13,7 @@ import { IDX } from '../scripts/lib/accounts.js';
 import { abiOf } from '../scripts/lib/artifacts.js';
 import { chainNow, connectProvider, timeMachine, type ChainContext, type TimeMachine } from '../scripts/lib/chain.js';
 import { INDEX_KEYS, SLICE_INSTRUMENT, deployAll, type DeployResult } from '../scripts/lib/deployAll.js';
-import { networkName, toDocument } from '../scripts/lib/deployments.js';
+import { networkName, readDeployment, toDocument, writeDeploymentFile } from '../scripts/lib/deployments.js';
 import { loadDotEnv } from '../scripts/lib/env.js';
 import { Protocol } from '../scripts/lib/protocol.js';
 import { COMPLETED_SERIES, HISTORY_PERIODS, PROVIDERS, usd } from '../scripts/lib/seedPlan.js';
@@ -21,6 +24,7 @@ import {
   DeliveryWindow,
   Grade,
   IndexFlag,
+  REPO_ROOT,
   Region,
   Roles,
   SLICE_MAIN_PATH,
@@ -793,7 +797,7 @@ describe('multichain-local deployment and seed', async () => {
 describe('deploy configuration from the environment', () => {
   // a developer's .env is read once here, so the cases below see only the variables they set
   loadDotEnv();
-  const NAMES = ['DEPLOY_MODE', 'RPC_URL', 'L1_RPC_URL', 'CCHAIN_RPC_URL', 'DEPLOYER_KEY', 'SETTLEMENT_TOKEN', 'INDEX_PERIOD', 'REPORT_GRACE', 'SEED', 'FORCE', 'TELEPORTER_MESSENGER', 'CCHAIN_BLOCKCHAIN_ID', 'L1_BLOCKCHAIN_ID'];
+  const NAMES = ['DEPLOY_MODE', 'RPC_URL', 'L1_RPC_URL', 'CCHAIN_RPC_URL', 'DEPLOYER_KEY', 'SETTLEMENT_TOKEN', 'INDEX_PERIOD', 'REPORT_GRACE', 'SEED', 'FORCE', 'TELEPORTER_MESSENGER', 'CCHAIN_BLOCKCHAIN_ID', 'L1_BLOCKCHAIN_ID', 'DEPLOYMENTS_OUT_DIR'];
   const withEnv = <T>(vars: Record<string, string>, fn: () => T): T => {
     const saved = new Map(NAMES.map((n) => [n, process.env[n]]));
     for (const n of NAMES) delete process.env[n];
@@ -824,6 +828,23 @@ describe('deploy configuration from the environment', () => {
     assert.deepEqual([local.mode, local.rpcUrl, local.l1RpcUrl, local.seed, local.force, local.indexPeriod], ['multichain-local', 'http://127.0.0.1:8545', 'http://127.0.0.1:8546', false, true, 900n]);
     const l1 = withEnv({ DEPLOY_MODE: 'l1', CCHAIN_RPC_URL: 'https://c.example/rpc', L1_RPC_URL: 'https://l1.example/rpc' }, () => configFromEnv([]));
     assert.deepEqual([l1.rpcUrl, l1.l1RpcUrl, l1.teleporterMessenger], ['https://c.example/rpc', 'https://l1.example/rpc', '0x253b2784c75e510dD0fF1da844684a1aC0aa5fcf']);
+  });
+
+  it('writes throwaway deployments to DEPLOYMENTS_OUT_DIR or --out-dir (relative to the repository root)', () => {
+    assert.equal(withEnv({}, () => configFromEnv([])).outDir, undefined);
+    assert.equal(withEnv({ DEPLOYMENTS_OUT_DIR: '.tne/deployments' }, () => configFromEnv([])).outDir, join(REPO_ROOT, '.tne', 'deployments'));
+    const dir = mkdtempSync(join(tmpdir(), 'tne-deployments-'));
+    try {
+      assert.equal(withEnv({ DEPLOYMENTS_OUT_DIR: '.tne/elsewhere' }, () => configFromEnv(['--out-dir', dir])).outDir, dir);
+      const committed = readFileSync(join(REPO_ROOT, 'packages', 'sdk', 'deployments', '31337.json'), 'utf8');
+      const doc = readDeployment(31337);
+      const file = writeDeploymentFile({ ...doc, deployedAt: '2026-12-01T00:00:00.000Z' }, dir);
+      assert.equal(file, join(dir, '31337.json'));
+      assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...doc, deployedAt: '2026-12-01T00:00:00.000Z' });
+      assert.equal(readFileSync(join(REPO_ROOT, 'packages', 'sdk', 'deployments', '31337.json'), 'utf8'), committed);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('rejects incomplete or malformed settings', () => {
