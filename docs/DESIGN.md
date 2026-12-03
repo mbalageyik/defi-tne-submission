@@ -21,7 +21,7 @@ Colour comes only from these tokens. No hex literal outside `tokens.css`. No six
 | `--sunk` | `#f0f0ed` | `#121a1f` | inputs, code, the address strip |
 | `--fg` | `#16202a` | `#e8edf1` | text, non-price quantities (counts, balances, lots) |
 | `--mut` | `#5a6874` | `#8fa0ad` | secondary text, section labels, table headers |
-| `--faint` | `#8593a0` | `#6d7d8a` | provenance captions (timestamp · n · block) |
+| `--faint` | `#626f7b` | `#7a8a97` | provenance captions (timestamp · n · block); ≥ 4.5:1 on `--bg`, `--panel` and `--sunk` in both themes |
 | `--line` | `#e2e6ea` | `#232e36` | structural rules: header, section, table head |
 | `--hair` | `#eceff2` | `#1b242b` | row separators |
 | `--accent` | `#1B4D6B` | `#6FB3D6` | structure: links, active nav, primary buttons, focus ring, **posted** prices (resting bids and asks) |
@@ -120,7 +120,17 @@ browser's.
 | `Empty` / `ErrorState` / `Loading` / `Notice` | the states in §7 |
 | `TxButton` | runs a `useTx` plan; shows `Confirm in wallet…` → `Pending…`; disabled with a visible reason |
 | `AmountInput` | decimal or integer text input with unit suffix, `inputMode`, exact parsing (`parseDecimal`), inline error, optional MAX |
-| `Toast` | live region, bottom right (full width on phones); pending · confirmed · failed · info; explorer link |
+| `Toast` | live region, bottom right (full width on phones); pending · confirmed · failed · info; explorer link; a failed transaction is an alert (announced at once) |
+| `Missing` | the honest em dash; screen readers hear its reason (visually hidden) instead of "dash" |
+| `ActivityNote` | one small line, `DEMO ACTIVITY` label in a dashed box, where trades and makers appear (Markets, a series page, the Overview market figures) and in the footer: on this build's networks the activity is the team's fictional demo accounts (seed script and simulator) |
+| `Glossary` | the terms a page uses (DGT, dTok, lot, imbalance, grade, collateral, print, VWAP, slice, corridor, levy, cover…), one line each, under the page title; definitions in `lib/glossary.ts` |
+| `ServiceNotice` | a part that needs the gateway or the keeper's dev server: "Runs with the local stack" when the build has none for the network (the static site on Fuji), "Gateway not running" with `Check again` when it does not answer; always the command (`pnpm dev`), never red |
+| Wallet (`Wallet.tsx`) | public networks: connect buttons for the wallets the browser announces (Core, MetaMask), `Add Avalanche Fuji to wallet`, where test funds come from (Fuji AVAX faucet, the tUSDC Faucet), and `Switch to Fuji` in the header while the wallet is on another chain |
+
+Every page is its own chunk, loaded on first visit behind the shell (`Loading the page…`); the shell
+reads the head, liveness and settlement token from small modules, so the contract ABIs load with the
+pages. Health checks of the gateway and the keeper run once and then on request: a closed port costs one
+console line, and nothing local is asked while the local chain is down.
 
 Buttons: 32px tall (40px on coarse pointers). Primary = `--accent` ground, `--bg` text. Secondary = 1px
 `--line` border, `--fg` text, border turns `--accent` on hover. Destructive (cancel an order) = `--critical`
@@ -176,8 +186,9 @@ Primary / Resale neutral outline; own orders add `YOURS` accent outline.
 | Empty | 1px dashed `--line` box: uppercase label (`NO SERIES LISTED`) + one sentence on what fills it and who does it ("The keeper lists hourly series; ops can list more") |
 | Error | 2px `--critical` left rule: label (`COULD NOT READ THE ORDER BOOK`) + first line of the error + `Retry` |
 | Not deployed | full-width notice in place of the page: "Not deployed on Avalanche Fuji (43113)", what to run, buttons to switch to networks that have a deployment |
+| Service not here | a dashed box in place of the part (`ServiceNotice`): what the part does, that it runs with the local stack, `pnpm dev`; `Check again` when a configured service does not answer. Not an error: no red |
 | Stale deployment / RPC down | same notice: names the RPC URL, the missing code, and the fix (`pnpm dev`) |
-| Wallet | not connected → ticket shows `Connect a wallet` (or, on the local devnet, `Act as…` demo accounts); wrong chain → `Switch wallet to Local devnet` |
+| Wallet | not connected → ticket shows `Connect a wallet` (or, on the local devnet, `Act as…` demo accounts); on Fuji the connect prompts offer the browser wallets, `Add Avalanche Fuji` and the faucets; wrong chain → `Switch to Fuji` in the header and the account menu (a transaction also asks the wallet to switch first) |
 | Pending transaction | button `Confirm in wallet…` then `Pending…`; toast with hash and explorer link; multi-step plans say `Step 1 of 2 · Approve tUSDC` |
 | Confirmed | toast `Confirmed in block 1,207`, data refetches from the new block |
 | Failed | toast in `--critical` with the decoded reason in plain words ("Trading in this series has closed (TradingClosed)") and the raw first line under `Details` |
@@ -191,10 +202,27 @@ Primary / Resale neutral outline; own orders add `YOURS` accent outline.
 - "Market" or the contract name, not "the exchange", in prose. Test networks say `tUSDC` and "test tokens".
 - Demo accounts are fictional (SPEC §9); the consent authority is labelled **simulated** wherever it appears.
 
+### Accessibility (WCAG 2.1 AA)
+
+- Text contrast ≥ 4.5:1 in both themes on every ground, captions and chip labels included (`--faint`
+  above); `--ghost` is for the em dash, disabled controls and borders only.
+- Every control shows the 2px `--accent` focus ring, selects and text inputs included (inside a
+  segmented control the ring sits inset). The account menu moves focus with the arrow keys, Home and End.
+- Links inside running text are underlined; navigation, tickers and table links are not.
+- Every input has a label; icon-like and repeated buttons have names that say what they act on
+  ("Buy into ask #41 at $2.455", "Copy CapacityExchange address"); table action columns have a header.
+- Toasts are a polite live region; a failed transaction is an alert.
+- Tables stack or scroll on phones; a container that scrolls sideways takes keyboard focus while it
+  overflows. Nothing is wider than 390 px.
+
 ## 9 · Wireframes (desktop 1440; phone notes below each)
 
-The built pages against the seeded local devnet are in `docs/screenshots/`: Overview and Markets at
-1440 px, and a Series page acting as the demo buyer at 1440 px and 390 px.
+The built pages against the seeded local devnet are in `docs/screenshots/` (light theme, 1440 px wide
+at 2×, phones at 390 px): `overview.png`, `markets.png`, `series.png` and `series-phone.png` (the demo
+buyer on a trading series), `provide.png` (Lisbon Homelab), `use.png` and `use-phone.png` (the demo buyer
+in delivery, with a signed key and one Try it request), `desk.png` and `desk-slice.png` (a slice waiting
+for the simulated consent authority), `index.png`, `index-key.png`, `assurance.png` (the fund's LP) and
+`network.png`. `apps/web/scripts/screenshots.cjs` takes them (`SCALE=2 PLAIN=1`).
 
 ```
 ┌ HEADER ──────────────────────────────────────────────────────────────────────────────────────┐
@@ -212,12 +240,17 @@ Providers sell standardized throughput against collateral; buyers pay into contr
 same transaction; delivery is measured and settled on chain.        (body, ≤ 68 ch)
 chain 31337 · block 1,204 · 4 Dec 2026 10:02 UTC
 
-──── INDEX · LATEST PUBLISHED POINTS ─────────────────────────────────────────────────────────
+[BUY CAPACITY] [SELL CAPACITY] [READ THE INDEX]  Local devnet: no wallet needed, act as a demo account
+DGT · dTok · LOT · IMBALANCE — one line each (Glossary)
+──── INDEX · OFFICIAL VALUES ─────────────────────────────────────────────────────────────────
 DGT.G1.USE.D2     DGT.G2.EUW.D2     DGT.G3.EUW.D1     DGT.G4.EUW.D0     SLICE.PTU.AZURE-OPENAI
-$3.120 /M dTok    $2.450 /M dTok    —                 $0.620 /M dTok    0.6244 per $1 face
-[SUFFICIENT]      [CARRIED][LOW N]  no published pt   [SUFFICIENT]      [SUFFICIENT]
-╱╲_╱‾╲_ (24 pts)  ‾‾╲_╱‾‾           ·                 _╱‾╲_╱            ‾‾‾‾
-09:00–10:00 UTC · n = 7 · 5 pairs                                      (caption per tile)
+$4.820 /M dTok    $2.460 /M dTok    No official       $0.621 /M dTok    0.6500 per $1 face
+official · 4 Dec  official · 4 Dec  value yet         official · 4 Dec  official · 4 Dec
+09:00–10:00 UTC · 09:00–10:00 UTC · none of 12        …                 …
+2 h ago · n = 7 · 2 h ago · n = 7 · published periods
+5 pairs           5 pairs           passed the tests
+╱╲_╱‾╲_ (history) ‾‾╲_╱‾‾                             _╱‾╲_╱            ‾‾‾‾
+latest 10:00–11:00 UTC [CARRIED][NO TRADES]                            (secondary, per tile)
 ──── MARKET ──────────────────────────────────────────────────────────────────────────────────
 SERIES LISTED   OPEN INTEREST      NOTIONAL TRADED        PROVIDERS               ASSURANCE FUND
 42              1,240 lots         $18,204.00 tUSDC       7 qualified of 9        $50,412.80 tUSDC
@@ -236,8 +269,11 @@ Holder of a commitment     Assign a slice with provider consent            Desk 
 Liquidity provider         Deposit into the Delivery Assurance Fund        Assurance →   Assurance LP
 Protocol / risk team       Read the index feed                             Index →       —
 ```
-Phone: tiles 1 per row (value + chips + sparkline full width); stats 2 per row; steps stacked; the role
-table stacks.
+The headline is the key's official value (its last sufficient period, or a released outlier hold) with
+that period, its age against chain time and its n and pairs. The latest period's flags follow as
+secondary information, so an empty latest period (NO TRADES) never hides the value or captions it with
+`n = 0`. A key without an official value says so in words. Phone: tiles 2 per row (1 below 360 px);
+stats 2 per row; steps stacked; the role table stacks.
 
 ### 9.2 Markets `#/markets`
 
@@ -312,10 +348,14 @@ DEPOSITED $80.00   REQUIRED $25.00   OPEN NOTIONAL $14.40   FREE $55.00   rule: 
 ```
 USE
 Your capacity
-──── HOLDINGS ───── table: series · units · window · state · rate (dTok/min) · [Redeem]
+──── HOLDINGS ───── table: series · units · window · state · rate (dTok/min) · [Redeem]; rows in the order
+                   they need the holder (drawing, redeemable, settling, upcoming); finalized series with
+                   nothing to redeem fold into one row "24 finalized series · 96 units · nothing to
+                   redeem [Show them]"; the caption keeps the totals (n held, redeemable now)
 ──── API KEY ────── [Sign API key] → key (copy) · expires · "signed by your wallet, not stored"
 ──── QUICKSTART ─── curl / OpenAI SDK snippets with the gateway URL
 ──── USAGE ──────── from the gateway: requests · dTok metered · failed, per series
+(Try it and Usage show a ServiceNotice where the build has no gateway, as the static site on Fuji)
 ```
 
 ### 9.6 Desk `#/desk`
@@ -335,8 +375,12 @@ Commitment slices
 ```
 INDEX
 Compute Price Index
-──── KEYS ───────── table: key · latest value · flags · period · n · pairs · volume
-──── KEY DETAIL ─── points table (period · value · VWAP · n · pairs · volume · flags), sparkline,
+──── KEYS ───────── table: key · official value · official period · age · n · pairs · volume (of the
+                   official period) · latest period with its flags · published; "none yet" in words
+                   for a key without an official value
+──── KEY DETAIL ─── official value (period, age, n) · latest period with flags · this period so far;
+                    points table (period · value · VWAP · n · pairs · volume · flags) over the last
+                    week, runs of three or more empty periods folded into one row; sparkline;
                     current period stats (provisional flags), feed address + AggregatorV3 snippet
 ──── METHODOLOGY ── thresholds (n ≥ 5 · pairs ≥ 3 · pair ≤ 40% · seller ≤ 30% · buyer ≤ 20% · band 30%)
 ```
