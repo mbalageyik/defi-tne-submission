@@ -54,7 +54,7 @@ jobs:
         env:
           FORCE: ${{ inputs.force && '1' || '' }}
           SEED: "false"
-        run: pnpm --filter @tne/contracts deploy
+        run: pnpm --filter @tne/contracts run deploy
       - name: Seed testnet demo activity
         if: ${{ inputs.seed }}
         run: pnpm --filter @tne/contracts seed -- --live

@@ -64,7 +64,7 @@ T&E Compute L1 (202612)                         Avalanche C-Chain (43113 Fuji / 
 5. Deploy the protocol (from the repository root):
    ```bash
    DEPLOY_MODE=l1 CCHAIN_RPC_URL=https://api.avax-test.network/ext/bc/C/rpc L1_RPC_URL=<L1 RPC URL> \
-   CCHAIN_BLOCKCHAIN_ID=<0x…> L1_BLOCKCHAIN_ID=<0x…> DEPLOYER_KEY=<key> pnpm --filter @tne/contracts deploy
+   CCHAIN_BLOCKCHAIN_ID=<0x…> L1_BLOCKCHAIN_ID=<0x…> DEPLOYER_KEY=<key> pnpm --filter @tne/contracts run deploy
    ```
 6. Add the L1 to Core / MetaMask (chain ID 202612, symbol TNEG, the RPC URL) and open the web app
    → Network page; the L1 appears with its contracts and the ICM bridge.

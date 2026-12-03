@@ -15,7 +15,7 @@ web app) use the root `pnpm dev` script (SPEC §10). The sections below run each
 ## Before you start
 
 1. `pnpm install` once at the repository root.
-2. Deploy the contracts to the chain the services will use (`pnpm --filter @tne/contracts deploy`, or
+2. Deploy the contracts to the chain the services will use (`pnpm --filter @tne/contracts run deploy`, or
    `pnpm dev` for the local chain). The deploy script writes the deployments document
    `packages/sdk/deployments/<chainId>.json` (SPEC §5), which every service reads.
 3. Optional: copy `.env.example` to `.env` at the repository root. Each service loads `<repo>/.env`;
@@ -28,7 +28,7 @@ that says what to do, for example:
 
 ```
 contracts are not deployed on chain 31337: no deployments file for it. Deploy first (`pnpm dev` does it
-for the local chain, or `pnpm --filter @tne/contracts deploy`), or set DEPLOYMENTS_FILE.
+for the local chain, or `pnpm --filter @tne/contracts run deploy`), or set DEPLOYMENTS_FILE.
 ```
 
 Exit status: `2` for an invalid setting (the message names the variable), `1` when the service cannot

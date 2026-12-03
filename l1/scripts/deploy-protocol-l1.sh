@@ -10,4 +10,4 @@ cd "$(dirname "$0")/../.."
 : "${CCHAIN_BLOCKCHAIN_ID:?set CCHAIN_BLOCKCHAIN_ID (hex, 0x…)}"
 : "${L1_BLOCKCHAIN_ID:?set L1_BLOCKCHAIN_ID (hex, 0x…)}"
 pnpm --filter @tne/contracts build
-DEPLOY_MODE=l1 pnpm --filter @tne/contracts deploy
+DEPLOY_MODE=l1 pnpm --filter @tne/contracts run deploy

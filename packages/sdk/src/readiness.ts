@@ -25,7 +25,7 @@ export function selectDeployment(chainId: number, local?: { readonly document: u
   if (!bundled) {
     throw new DeploymentError(
       `contracts are not deployed on chain ${chainId}: no deployments file for it. ` +
-        `Deploy first (\`pnpm dev\` does it for the local chain, or \`pnpm --filter @tne/contracts deploy\`), or set DEPLOYMENTS_FILE.`,
+        `Deploy first (\`pnpm dev\` does it for the local chain, or \`pnpm --filter @tne/contracts run deploy\`), or set DEPLOYMENTS_FILE.`,
     );
   }
   return bundled;
@@ -103,7 +103,7 @@ export async function assertDeploymentLive(
     const list = result.missingCode.map((c) => `${c.name} (${c.address})`).join(', ');
     throw new DeploymentError(
       `contracts are not deployed on chain ${deployment.chainId}${where}: no code at ${list}. ` +
-        `The deployments file is stale (was the local chain restarted?): redeploy with \`pnpm --filter @tne/contracts deploy\` or \`pnpm dev\`.`,
+        `The deployments file is stale (was the local chain restarted?): redeploy with \`pnpm --filter @tne/contracts run deploy\` or \`pnpm dev\`.`,
     );
   }
 }

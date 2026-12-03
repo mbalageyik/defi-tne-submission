@@ -101,7 +101,7 @@ curl http://127.0.0.1:8787/v1/chat/completions -H "Authorization: Bearer $TNE_KE
 - **Fuji (one click):** add the repository secret `FUJI_DEPLOYER_KEY` (a Fuji-funded key), then run the
   **Deploy to Fuji** action. Addresses are committed to `packages/sdk/deployments/43113.json`,
   `docs/DEPLOYMENTS.md` and the table below; the **Pages** action publishes the live demo.
-- **From a terminal:** `RPC_URL=https://api.avax-test.network/ext/bc/C/rpc DEPLOYER_KEY=… pnpm --filter @tne/contracts deploy`
+- **From a terminal:** `RPC_URL=https://api.avax-test.network/ext/bc/C/rpc DEPLOYER_KEY=… pnpm --filter @tne/contracts run deploy`
 - **Avalanche L1:** `l1/README.md` (Builder Console or avalanche-cli), then `DEPLOY_MODE=l1`.
 
 ## Deployments

@@ -14,4 +14,4 @@ fi
 avalanche blockchain deploy "$NAME" --local
 avalanche blockchain describe "$NAME"
 echo
-echo "Next: DEPLOY_MODE=l1 L1_RPC_URL=<RPC URL above> pnpm --filter @tne/contracts deploy"
+echo "Next: DEPLOY_MODE=l1 L1_RPC_URL=<RPC URL above> pnpm --filter @tne/contracts run deploy"
