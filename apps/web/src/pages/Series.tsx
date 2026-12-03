@@ -1,38 +1,41 @@
 /**
- * Series detail (docs/DESIGN.md §9.3): the series' terms and state, its order book next to the trade
- * ticket, recent trades, and settlement with redemption for holders.
+ * Series detail (docs/DESIGN.md §4.3), as dense as a terminal: the ticker decoded like a route code with
+ * its phase and countdown, the trade ticket beside the page from the top (sticky, so Buy stays above the
+ * fold at 1440 × 900), the phases on a time rail, the figures, the key's hourly prints, the order book
+ * beside its depth, the recent trades; then the settlement sheet and what settlement would pay.
+ *
+ * One DOM for every width (§4.11): the order is breadcrumb and h1 line, ticket, rail, figures, activity
+ * note, chart, book, depth, trades, settlement, outcomes. From 1024 px CSS grid puts the ticket in the
+ * right columns (5 of 12, 4 from 1280); on phones CSS order puts the figures before the rail and the
+ * chart after the depth.
  */
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAccount } from 'wagmi';
-import { PRICE_UNIT, Side } from '@tne/sdk';
+import { Side } from '@tne/sdk';
 import { ActivityNote } from '../components/ActivityNote.js';
+import { LinkArrow } from '../components/atlas/icons.js';
+import { SheetHeader } from '../components/atlas/SheetHeader.js';
+import { StatusDot } from '../components/atlas/StatusDot.js';
+import { Page } from '../components/Page.js';
+import { ProtocolGate } from '../components/ProtocolGate.js';
+import { DepthPanel } from '../components/series/DepthPanel.js';
 import { OrderBook } from '../components/series/OrderBook.js';
+import { PriceChart } from '../components/series/PriceChart.js';
+import { Scenarios } from '../components/series/Scenarios.js';
+import { SeriesCrumbs, SeriesHeading, SeriesRail, SeriesTitle } from '../components/series/SeriesHeader.js';
+import { SeriesFigures } from '../components/series/SeriesFigures.js';
 import { Settlement } from '../components/series/Settlement.js';
 import { Ticket, type TicketMode } from '../components/series/Ticket.js';
 import { Trades } from '../components/series/Trades.js';
-import { ProtocolGate } from '../components/ProtocolGate.js';
-import { Stat } from '../components/Stat.js';
-import { Empty, ErrorState } from '../components/States.js';
-import { StatusChip } from '../components/StatusChip.js';
+import { Empty, ErrorState, Loading } from '../components/States.js';
 import type { BookOrder } from '../lib/book.js';
 import { useChainNow } from '../lib/clock.js';
 import { useDeployed } from '../lib/deployedContext.js';
-import {
-  countText,
-  dataClassText,
-  gradeText,
-  lotsText,
-  moneyText,
-  priceText,
-  regionText,
-  relativeText,
-  windowLengthText,
-  windowText,
-} from '../lib/format.js';
+import { provenanceText, relativeText } from '../lib/format.js';
 import { SeriesNotFoundError, type SeriesDetail } from '../lib/market.js';
 import { useNames, useSeriesDetail, useTokenSymbol } from '../lib/queries.js';
-import { PHASE_INFO } from '../lib/seriesState.js';
+import { isSnapshotChain } from '../lib/snapshot.js';
 import { askFill } from '../lib/ticket.js';
 
 /** Parses the `:id` route parameter: a positive decimal integer, else undefined. */
@@ -46,21 +49,26 @@ export function SeriesPage() {
   const { id } = useParams();
   const seriesId = parseSeriesId(id);
   return (
-    <div className="wrap page">
-      <nav className="back-link" aria-label="Breadcrumb">
-        <Link to="/markets">Markets</Link> <span className="faint">/</span> <span className="mut">Series {seriesId !== undefined ? `#${seriesId}` : ''}</span>
-      </nav>
+    <Page>
       <ProtocolGate inline>
         {seriesId === undefined ? (
-          <Empty label="No such series">
-            {`"${id ?? ''}" is not a series id. `}
-            <Link to="/markets">All series →</Link>
-          </Empty>
+          <div className="min-w-0">
+            <SeriesCrumbs seriesId={undefined} />
+            <SeriesTitle seriesId={undefined} />
+            <div className="mt-6">
+              <Empty label="No such series">
+                {`"${id ?? ''}" is not a series id. `}
+                <Link to="/markets">
+                  <LinkArrow>All series</LinkArrow>
+                </Link>
+              </Empty>
+            </div>
+          </div>
         ) : (
           <SeriesView seriesId={seriesId} />
         )}
       </ProtocolGate>
-    </div>
+    </Page>
   );
 }
 
@@ -73,6 +81,9 @@ export function countdownText(detail: Pick<SeriesDetail, 'series' | 'book' | 'ph
   return `delivery ended ${relativeText(series.end, now)}`;
 }
 
+/** Left columns of the page grid from 1024 px (7 of 12, 8 from 1280). */
+const LEFT = 'min-w-0 lg:col-span-7 lg:col-start-1 xl:col-span-8';
+
 function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
   const protocol = useDeployed();
   const { address } = useAccount();
@@ -83,116 +94,71 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
   const [mode, setMode] = useState<TicketMode>('buy');
   const [selectedId, setSelectedId] = useState<bigint | undefined>(undefined);
 
-  if (query.isError) {
-    if (query.error instanceof SeriesNotFoundError) {
-      return (
+  if (query.isError || !query.data) {
+    let body;
+    if (query.isError && query.error instanceof SeriesNotFoundError) {
+      body = (
         <Empty label="No such series">
-          Series #{String(seriesId)} is not listed on chain {protocol.chainId}. <Link to="/markets">All series →</Link>
+          Series #{String(seriesId)} is not listed on chain {protocol.chainId}.{' '}
+          <Link to="/markets">
+            <LinkArrow>All series</LinkArrow>
+          </Link>
         </Empty>
       );
+    } else if (query.isError) {
+      body = <ErrorState label="Could not read the series" error={query.error} onRetry={() => void query.refetch()} />;
+    } else {
+      body = <Loading chainId={protocol.chainId} />;
     }
-    return <ErrorState label="Could not read the series" error={query.error} onRetry={() => void query.refetch()} />;
-  }
-  const d = query.data;
-  if (!d) {
     return (
-      <>
-        <h1 className="page-title page-title--s">Series #{String(seriesId)}</h1>
-        <p className="caption">Reading chain {protocol.chainId}…</p>
-      </>
+      <div className="min-w-0">
+        <SeriesCrumbs seriesId={seriesId} />
+        <SeriesTitle seriesId={seriesId} />
+        <div className="mt-6">{body}</div>
+      </div>
     );
   }
 
+  const d = query.data;
   const now = clock > d.now ? clock : d.now;
-  const info = PHASE_INFO[d.phase];
   const trading = d.phase === 'trading' || d.phase === 'delivering';
-  const last = d.trades[0];
-  const outstanding = d.book.primaryLots - d.book.redeemedLots;
   const take = (o: BookOrder) => {
     setMode(o.side === Side.Ask ? 'buy' : 'sell');
     setSelectedId(o.id);
   };
 
   return (
-    <>
-      <div className="title-row">
-        <h1 className="page-title page-title--s mono-title">{d.ticker}</h1>
-        <StatusChip chip={{ ...info.chip, label: info.label }} title={info.description} />
-      </div>
-      <p className="terms">
-        <span>{gradeText(d.series.grade)}</span>
-        <span>{regionText(d.series.region)}</span>
-        <span>{dataClassText(d.series.dataClass)}</span>
-        <span>{windowLengthText(d.series.window)}</span>
-        <span>{windowText(d.series.start, d.series.end)}</span>
-        <span>
-          lot {countText(d.series.lotDTPM)} dTPM = {countText(d.series.lotDTok)} dTok
-        </span>
-        <span>tick {priceText(d.series.tick)}</span>
-        <span>min order {lotsText(d.series.minLots)}</span>
-        <span className="tone-posted">{countdownText(d, now)}</span>
-      </p>
+    <div className="flex min-w-0 flex-col gap-14 md:gap-18 lg:gap-24">
+      <div className="grid min-w-0 grid-cols-1 lg:grid-cols-12 lg:gap-x-6">
+        <header className={`${LEFT} lg:row-start-1`}>
+          <SeriesCrumbs seriesId={seriesId} />
+          <SeriesHeading detail={d} countdown={countdownText(d, now)} recorded={isSnapshotChain(protocol.chainId)} />
+          {d.paused ? (
+            <div role="status" className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm bg-caution-wash px-4 py-3 text-ui text-fg">
+              <StatusDot tone="caution" label={<span className="font-semibold">Paused</span>} />
+              <span>Trading is paused by governance: no new orders or fills. Cancels, settlement and redemption still work.</span>
+            </div>
+          ) : null}
+        </header>
 
-      <div className="stats section">
-        <Stat
-          label="Last print"
-          value={last ? priceText(last.price) : null}
-          unit={PRICE_UNIT}
-          tone="transacted"
-          at={last?.timestamp}
-          missing="no trade yet"
-        />
-        <Stat
-          label="Best bid"
-          value={d.orders.bestBid ? priceText(d.orders.bestBid.price) : null}
-          unit={PRICE_UNIT}
-          tone="posted"
-          missing="no resting bid"
-          note={d.orders.bestBid ? `${lotsText(d.orders.bidLots)} bid` : undefined}
-        />
-        <Stat
-          label="Best ask"
-          value={d.orders.bestAsk ? priceText(d.orders.bestAsk.price) : null}
-          unit={PRICE_UNIT}
-          tone="posted"
-          missing="no resting ask"
-          note={d.orders.bestAsk ? `${lotsText(d.orders.askLots)} offered` : undefined}
-        />
-        <Stat
-          label="Volume"
-          value={d.tradeCount > 0 ? countText(d.volumeLots) : null}
-          unit={d.volumeLots === 1n ? 'lot' : 'lots'}
-          note={d.tradeCount > 0 ? `${moneyText(d.volumeNotional)} ${symbol}` : undefined}
-          n={[d.tradeCount, d.tradeCount === 1 ? 'trade' : 'trades']}
-          missing="no trade yet"
-        />
-        <Stat
-          label="Open interest"
-          value={countText(outstanding)}
-          unit={outstanding === 1n ? 'lot' : 'lots'}
-          note={`${moneyText(d.book.escrow)} ${symbol} escrowed`}
-        />
-      </div>
-
-      <ActivityNote chainId={protocol.chainId} />
-
-      {d.paused ? (
-        <div className="banner banner--critical section" role="status">
-          <div className="banner__inner">
-            <span className="label">Paused</span>
-            <span>Trading is paused by governance: no new orders or fills. Cancels, settlement and redemption still work.</span>
+        <div className="mt-6 min-w-0 max-md:order-1 lg:col-span-5 lg:col-start-8 lg:row-span-12 lg:row-start-1 lg:mt-0 lg:self-stretch xl:col-span-4 xl:col-start-9">
+          <div className="lg:sticky lg:top-[calc(var(--a-header)+16px)]">
+            <Ticket protocol={protocol} detail={d} names={names} symbol={symbol} mode={mode} onMode={setMode} selectedId={selectedId} onSelect={setSelectedId} />
           </div>
         </div>
-      ) : null}
 
-      <div className="split section">
-        <section aria-labelledby="book-head">
-          <div className="section__head">
-            <h2 className="label" id="book-head">
-              Order book
-            </h2>
-            <span className="section__note">{trading ? 'take any order by id' : 'resting orders can still be cancelled'}</span>
+        <SeriesRail detail={d} now={now} className={`${LEFT} mt-5 max-md:order-4`} />
+
+        <div className={`${LEFT} mt-6 max-md:order-2`}>
+          <SeriesFigures detail={d} symbol={symbol} />
+          <div className="mt-3">
+            <ActivityNote chainId={protocol.chainId} />
           </div>
+        </div>
+
+        <PriceChart protocol={protocol} detail={d} now={now} className={`${LEFT} mt-8 max-md:order-6`} />
+
+        <div className={`${LEFT} mt-6 grid items-start gap-6 max-md:order-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]`}>
           <OrderBook
             protocol={protocol}
             book={d.orders}
@@ -204,44 +170,45 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
             onTake={take}
             fillOf={(o) => askFill(d, o)}
           />
-        </section>
-        <section aria-labelledby="ticket-head">
-          <div className="section__head">
-            <h2 className="label" id="ticket-head">
-              Ticket
-            </h2>
+          <DepthPanel book={d.orders} seriesId={d.id} />
+        </div>
+
+        <section aria-labelledby="trades-head" className={`${LEFT} mt-10 max-md:order-7`}>
+          <h2 id="trades-head" className="type-display text-h3 text-fg">
+            Recent trades
+          </h2>
+          <div className="mt-3 min-w-0">
+            <Trades protocol={protocol} detail={d} names={names} account={address} />
           </div>
-          <Ticket
-            protocol={protocol}
-            detail={d}
-            names={names}
-            symbol={symbol}
-            mode={mode}
-            onMode={setMode}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-          />
         </section>
       </div>
 
-      <section className="section" aria-labelledby="trades-head">
-        <div className="section__head">
-          <h2 className="label" id="trades-head">
-            Recent trades
-          </h2>
+      <section aria-labelledby="settlement-head" className="min-w-0">
+        <SheetHeader
+          sheet={1}
+          label="Settlement"
+          id="settlement-head"
+          title="Settlement"
+          dek="Permissionless: anyone may settle a seller once the window has ended and its delivery report is in, or the report grace is over."
+          aside={provenanceText({ chainId: protocol.chainId, block: d.head.number, at: d.now })}
+        />
+        <div className="mt-8">
+          <Settlement protocol={protocol} detail={d} names={names} account={address} />
         </div>
-        <Trades protocol={protocol} detail={d} names={names} account={address} />
       </section>
 
-      <section className="section" aria-labelledby="settlement-head">
-        <div className="section__head">
-          <h2 className="label" id="settlement-head">
-            Settlement
-          </h2>
-          <span className="section__note">permissionless: anyone may settle a seller once the window has ended</span>
+      <section aria-labelledby="outcomes-head" className="min-w-0">
+        <SheetHeader
+          sheet={2}
+          label="Outcomes"
+          id="outcomes-head"
+          title="What settlement would pay"
+          dek="The positions of this series run through the contract's settlement rule at three delivery outcomes."
+        />
+        <div className="mt-8 max-w-4xl">
+          <Scenarios detail={d} symbol={symbol} />
         </div>
-        <Settlement protocol={protocol} detail={d} names={names} account={address} />
       </section>
-    </>
+    </div>
   );
 }

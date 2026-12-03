@@ -10,6 +10,11 @@ import { cx } from './classes.js';
 export interface SheetHeaderProps {
   /** Sheet number on this page (numbering restarts on each page). */
   readonly sheet: number;
+  /**
+   * The sheet's number on phones, when a page puts its sheets in another order there (CSS `order`): the
+   * label then reads in the order the reader meets the sheets at each width. Default: `sheet`.
+   */
+  readonly phoneSheet?: number | undefined;
   /** The sheet's short name: "Market", "Delivery". */
   readonly label: string;
   readonly title: ReactNode;
@@ -21,12 +26,20 @@ export interface SheetHeaderProps {
   readonly className?: string | undefined;
 }
 
-export function SheetHeader({ sheet, label, title, id, dek, aside, level = 2, className }: SheetHeaderProps) {
+export function SheetHeader({ sheet, phoneSheet, label, title, id, dek, aside, level = 2, className }: SheetHeaderProps) {
   const Heading = level === 3 ? 'h3' : 'h2';
   return (
     <header className={cx('grid grid-cols-1 gap-y-3 border-t border-fg pt-5 lg:grid-cols-12 lg:gap-x-6', className)}>
       <p className="type-label text-fg-3 lg:col-span-3 lg:pt-2">
-        Sheet {sheet}
+        Sheet{' '}
+        {phoneSheet === undefined || phoneSheet === sheet ? (
+          sheet
+        ) : (
+          <>
+            <span className="md:hidden">{phoneSheet}</span>
+            <span className="max-md:hidden">{sheet}</span>
+          </>
+        )}
         {'\u00a0'}· {label}
       </p>
       <div className={cx('min-w-0', aside ? 'lg:col-span-6' : 'lg:col-span-9')}>

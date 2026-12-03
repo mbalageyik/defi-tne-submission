@@ -1,40 +1,67 @@
 /**
- * Methodology and feeds (docs/DESIGN.md §9.7): the rules the ComputePriceIndex enforces with the
- * thresholds read from the contract, the flag legend, and the IndexFeed adapters (Chainlink
- * AggregatorV3Interface) with a Solidity snippet that reads one.
+ * Methodology and feeds (docs/DESIGN.md §4.4): the thresholds the ComputePriceIndex enforces as a ruled
+ * list of figures read from the contract, the rules in words, the flag legend as StatusDots, and the
+ * IndexFeed adapters (Chainlink AggregatorV3Interface) with a Solidity reader of one.
  */
+import { Link } from 'react-router-dom';
 import type { Address } from 'viem';
-import { explorerUrl } from '@tne/sdk';
-import { ALL_INDEX_FLAG_CHIPS } from '../../lib/chips.js';
-import { aggregatorSnippet, keyKindOf, methodologyRules, type IndexThresholds } from '../../lib/indexData.js';
+import { explorerUrl, INDEX_FLAG_INFO } from '@tne/sdk';
+import { DRIFT_HOLD_CHIP } from '../../lib/chips.js';
+import { aggregatorSnippet, keyKindOf, methodologyRules, thresholdRows, type IndexThresholds } from '../../lib/indexData.js';
+import { keyHref } from '../../lib/routes.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { KeyText } from '../atlas/KeyDecoder.js';
+import { StatusDot } from '../atlas/StatusDot.js';
 import { CodeBlock } from '../CodeBlock.js';
-import { CopyButton } from '../CopyButton.js';
 import { DataTable, type Column } from '../DataTable.js';
+import { AddressValue } from '../network/Kv.js';
 import { Empty } from '../States.js';
-import { StatusChip } from '../StatusChip.js';
+import { FLAG_LOOK, plainText } from './Flags.js';
 
-/** Typographic apostrophes in SDK prose become plain ones in body text. */
-const plainText = (s: string | undefined): string | undefined => s?.replace(/\u2019/g, "'");
+/** Every flag with its look and description, the drift hold beside the outlier hold (the legend). */
+const LEGEND = INDEX_FLAG_INFO.flatMap((f) => {
+  const item = { key: f.name, label: f.label, text: plainText(f.description) ?? '', ...FLAG_LOOK[f.name] };
+  return f.name === 'OUTLIER_HOLD' ? [item, { ...item, key: 'DRIFT_HOLD', label: DRIFT_HOLD_CHIP.label, text: plainText(DRIFT_HOLD_CHIP.title) ?? '' }] : [item];
+});
 
 export function Methodology({ thresholds, periodLength }: { readonly thresholds: IndexThresholds; readonly periodLength: bigint }) {
   return (
-    <div className="stack">
-      <dl className="cpi-rules">
-        {methodologyRules(thresholds, periodLength).map((r) => (
-          <div key={r.title} className="cpi-rules__item">
-            <dt className="label">{r.title}</dt>
-            <dd>{r.text}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="cpi-legend" aria-label="Flags">
-        {ALL_INDEX_FLAG_CHIPS.map((c) => (
-          <span key={c.label} className="cpi-legend__item">
-            <StatusChip chip={c} />
-            <span className="caption">{plainText(c.title)}</span>
-          </span>
-        ))}
+    <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-12 lg:grid-cols-12">
+      <div className="min-w-0 lg:col-span-4">
+        <h3 className="type-label text-fg-3">Thresholds · read from the contract</h3>
+        <dl aria-label="Thresholds" className="mt-3 border-t border-fg">
+          {thresholdRows(thresholds, periodLength).map((t) => (
+            <div key={t.label} className="flex items-baseline justify-between gap-4 border-b border-rule py-3">
+              <dt className="min-w-0 text-ui text-fg-2">
+                {t.label}
+                {t.note ? <span className="block text-caption text-fg-3">{t.note}</span> : null}
+              </dt>
+              <dd className="m-0 shrink-0 type-figure text-fig-m text-fg">{t.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="min-w-0 lg:col-span-8">
+        <h3 className="type-label text-fg-3">Rules</h3>
+        <dl aria-label="Rules" className="mt-3 grid grid-cols-1 gap-x-8 border-t border-fg md:grid-cols-2">
+          {methodologyRules(thresholds, periodLength).map((r) => (
+            <div key={r.title} className="min-w-0 border-b border-rule py-4">
+              <dt className="text-ui font-semibold text-fg">{r.title}</dt>
+              <dd className="m-0 mt-1.5 max-w-none text-body text-fg-2">{r.text}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="min-w-0 lg:col-span-12">
+        <h3 className="type-label text-fg-3">Flags on a published point</h3>
+        <ul aria-label="Flags" className="mt-3 grid grid-cols-1 gap-x-8 border-t border-fg sm:grid-cols-2 xl:grid-cols-3">
+          {LEGEND.map((f) => (
+            <li key={f.key} className="flex min-w-0 flex-col gap-1 border-b border-rule py-3">
+              <StatusDot tone={f.tone} hollow={f.hollow} label={f.label} className="text-ui font-medium text-fg" />
+              <span className="text-caption text-fg-2">{f.text}</span>
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );
@@ -50,30 +77,23 @@ export function FeedsTable({ protocol }: { readonly protocol: DeployedProtocol }
     .map(([label, address]) => ({ label, address }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const columns: Column<FeedRow>[] = [
-    { key: 'label', header: 'Key', mono: true, nowrap: true, primary: true, render: (r) => r.label },
+    {
+      key: 'label',
+      header: 'Key',
+      nowrap: true,
+      primary: true,
+      render: (r) => (
+        <Link to={keyHref(r.label)} className="whitespace-nowrap text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+          <KeyText text={r.label} />
+        </Link>
+      ),
+    },
     { key: 'unit', header: 'Answer', render: (r) => (keyKindOf(r.label) === 'slice' ? 'per $1 face, 6 decimals' : '$/M dTok, 6 decimals') },
     {
       key: 'address',
       header: 'IndexFeed',
-      mono: true,
       block: true,
-      render: (r) => {
-        const href = explorerUrl(protocol.chainId, 'address', r.address, protocol.explorer);
-        return (
-          <span className="row">
-            {href ? (
-              <a className="addr" href={href} target="_blank" rel="noreferrer" title={r.address}>
-                {r.address} ↗
-              </a>
-            ) : (
-              <span className="addr" title={`${r.address} (no block explorer on this network)`}>
-                {r.address}
-              </span>
-            )}
-            <CopyButton text={r.address} what={`${r.label} feed address`} />
-          </span>
-        );
-      },
+      render: (r) => <AddressValue value={r.address} what={`${r.label} feed address`} href={explorerUrl(protocol.chainId, 'address', r.address, protocol.explorer)} />,
     },
   ];
   return (

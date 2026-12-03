@@ -25,7 +25,9 @@ import {
 import { resetLogCache } from '../src/lib/logs.js';
 import {
   checkApiKey,
+  GATEWAY_PLACEHOLDER,
   groupHoldings,
+  holdingsSummary,
   holdingStage,
   issueTimeAfter,
   KEY_LIFETIMES,
@@ -34,8 +36,10 @@ import {
   loadHoldings,
   maskKey,
   MAX_KEY_DAYS,
+  placeholderNote,
   planRedeem,
   quickstart,
+  sampleGateway,
   signApiKey,
   type Holding,
 } from '../src/lib/use.js';
@@ -155,6 +159,26 @@ describe('holdings by what needs the holder', () => {
     // Every holding lands in exactly one group.
     assert.equal(g.active.length + g.done.length, all.length);
     assert.deepEqual(groupHoldings([]), { active: [], done: [], totals: { series: 0, units: 0n, doneUnits: 0n, redeemable: 0n, redeemableSeries: 0 } });
+  });
+
+  it('sums what the holder has now: the rate it draws, what it can redeem, what settles, and the next start', () => {
+    const all = [
+      h(1n, 'finalized', -30n, { payout: 0n }),
+      h(2n, 'trading', 5n),
+      h(3n, 'finalized', -10n, { payout: 1_500_000n }),
+      h(4n, 'delivering', 0n, { ratePerMinute: 30_000n }),
+      h(5n, 'settling', -2n),
+      h(7n, 'trading', 2n),
+      h(9n, 'awaiting-reports', -1n),
+      h(10n, 'delivering', 0n),
+    ];
+    assert.deepEqual(holdingsSummary(all), {
+      drawing: { series: 2, rate: 50_000n },
+      redeem: { series: 1, amount: 1_500_000n },
+      settling: 2,
+      upcoming: { series: 2, nextStart: START + 2n * HOUR },
+    });
+    assert.deepEqual(holdingsSummary([]), { drawing: { series: 0, rate: 0n }, redeem: { series: 0, amount: 0n }, settling: 0, upcoming: { series: 0, nextStart: null } });
   });
 });
 
@@ -290,6 +314,19 @@ describe('quickstart', () => {
     assert.match(pinned.curl, /-H "X-TNE-Series: 25" \\\n/);
     assert.match(pinned.javascript, /\{ headers: \{ 'X-TNE-Series': '25' \} \}/);
     assert.match(pinned.python, /extra_headers=\{"X-TNE-Series": "25"\}/);
+  });
+
+  it('puts a placeholder where this build names no gateway people can call, never a local address', () => {
+    assert.equal(sampleGateway('https://gateway.example'), 'https://gateway.example');
+    assert.equal(sampleGateway(null), GATEWAY_PLACEHOLDER);
+    const q = quickstart(sampleGateway(null));
+    for (const s of [q.curl, q.javascript, q.python]) {
+      assert.match(s, /https:\/\/<your-gateway>\/v1/);
+      assert.doesNotMatch(s, /127\.0\.0\.1|localhost/);
+    }
+    assert.match(placeholderNote(true), /^The Demo snapshot replays a gateway it recorded; there is none to call\. Put the address of a running gateway in place of https:\/\/<your-gateway>/);
+    assert.match(placeholderNote(false), /^This build hosts no gateway for this network\./);
+    for (const note of [placeholderNote(true), placeholderNote(false)]) assert.doesNotMatch(note, /127\.0\.0\.1|localhost/);
   });
 });
 

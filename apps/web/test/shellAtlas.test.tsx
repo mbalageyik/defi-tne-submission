@@ -6,8 +6,17 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { WagmiProvider } from 'wagmi';
+import { listDeployments } from '@tne/sdk';
+import { AccountButton } from '../src/components/AccountMenu.js';
+import { Footer, FOOTER_COLUMNS, testNetworkText } from '../src/components/Footer.js';
 import { networkStatusText, type NetworkStatusInput } from '../src/components/NetworkStatus.js';
 import { Page, PageHeader } from '../src/components/Page.js';
+import { MODE_TEXT } from '../src/lib/networkInfo.js';
+import { createQueryClient } from '../src/lib/queryClient.js';
+import { SNAPSHOT_CHAIN_ID } from '../src/lib/snapshot.js';
+import { wagmiConfig } from '../src/lib/wagmi.js';
 
 const text = (markup: string): string =>
   markup
@@ -107,5 +116,76 @@ describe('page frame', () => {
   it('runs full-bleed when wide, the text parts placing themselves in the column', () => {
     const out = render(<Page wide>x</Page>);
     assert.doesNotMatch(out, /max-w-page/);
+  });
+});
+
+describe('footer', () => {
+  const footer = (): string =>
+    renderToStaticMarkup(
+      <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
+        <QueryClientProvider client={createQueryClient()}>
+          <MemoryRouter>
+            <Footer />
+          </MemoryRouter>
+        </QueryClientProvider>
+      </WagmiProvider>,
+    );
+
+  it('is a night band with what we are building, the deployment line quoted from the record, and the chain line', () => {
+    const out = footer();
+    assert.match(out, /^<footer class="night /);
+    const t = text(out);
+    assert.ok(t.includes('Exchange of AI: a market for graded AI compute that we are building on Avalanche.'), t);
+    const local = listDeployments().find((d) => d.chainId === 31337);
+    assert.ok(local, 'the bundled local deployment');
+    assert.ok(t.includes(MODE_TEXT[local.mode]), 'the deployment line quotes MODE_TEXT');
+    // Until the head is read: exactly the words the recorder and the e2e helpers wait for.
+    assert.ok(t.includes('Reading chain 31337…'), t);
+  });
+
+  it('links each route once, and shows no clocks and no giant wordmark', () => {
+    const out = footer();
+    const hrefs = [...out.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    const routes = hrefs.filter((h) => h !== '/');
+    assert.deepEqual(new Set(routes).size, routes.length, `one link per route: ${routes.join(', ')}`);
+    assert.deepEqual([...routes].sort(), ['/assurance', '/desk', '/index', '/markets', '/network', '/provide', '/use']);
+    assert.ok(text(out).includes('Index and methodology') && text(out).includes('Network and contracts'));
+    assert.doesNotMatch(text(out), /\b\d{1,2}:\d{2}\b/, 'no clock time before the chain head is read');
+    assert.doesNotMatch(text(out), /Istanbul|US East \d|EU West \d/);
+    assert.equal(out.match(/exchangeof/g)?.length, 1, 'the small lockup only');
+  });
+
+  it('says what the test network is, and on the Demo snapshot that it is a recording', () => {
+    assert.equal(testNetworkText(31337), 'Local devnet is a test network on your machine; tUSDC and every balance here are test tokens with no value.');
+    assert.match(testNetworkText(SNAPSHOT_CHAIN_ID), /^The Demo snapshot is a recording of a test network on a developer's machine; tUSDC and every balance here are test tokens with no value\.$/);
+  });
+
+  it('keeps the footer columns to the three groups of the design', () => {
+    assert.deepEqual(
+      FOOTER_COLUMNS.map((c) => c.title),
+      ['Market', 'Take part', 'Reference'],
+    );
+  });
+});
+
+describe('account button', () => {
+  const ref = { current: null };
+  it('carries the test id, the "View ·" or "Demo ·" prefix in the label face, and the name as its own element', () => {
+    const out = renderToStaticMarkup(<AccountButton buttonRef={ref} open={false} onToggle={() => undefined} name="Indie developer" prefix="View" connected />);
+    assert.match(out, /data-testid="account-menu"/);
+    assert.match(out, /<span class="type-label shrink-0 text-fg-3">View ·<\/span>/);
+    assert.match(out, /<span class="[^"]*truncate[^"]*">Indie developer<\/span>/);
+    assert.match(out, /title="Indie developer"/, 'the full name as the title, for the ellipsis on phones');
+    assert.match(out, /max-md:max-w-30/, 'at most 120 px on phones');
+    assert.match(out, /aria-haspopup="menu" aria-expanded="false"/);
+  });
+
+  it('is the ink button while nothing is connected, the secondary one with a dot once an account is', () => {
+    const idle = renderToStaticMarkup(<AccountButton buttonRef={ref} open={false} onToggle={() => undefined} name="Act as…" connected={false} />);
+    assert.match(idle, /bg-fg text-ground/);
+    assert.doesNotMatch(idle, /rounded-full bg-fg/);
+    const on = renderToStaticMarkup(<AccountButton buttonRef={ref} open onToggle={() => undefined} name="0x1CBd…C9Ec" connected caution />);
+    assert.match(on, /border-edge/);
+    assert.match(on, /rotate-45 bg-caution-mark/, 'a wallet on another chain: the caution diamond');
   });
 });

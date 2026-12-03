@@ -9,7 +9,7 @@
  * prints: a centred plate says so.
  */
 import { Fragment, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { cx } from './classes.js';
+import { cx, SEGMENT, SEGMENT_ITEM } from './classes.js';
 import { crisp, extent, hourTickText, linearScale, niceDomain, niceTicks, stackPlates, thinLabels, timeTicks } from './chart.js';
 import { LabelPlate } from './LabelPlate.js';
 import { textWidth, TICK_STYLE, VALUE_STYLE } from './text.js';
@@ -196,16 +196,10 @@ export function CandleChart({
             </>
           ) : null}
         </p>
-        {ranges && ranges.length > 0 ? (
-          <div role="group" aria-label="Range" className="inline-flex rounded-sm bg-inset p-0.5">
+        {ranges && ranges.length > 1 ? (
+          <div role="group" aria-label="Range" className={SEGMENT}>
             {ranges.map((r) => (
-              <button
-                key={r}
-                type="button"
-                aria-pressed={r === range}
-                onClick={() => onRange?.(r)}
-                className={cx('h-7 rounded-xs px-2.5 font-mono text-label text-fg-2 max-md:h-11 max-md:px-3.5', r === range && 'bg-surface text-fg shadow-[0_0_0_1px_var(--a-rule)]')}
-              >
+              <button key={r} type="button" aria-pressed={r === range} onClick={() => onRange?.(r)} className={cx(SEGMENT_ITEM, 'font-mono')}>
                 {r}
               </button>
             ))}

@@ -5,7 +5,7 @@
  * Fuji the network helper (add it to the wallet) and where test funds come from. A wallet on another
  * chain gets a switch button. The menu moves focus with the arrow keys, Home and End.
  */
-import { useEffect, type KeyboardEvent } from 'react';
+import { useEffect, useRef } from 'react';
 import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
 import { FUJI_CHAIN_ID, isLocalChain, shortAddress } from '@tne/sdk';
 import { networkInfo } from '../lib/chains.js';
@@ -14,6 +14,9 @@ import { explainError } from '../lib/errors.js';
 import { useSelectedChainId } from '../lib/network.js';
 import { useActAs } from '../lib/useActAs.js';
 import { useDisclosure } from '../lib/useDisclosure.js';
+import { AccountButton, focusFirstItem, MENU_GROUP, MENU_ITEM, MENU_PANEL, MENU_RULE, MENU_TEXT, MenuMeta, menuKeyDown } from './AccountMenu.js';
+import { buttonClass } from './atlas/classes.js';
+import { ExternalMark } from './atlas/icons.js';
 import { useToasts } from './Toast.js';
 import { AddNetworkButton, chainOf, CORE_WALLET_URL, FUJI_AVAX_FAUCET, METAMASK_URL, shortNetworkName, useBrowserWallets } from './Wallet.js';
 
@@ -28,17 +31,7 @@ const ROLE_META: Readonly<Record<string, string>> = {
   corporateSeller: 'desk seller',
 };
 
-const ITEMS = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
-
-/** Index of the item to focus after `key` from `current` among `count` items (arrows wrap). */
-export function nextMenuIndex(key: string, current: number, count: number): number | undefined {
-  if (count === 0) return undefined;
-  if (key === 'ArrowDown') return current < 0 ? 0 : (current + 1) % count;
-  if (key === 'ArrowUp') return current < 0 ? count - 1 : (current - 1 + count) % count;
-  if (key === 'Home') return 0;
-  if (key === 'End') return count - 1;
-  return undefined;
-}
+export { nextMenuIndex } from './AccountMenu.js';
 
 export function AccountControl() {
   const chainId = useSelectedChainId();
@@ -48,6 +41,7 @@ export function AccountControl() {
   const { switchChainAsync } = useSwitchChain();
   const toasts = useToasts();
   const menu = useDisclosure<HTMLDivElement>();
+  const button = useRef<HTMLButtonElement>(null);
   const actAsAccount = useActAs();
   const { wallets, connect } = useBrowserWallets();
 
@@ -59,26 +53,15 @@ export function AccountControl() {
   const label = !isConnected ? (local ? 'Act as…' : 'Connect wallet') : demoAccount ? demoAccount.name : address ? shortAddress(address) : 'Wallet';
 
   // Focus the selected (or first) item when the menu opens, as a menu button does.
-  const { open, ref } = menu;
+  const { open, ref, close } = menu;
   useEffect(() => {
-    if (!open) return;
-    const panel = ref.current?.querySelector<HTMLElement>('[role="menu"]');
-    const first = panel?.querySelector<HTMLElement>('[aria-checked="true"]') ?? panel?.querySelector<HTMLElement>(ITEMS);
-    first?.focus();
+    if (open) focusFirstItem(ref.current);
   }, [open, ref]);
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
-    const items = [...e.currentTarget.querySelectorAll<HTMLElement>(ITEMS)];
-    const next = nextMenuIndex(e.key, items.indexOf(document.activeElement as HTMLElement), items.length);
-    if (next === undefined) return;
-    e.preventDefault();
-    items[next]?.focus();
-  };
 
   const actAs = async (index: number): Promise<void> => {
     try {
       await actAsAccount(index);
-      menu.close();
+      close();
     } catch (error) {
       const why = explainError(error);
       toasts.push({ kind: 'error', title: `Could not act as that account: ${why.title}`, detail: why.detail });
@@ -88,7 +71,7 @@ export function AccountControl() {
   const switchWallet = async (): Promise<void> => {
     try {
       await switchChainAsync({ chainId: chainId as never });
-      menu.close();
+      close();
     } catch (error) {
       const why = explainError(error);
       toasts.push({ kind: 'error', title: `Could not switch the wallet: ${why.title}`, detail: why.detail });
@@ -96,67 +79,67 @@ export function AccountControl() {
   };
 
   return (
-    <div className="menu" ref={menu.ref}>
-      <button
-        type="button"
-        className={`btn account-button${isConnected ? '' : ' btn--primary'}`}
-        data-testid="account-menu"
-        aria-haspopup="menu"
-        aria-expanded={menu.open}
-        onClick={menu.toggle}
-      >
-        {demoAccount ? <span className="faint">DEMO ·</span> : null}
-        <span className="account-button__name">{label}</span>
-      </button>
-      {menu.open ? (
-        <div className="menu__panel" role="menu" aria-label="Account" onKeyDown={onKeyDown}>
+    <div className="relative min-w-0" ref={menu.ref}>
+      <AccountButton
+        buttonRef={button}
+        open={open}
+        onToggle={menu.toggle}
+        name={label}
+        prefix={demoAccount ? 'Demo' : undefined}
+        connected={isConnected}
+        caution={wrongChain}
+        title={isConnected && address ? `${demoAccount ? `${demoAccount.name} \u00b7 ` : ''}${address}` : undefined}
+      />
+      {open ? (
+        <div className={MENU_PANEL} role="menu" aria-label="Account" onKeyDown={(e) => menuKeyDown(e, close, button)}>
           {isConnected && address ? (
             <>
-              <div className="menu__group" role="presentation">
+              <div className={MENU_GROUP} role="presentation">
                 Connected
               </div>
-              <div className="menu__text" role="presentation">
-                <span className="addr" title={address}>
+              <div className={MENU_TEXT} role="presentation">
+                <span className="block break-code font-mono text-label text-fg" title={address}>
                   {address}
                 </span>
-                <br />
-                {demoAccount ? 'Demo account on the local devnet (fictional)' : `${connector?.name ?? 'Wallet'}`}
+                <span className="mt-1 block">{demoAccount ? 'Demo account on the local devnet (fictional)' : `${connector?.name ?? 'Wallet'}`}</span>
                 {wrongChain ? (
-                  <>
-                    <br />
-                    Your wallet is on chain {walletChainId}; this app reads {networkInfo(chainId).name}.
-                  </>
+                  <span className="mt-1 flex items-start gap-1.5 text-caution">
+                    <span aria-hidden="true" className="mt-1.5 inline-block size-1.5 shrink-0 rotate-45 bg-caution-mark" />
+                    <span>
+                      Your wallet is on chain {walletChainId}; this app reads {networkInfo(chainId).name}.
+                    </span>
+                  </span>
                 ) : null}
               </div>
-              <div className="menu__actions" role="presentation">
+              <div className="flex flex-wrap gap-2 px-2.5 py-1.5" role="presentation">
                 {wrongChain ? (
-                  <button type="button" role="menuitem" className="btn btn--small btn--primary" onClick={() => void switchWallet()}>
+                  <button type="button" role="menuitem" className={buttonClass('ink', 'sm')} onClick={() => void switchWallet()}>
                     Switch to {shortNetworkName(chainId)}
                   </button>
                 ) : null}
                 <button
                   type="button"
                   role="menuitem"
-                  className="btn btn--small"
+                  className={buttonClass('secondary', 'sm')}
                   onClick={() => {
                     disconnect({ connector: connector as never });
-                    menu.close();
+                    close();
                   }}
                 >
                   Disconnect
                 </button>
               </div>
-              <div className="menu__rule" role="separator" />
+              <div className={MENU_RULE} role="separator" />
             </>
           ) : null}
           {local && DEMO_ACCOUNTS.length > 0 ? (
             <>
-              <div className="menu__text" role="presentation">
+              <div className={MENU_TEXT} role="presentation">
                 Act as a seed account (the local node holds their keys; names are fictional).
               </div>
               {DEMO_GROUPS.map((g) => (
                 <div key={g.label} role="group" aria-label={g.label}>
-                  <div className="menu__group" role="presentation">
+                  <div className={MENU_GROUP} role="presentation">
                     {g.label}
                   </div>
                   {DEMO_ACCOUNTS.filter((a) => g.roles.includes(a.role)).map((a) => (
@@ -165,66 +148,66 @@ export function AccountControl() {
                       type="button"
                       role="menuitemradio"
                       aria-checked={demoAccount?.index === a.index}
-                      className="menu__item"
+                      className={MENU_ITEM}
                       onClick={() => void actAs(a.index)}
                     >
-                      <span>{a.name}</span>
-                      <span className="menu__meta">
+                      <span className="min-w-0">{a.name}</span>
+                      <MenuMeta>
                         #{a.index} · {ROLE_META[a.role] ?? a.role}
-                      </span>
+                      </MenuMeta>
                     </button>
                   ))}
                 </div>
               ))}
-              <div className="menu__rule" role="separator" />
+              <div className={MENU_RULE} role="separator" />
             </>
           ) : null}
           <div role="group" aria-label="Browser wallet">
-            <div className="menu__group" role="presentation">
+            <div className={MENU_GROUP} role="presentation">
               Browser wallet
             </div>
             {wallets.length === 0 ? (
               <>
-                <div className="menu__text" role="presentation">
+                <div className={MENU_TEXT} role="presentation">
                   No browser wallet found. Install one, then reload:
                 </div>
-                <a className="menu__item" role="menuitem" href={CORE_WALLET_URL} target="_blank" rel="noreferrer">
+                <a className={MENU_ITEM} role="menuitem" href={CORE_WALLET_URL} target="_blank" rel="noreferrer">
                   <span>Core</span>
-                  <span className="menu__meta">core.app ↗</span>
+                  <MenuMeta>
+                    core.app <ExternalMark className="align-[-0.125em]" />
+                  </MenuMeta>
                 </a>
-                <a className="menu__item" role="menuitem" href={METAMASK_URL} target="_blank" rel="noreferrer">
+                <a className={MENU_ITEM} role="menuitem" href={METAMASK_URL} target="_blank" rel="noreferrer">
                   <span>MetaMask</span>
-                  <span className="menu__meta">metamask.io ↗</span>
+                  <MenuMeta>
+                    metamask.io <ExternalMark className="align-[-0.125em]" />
+                  </MenuMeta>
                 </a>
               </>
             ) : (
               wallets.map(({ connector: c, label: name }) => (
-                <button
-                  key={c.uid}
-                  type="button"
-                  role="menuitem"
-                  className="menu__item"
-                  onClick={() => void connect(c).then((ok) => (ok ? menu.close() : undefined))}
-                >
-                  <span>{name}</span>
-                  <span className="menu__meta">{connector?.uid === c.uid ? 'connected' : 'connect'}</span>
+                <button key={c.uid} type="button" role="menuitem" className={MENU_ITEM} onClick={() => void connect(c).then((ok) => (ok ? close() : undefined))}>
+                  <span className="min-w-0">{name}</span>
+                  <MenuMeta>{connector?.uid === c.uid ? 'connected' : 'connect'}</MenuMeta>
                 </button>
               ))
             )}
           </div>
           {chainId === FUJI_CHAIN_ID && chain ? (
             <>
-              <div className="menu__rule" role="separator" />
+              <div className={MENU_RULE} role="separator" />
               <div role="group" aria-label={`${chain.name} test funds`}>
-                <div className="menu__group" role="presentation">
+                <div className={MENU_GROUP} role="presentation">
                   {chain.name}
                 </div>
-                <AddNetworkButton chain={chain} className="menu__item" role="menuitem" />
-                <a className="menu__item" role="menuitem" href={FUJI_AVAX_FAUCET} target="_blank" rel="noreferrer">
+                <AddNetworkButton chain={chain} className={MENU_ITEM} role="menuitem" />
+                <a className={MENU_ITEM} role="menuitem" href={FUJI_AVAX_FAUCET} target="_blank" rel="noreferrer">
                   <span>Test AVAX for gas</span>
-                  <span className="menu__meta">Fuji faucet ↗</span>
+                  <MenuMeta>
+                    Fuji faucet <ExternalMark className="align-[-0.125em]" />
+                  </MenuMeta>
                 </a>
-                <div className="menu__text" role="presentation">
+                <div className={MENU_TEXT} role="presentation">
                   Test {networkInfo(chainId).tokenSymbol}: the Faucet button in the header mints it to a connected wallet.
                 </div>
               </div>

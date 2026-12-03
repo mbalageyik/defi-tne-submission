@@ -4,6 +4,7 @@
  * primary trading closes at start, resale at end, a seller can be settled once the window has ended
  * and either a report is in or end + reportGrace has passed, and the last settlement finalizes.
  */
+import type { StatusTone } from '../components/atlas/StatusDot.js';
 import type { ChipSpec } from './chips.js';
 
 export type SeriesPhase = 'trading' | 'delivering' | 'awaiting-reports' | 'settling' | 'finalized' | 'closed';
@@ -42,6 +43,11 @@ export function seriesPhase(i: PhaseInput): SeriesPhase {
 export interface PhaseInfo {
   readonly label: string;
   readonly chip: ChipSpec;
+  /**
+   * The phase as a StatusDot (docs/DESIGN.md §2.2): delivering is live (the hour in progress), waiting on
+   * the attestors is caution, settling is provisional (hollow), trading ink, the rest muted.
+   */
+  readonly dot: { readonly tone: StatusTone; readonly hollow?: boolean };
   /** What happens in this phase, for titles and captions. */
   readonly description: string;
   /** Sort rank on the Markets page (lower first). */
@@ -52,36 +58,42 @@ export const PHASE_INFO: Readonly<Record<SeriesPhase, PhaseInfo>> = {
   trading: {
     label: 'Trading',
     chip: { tone: 'accent', variant: 'outline' },
+    dot: { tone: 'ink' },
     description: 'Before delivery starts: primary asks and bids rest on the book; holders may resell.',
     rank: 0,
   },
   delivering: {
     label: 'Delivering',
     chip: { tone: 'accent', variant: 'solid' },
+    dot: { tone: 'live' },
     description: 'Inside the delivery window: holders draw throughput; resale orders stay open until the end.',
     rank: 1,
   },
   'awaiting-reports': {
     label: 'Awaiting reports',
     chip: { tone: 'neutral', variant: 'dashed' },
+    dot: { tone: 'caution' },
     description: 'The window has ended; attestors are signing delivery reports while the grace period runs.',
     rank: 2,
   },
   settling: {
     label: 'Settling',
     chip: { tone: 'accent', variant: 'dashed' },
+    dot: { tone: 'ink', hollow: true },
     description: 'Every unsettled seller can be settled now (report in, or grace over); anyone may call settle.',
     rank: 3,
   },
   finalized: {
     label: 'Finalized',
     chip: { tone: 'ok', variant: 'solid' },
+    dot: { tone: 'muted' },
     description: 'Every seller is settled; holders redeem their share of the buyer pool.',
     rank: 4,
   },
   closed: {
     label: 'Closed',
     chip: { tone: 'ghost', variant: 'outline' },
+    dot: { tone: 'muted', hollow: true },
     description: 'Ended without a primary trade: nothing to deliver or settle.',
     rank: 4,
   },

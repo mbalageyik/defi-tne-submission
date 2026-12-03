@@ -9,6 +9,7 @@ import { moneyText } from '../lib/format.js';
 import type { DeployedProtocol } from '../lib/protocol.js';
 import { shellUsdcAbi } from '../lib/shellAbi.js';
 import { useTx } from '../lib/tx.js';
+import { buttonClass } from './atlas/classes.js';
 
 export function FaucetButton({ protocol }: { readonly protocol: DeployedProtocol }) {
   const token = useToken(protocol);
@@ -21,7 +22,7 @@ export function FaucetButton({ protocol }: { readonly protocol: DeployedProtocol
   return (
     <button
       type="button"
-      className="btn"
+      className={buttonClass('secondary', 'sm')}
       disabled={tx.busy}
       title={`Mint ${amount} (test tokens, no value) to your account`}
       onClick={() =>

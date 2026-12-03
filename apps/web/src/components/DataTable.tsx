@@ -1,9 +1,11 @@
 /**
- * Dense table (docs/DESIGN.md §5): caption-style head, hairline rows, numbers right-aligned in mono,
- * colour only on semantic cells. Loading, error and empty render inside the table body so the layout
- * never jumps. Below 640 px `mobile="stack"` turns rows into labelled blocks, `stack2` into labelled
- * blocks of two label-value pairs per line (for rows of short figures); `scroll` keeps the grid and
- * scrolls inside its container.
+ * Dense table (docs/DESIGN.md §3.2): the head in the label face over a hairline, 40 px rows (32 dense)
+ * with hairlines between, numbers right-aligned in tabular figures, keys and addresses in mono, the
+ * inset on hover, the provenance caption under it. A table in a night panel takes the night roles.
+ * Loading, error and empty render inside the table body so the layout never jumps. Below 640 px
+ * `mobile="stack"` turns rows into labelled blocks, `stack2` into labelled blocks of two label-value
+ * pairs per line (for rows of short figures); `scroll` keeps the grid and scrolls inside its box. The
+ * layout lives in atlas.css (`.atlas-table`), driven by the cells' data attributes.
  */
 import { useEffect, useRef, type ReactNode } from 'react';
 
@@ -71,19 +73,14 @@ export interface DataTableProps<T> {
   readonly after?: ReactNode;
 }
 
-/** The class of a cell of column `c`. */
-function cellClass<T>(c: Column<T>): string | undefined {
-  return (
-    [
-      c.align === 'right' ? 'is-num' : '',
-      c.align === 'center' ? 'is-center' : '',
-      c.mono ? 'is-mono' : '',
-      c.nowrap ? 'is-nowrap' : '',
-      c.hidePhone ? 'hide-phone' : '',
-    ]
-      .filter(Boolean)
-      .join(' ') || undefined
-  );
+/** The data attributes that say what a cell of column `c` holds (atlas.css lays the table out from them). */
+function cellData<T>(c: Column<T>): Record<string, string | undefined> {
+  return {
+    'data-align': c.align === 'right' || c.align === 'center' ? c.align : undefined,
+    'data-mono': c.mono ? '' : undefined,
+    'data-nowrap': c.nowrap ? '' : undefined,
+    'data-hide-phone': c.hidePhone ? '' : undefined,
+  };
 }
 
 /** One row of cells, labelled for the stacked phone layout. */
@@ -93,7 +90,7 @@ export function TableRow<T>({ columns, row, index, className }: { readonly colum
       {columns.map((c) => (
         <td
           key={c.key}
-          className={cellClass(c)}
+          {...cellData(c)}
           data-label={c.label ?? (typeof c.header === 'string' ? c.header : undefined)}
           data-primary={c.primary ? '' : undefined}
           data-block={c.block ? '' : undefined}
@@ -109,7 +106,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
   const { columns, rows, rowKey, loading, error, empty, caption, mobile = 'stack', dense, rowClass, label, after } = props;
   const wrap = useFocusWhenScrolling<HTMLDivElement>();
   const stateRow = (content: ReactNode) => (
-    <tbody className="table-state">
+    <tbody data-state="">
       <tr>
         <td colSpan={columns.length}>{content}</td>
       </tr>
@@ -117,8 +114,8 @@ export function DataTable<T>(props: DataTableProps<T>) {
   );
   let body: ReactNode;
   if (error) body = stateRow(error);
-  else if (rows === undefined || (loading && rows.length === 0)) body = stateRow(<span className="caption">Reading the chain…</span>);
-  else if (rows.length === 0) body = stateRow(empty ?? <span className="caption">Nothing to show.</span>);
+  else if (rows === undefined || (loading && rows.length === 0)) body = stateRow(<span className="text-caption text-fg-3">Reading the chain…</span>);
+  else if (rows.length === 0) body = stateRow(empty ?? <span className="text-caption text-fg-3">Nothing to show.</span>);
   else
     body = (
       <tbody>
@@ -128,16 +125,13 @@ export function DataTable<T>(props: DataTableProps<T>) {
       </tbody>
     );
   return (
-    <div>
-      <div className="table-wrap" ref={wrap}>
-        <table
-          className={`table ${mobile === 'stack2' ? 'table--stack table--stack2' : `table--${mobile}`}${dense ? ' table--dense' : ''}`}
-          aria-label={label}
-        >
+    <div className="min-w-0">
+      <div className="relative w-full min-w-0 overflow-x-auto focus-visible:outline-offset-0" ref={wrap}>
+        <table className="atlas-table" data-mobile={mobile} data-dense={dense ? '' : undefined} aria-label={label}>
           <thead>
             <tr>
               {columns.map((c) => (
-                <th key={c.key} className={cellClass(c)} style={c.width ? { width: c.width } : undefined} scope="col">
+                <th key={c.key} {...cellData(c)} style={c.width ? { width: c.width } : undefined} scope="col">
                   {c.header}
                 </th>
               ))}
@@ -147,7 +141,7 @@ export function DataTable<T>(props: DataTableProps<T>) {
           {error ? null : after}
         </table>
       </div>
-      {caption ? <div className="table-caption caption">{caption}</div> : null}
+      {caption ? <div className="mt-2 text-caption text-fg-3">{caption}</div> : null}
     </div>
   );
 }

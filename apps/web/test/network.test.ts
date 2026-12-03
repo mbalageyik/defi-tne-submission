@@ -86,7 +86,7 @@ describe('fund plans', () => {
     assert.equal(planVaultRedeemAll(P, account, 'tUSDC').reason, 'This account holds no shares');
     const all = planVaultRedeemAll(P, { ...account, shares: 5n * 10n ** 12n, assets: 4_990_000n, maxRedeem: 5n * 10n ** 12n }, 'tUSDC');
     assert.deepEqual(calls(all.plan), [[VAULT, 'redeem', [5n * 10n ** 12n, ADDR.atlas, ADDR.atlas]]]);
-    assert.equal(all.plan?.steps[0]?.label, 'Redeem all shares (≈ $4.99 tUSDC)');
+    assert.equal(all.plan?.steps[0]?.label, 'Redeem all shares (about $4.99 tUSDC)');
   });
 });
 
@@ -157,7 +157,7 @@ describe('fund exits (two steps)', () => {
     assert.equal(planVaultWithdraw(P, { amount: 5_000_001n, account: open.account, symbol: 'tUSDC', status: open.status }).reason, 'At most $5.00 tUSDC can be withdrawn now');
     const redeem = planVaultRedeemAll(P, open.account, 'tUSDC', open.status);
     assert.deepEqual(calls(redeem.plan), [[VAULT, 'redeem', [SHARES, ADDR.atlas, ADDR.atlas]]], 'only the covered shares');
-    assert.equal(redeem.plan?.steps[0]?.label, 'Redeem the covered shares (≈ $5.00 tUSDC)');
+    assert.equal(redeem.plan?.steps[0]?.label, 'Redeem the covered shares (about $5.00 tUSDC)');
   });
 });
 

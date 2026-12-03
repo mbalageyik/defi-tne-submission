@@ -79,7 +79,7 @@ const text = (markup: string): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const dash = (why: string): string => `<span class="ghost" title="${why.replace(/'/g, '&#x27;')}"><span aria-hidden="true">—</span><span class="visually-hidden">${why.replace(/'/g, '&#x27;')}</span></span>`;
+const dash = (why: string): string => `<span class="text-fg-3" title="${why.replace(/'/g, '&#x27;')}"><span aria-hidden="true">—</span><span class="sr-only">${why.replace(/'/g, '&#x27;')}</span></span>`;
 const count = (markup: string, needle: string): number => markup.split(needle).length - 1;
 
 const DAY = 86_400n;
@@ -157,10 +157,11 @@ describe('pages before their data arrives, with no wallet', () => {
 
   it('answers an address that is not a slice or a key with the way back', () => {
     const s = page('/desk/abc', '/desk/:id', <SlicePage />);
-    assert.match(text(s), /No such slice "abc" is not a slice id\. All slices →/);
+    assert.match(text(s), /No such slice "abc" is not a slice id\. All slices/);
     assert.match(s, /href="\/desk"/);
-    const k = text(page('/index/%E0%A4%A', '/index/:label', <IndexKeyPage />));
-    assert.match(k, /No such key All keys →/);
+    const km = page('/index/%E0%A4%A', '/index/:label', <IndexKeyPage />);
+    assert.match(text(km), /No such key All keys/);
+    assert.match(km, /href="\/index"/);
   });
 });
 
@@ -186,12 +187,14 @@ describe('Desk pages with the chain read', () => {
 
   it('lists the slices with the all/open switch, the intake, the desk rules and KYB', () => {
     const out = page('/desk', '/desk', <DeskPage />, seedDesk(snapshot()));
-    assert.match(out, /<button type="button" aria-pressed="true">All<\/button><button type="button" aria-pressed="false">Open<\/button>/);
+    assert.match(out, /aria-label="Which slices"><button type="button" class="[^"]*" aria-pressed="true">All<\/button><button type="button" class="[^"]*" aria-pressed="false">Open<\/button>/);
     assert.match(out, /href="\/desk\/3"/);
     assert.match(out, /href="\/desk\/2"/);
     const t = text(out);
     assert.match(t, /n = 2 of 2 slices/);
-    assert.match(t, /Open a slice seller: the terms are public; the documents stay off chain Instrument family/);
+    assert.match(t, /On the desk: 1 listed and 1 printed\./);
+    assert.match(t, /Open a slice A seller offers part of a commitment\. The terms go on chain as public JSON; the documents stay off chain until an attestor reviews them\./);
+    assert.match(t, /Instrument family/);
     assert.ok(t.includes(`Desk rules Listing bond $250.00 ${SYM}`));
     assert.match(t, /Transfer by at most 180 d after listing Stolen-inventory floor asks at least 40% of the official slice index value, while it is at most 90 d old/);
     assert.match(t, /KYB KYB-role holders clear accounts This account no wallet connected/);
@@ -232,18 +235,28 @@ describe('Desk pages with the chain read', () => {
       account: undefined,
     };
     const out = page('/desk/3', '/desk/:id', <SlicePage />, (qc) => qc.setQueryData([31337, 'slice', A.desk, 3n, undefined], detail));
-    const t = text(out);
-    assert.match(t, /^Desk \/ Slice #3 Slice #3 Consent requested PTU\.AZURE-OPENAI US East \(USE\) 50 PTU · 4 months left · prepaid Desk mode/);
-    assert.ok(t.includes(`transfer by ${timeText(TRANSFER_BY)} seller ${demoAccountAt(15).name} buyer ${demoAccountAt(13).name}`), t);
+    // keys read whole: KeyText sets each dot in its own element
+    const t = text(out).replace(/ \. /g, '.');
+    assert.ok(
+      t.startsWith(
+        `Desk / Slice #3 Slice #3 Consent requested 50 PTU of PTU.AZURE-OPENAI in US East, 4 months left, prepaid. Listed in Desk mode; consent and execution must land by ${timeText(TRANSFER_BY)}.`,
+      ),
+      t,
+    );
+    assert.ok(t.includes(`Seller ${shortDemoName(demoAccountAt(15).name)} Buyer ${shortDemoName(demoAccountAt(13).name)} Hub US East`), t);
     // Escrow and bond with what they are for; the ask is posted until printed.
-    assert.ok(t.includes(`Face value · ${SYM} $100,000.00 Ask · ${SYM} $60,000.00 posted Escrow · ${SYM} $60,000.00 ask + buyer fee $0.00 Bond · ${SYM} $250.00 returned at settlement`), t);
+    assert.ok(t.includes(`Face value · ${SYM} $100,000.00 the commitment's remaining value Ask · ${SYM} $60,000.00 posted Escrow · ${SYM} $60,000.00 ask + buyer fee $0.00 Bond · ${SYM} $250.00 returned at settlement`), t);
     assert.ok(out.includes(dash('no official value yet')));
-    assert.match(out, /<ol class="timeline" aria-label="Lifecycle">/);
-    assert.match(out, /is-current" aria-current="step"><span class="timeline__index mono">07<\/span><span class="timeline__label">Consent requested/);
+    assert.match(out, /<ol aria-label="Lifecycle"/);
+    assert.match(out, /<li aria-current="step"[^>]*>(?:(?!<\/li>).)*Consent requested/);
+    // on phones the actions come right after the figures, and the sheets are numbered in that order there
+    assert.match(out, /<section aria-labelledby="actions-head" class="[^"]*max-md:order-first/);
+    assert.match(out, /Sheet <span class="md:hidden">1<\/span><span class="max-md:hidden">3<\/span>/);
     assert.match(out, /aria-label="Price corridor in Desk mode"/);
     assert.match(t, /Price corridor in the listed mode/);
-    assert.match(out, /<span class="chip chip--accent chip--dashed" title="a demo key on the local devnet stands in for the provider&#x27;s consent desk">Simulated<\/span>/);
-    assert.ok(t.includes(`Authority Provider consent desk (simulated) At listing the same: it signs for this slice Letter hash ${LETTER.slice(0, 18)}…`), t);
+    assert.match(out, /title="a demo key on the local devnet stands in for the provider&#x27;s consent desk"/);
+    // hashes in full (they wrap, never cut)
+    assert.ok(t.includes(`Consent Simulated Authority Provider consent desk (simulated) At listing the same: it signs for this slice Letter hash ${LETTER}`), t);
     assert.match(t, /Stolen-inventory floor: 40% of the official slice index value while it is at most 90 d old; no official value yet, so no floor applies\./);
     assert.ok(out.includes(dash('no consent yet')));
     assert.ok(out.includes(dash('set at consent')));
@@ -251,7 +264,7 @@ describe('Desk pages with the chain read', () => {
     // No wallet: the seed accounts that take this flow's steps are offered first, then the role cards.
     assert.match(
       t,
-      /Actions by role; each says why the connected account cannot take it Connect a wallet Connect a wallet to take this slice's next step, or act as a seed account: Corporate holder · commitment seller Fjord Health · buyer Provider consent desk \(simulated\) · consent authority Consent authority · simulated Sign consent decision/,
+      /Actions What each role can do in this state; each step says why the connected account cannot take it\. chain 31337 · block 420 · .+ · n = 7 transitions Connect a wallet Connect a wallet to take this slice's next step, or act as a seed account: Corporate holder · commitment seller Fjord Health · buyer Provider consent desk \(simulated\) · consent authority Consent authority · simulated Sign consent decision/,
     );
     assert.match(t, /Sign as the authority \(simulated\) Connect a wallet/);
     assert.match(t, /n = 7 transitions/);
@@ -283,6 +296,11 @@ describe('Index pages with the chain read', () => {
     volume: 600_000n,
   });
 
+  /** Visible text with keys read as one word (KeyText and KeyDecoder set each segment and dot in its own span). */
+  const keyed = (markup: string): string => text(markup).replace(/(\w) \. (?=\w)/g, '$1.');
+  /** The em dash with its reason (Missing), whatever classes it carries. */
+  const missing = (why: string): string => `title="${why.replace(/'/g, '&#x27;')}"><span aria-hidden="true">—</span>`;
+
   it('shows the keys, the running period, the methodology and the feeds with a reader snippet', () => {
     const view: IndexKeysView = {
       head: HEAD,
@@ -306,17 +324,25 @@ describe('Index pages with the chain read', () => {
       ],
     };
     const out = page('/index', '/index', <IndexPage />, (qc) => qc.setQueryData([31337, 'index-keys', A.index], view));
-    const t = text(out);
-    assert.match(t, /Keys official published points; open a key for its history/);
-    assert.match(t, /Current period provisional: what would publish if the period ended now/);
-    assert.match(t, /Methodology thresholds read from the contract · IOSCO Principle 7 data-sufficiency disclosure Prints/);
+    const t = keyed(out);
+    assert.match(t, /^Index Compute Price Index A reference price for graded AI compute/);
+    // Four sheets, each opened by its label and a title that says what it shows.
+    assert.match(t, /Sheet 1 · Keys Official values of 1 key A key's official value is the VWAP of its last period that passed every sufficiency test/);
+    assert.match(t, /Sheet 2 · Current period 1 print so far this period/);
+    assert.ok(t.includes(`${timeCell(START)}–${timeCell(START + HOUR).split(' ').pop()} UTC, period ${PERIOD}: what each key would publish if the period ended now`), t);
+    assert.match(t, /Sheet 3 · Methodology 9 rules the contract enforces IOSCO Principle 7/);
+    const feeds = Object.keys(BUNDLED.deployment.feeds).length;
+    assert.ok(t.includes(`Sheet 4 · Feeds ${feeds} ${feeds === 1 ? 'feed' : 'feeds'} other contracts can read`), t);
     assert.ok(t.includes(`chain 31337 · n = ${Object.keys(BUNDLED.deployment.feeds).length} feeds`), t);
     assert.ok(t.includes(`Solidity · ${LABEL} Copy`));
     assert.ok(t.includes(`AggregatorV3Interface(${FEED})`));
-    assert.match(out, /class="cpi-snippet"/);
+    // The reader follows the feeds table.
+    assert.ok(out.indexOf('aria-label="Feeds"') < out.indexOf(`AggregatorV3Interface(${FEED})`));
+    // Each section is a region named by its heading.
+    for (const id of ['keys-head', 'prov-head', 'method-head', 'feeds-head']) assert.ok(out.includes(`aria-labelledby="${id}"`) && out.includes(`id="${id}"`), id);
   });
 
-  it("shows one key's official value, history with a sparkline, provisional figures, exclusions and its feed", () => {
+  it("shows one key's official value, history with a step line, provisional figures, exclusions and its feed", () => {
     const history = [point(PERIOD - 3n, 2_400_000n), point(PERIOD - 2n, 2_400_000n, IndexFlag.CARRIED | IndexFlag.NO_TRADES), point(PERIOD - 1n, 2_460_000n)];
     const detail: KeyDetail = {
       official: { value: 2_460_000n, period: PERIOD - 1n, point: point(PERIOD - 1n, 2_460_000n) },
@@ -335,21 +361,32 @@ describe('Index pages with the chain read', () => {
       feed: { address: FEED, description: `T&E Compute Price Index ${LABEL}`, decimals: 6, latest: { roundId: PERIOD - 1n, answer: 2_460_000n, updatedAt: START + 30n } },
     };
     const out = page(`/index/${LABEL}`, '/index/:label', <IndexKeyPage />, (qc) => qc.setQueryData([31337, 'index-key', A.index, LABEL], detail));
-    const t = text(out);
-    assert.match(t, new RegExp(`^Index / ${LABEL.replace(/\./g, '\\.')} ${LABEL.replace(/\./g, '\\.')} graded throughput, \\$/M dTok period 3,600 s 3 published points key ${KEY.slice(0, 10)}…`));
+    const t = keyed(out);
+    // The breadcrumb, then the key as the h1 (its text is the plain key), decoded for screen readers.
+    assert.match(t, new RegExp(`^Index / ${LABEL.replace(/\./g, '\\.')} ${LABEL.replace(/\./g, '\\.')} Graded throughput, G2 Workhorse, EU West hub, zero data retention, index key`));
+    assert.match(out, /<h1[^>]*>/);
+    assert.ok(t.includes('G2 Workhorse · EU West · D2 ZDR: one value per 1 h period, in $/M dTok, from the primary trades of every series under this key. 3 published points so far.'), t);
+    assert.ok(t.includes(`key ${KEY.slice(0, 10)}…${KEY.slice(-6)} Copy`), t);
+    assert.ok(out.includes(`title="${KEY}"`));
     const span = `${timeCell(START - HOUR)}–${timeCell(START).split(' ').pop()} UTC`;
     assert.ok(t.includes(`Official value $2.460 /M dTok period ${span} · 30 min ago ${timeText(START + 30n)} · n = 12 prints`), t);
-    assert.ok(t.includes(`Latest period · UTC ${span.replace(/ UTC$/, '')} Sufficient ${timeText(START + 30n)} · n = 12 prints`), t);
+    assert.ok(t.includes(`Latest period $2.460 /M dTok ${span} Sufficient ${timeText(START + 30n)} · n = 12 prints`), t);
     assert.match(t, /This period so far \$2\.455 \/M dTok 1 pair · ends/);
-    // Three published values; the carried one dashes its segment.
-    assert.match(out, /<svg class="spark tone-transacted"[^>]*role="img" aria-label="3 published values, from \$2\.400 to \$2\.460 \/M dTok"/);
+    // History: the step line of three published values, the carried one dashed, then the table.
+    assert.match(t, /Sheet 1 · Published History 3 published points shown: 2 sufficient, 1 carried, 0 without a value\./);
+    assert.match(out, new RegExp(`role="img" aria-label="${LABEL.replace(/\./g, '\\.')} history: 3 periods from [^"]*, latest \\$2\\.460 /M dTok at [^"]*, 1 carried\\."`));
     assert.match(t, /n = 3 of 3 points, newest first · values \$\/M dTok/);
     assert.ok(t.indexOf('Carried') > 0);
-    assert.match(t, /Excluded prints related entities: same entity id on both sides/);
+    assert.match(t, /Excluded prints Related entities: a print between two wallets of the same entity id is logged as PrintExcluded/);
     assert.ok(t.includes(`${timeCell(START + 900n)} $2.100 ${demoAccountAt(11).name} ${demoAccountAt(5).name} RELATED`), t);
     assert.match(t, /n = 1 excluded print ·/);
-    assert.ok(t.includes(`Address ${FEED} description() T&E Compute Price Index ${LABEL} decimals() 6 latestRoundData() round ${PERIOD - 1n} · answer $2.460 · updated ${timeText(START + 30n)}`), t);
+    assert.ok(t.includes(`Address ${FEED} Copy description() T&E Compute Price Index ${LABEL} decimals() 6 latestRoundData() round ${PERIOD - 1n} · answer $2.460 · updated ${timeText(START + 30n)}`), t);
     assert.ok(t.includes(`Solidity · ${LABEL}`));
+    // The sections the demo video and the screen reader find by name.
+    for (const [id, name] of [['hist-head', 'History'], ['feed-head', 'Feed']] as const) {
+      assert.match(out, new RegExp(`aria-labelledby="${id}"`));
+      assert.match(out, new RegExp(`id="${id}"[^>]*>${name}</h2>`));
+    }
   });
 
   it('says when a key has no feed or its feed has no official value yet', () => {
@@ -371,16 +408,18 @@ describe('Index pages with the chain read', () => {
     };
     const seed = (d: KeyDetail) => (qc: QueryClient) => qc.setQueryData([31337, 'index-key', A.index, LABEL], d);
     const none = page(`/index/${LABEL}`, '/index/:label', <IndexKeyPage />, seed(base));
-    const t = text(none);
-    assert.ok(t.includes(`No feed for this key The deployment has no IndexFeed for ${LABEL}. All feeds →`), t);
+    const t = keyed(none);
+    assert.ok(t.includes(`No feed for this key The deployment has no IndexFeed for ${LABEL}. All feeds`), t);
+    assert.ok(none.includes('href="/index"'));
     assert.match(t, /No published point yet The keeper publishes each period once it has ended\./);
     assert.match(t, /None excluded Every print under this key so far was between unrelated entities\./);
-    assert.ok(none.includes(dash("no arm's-length print this period")));
-    assert.ok(!none.includes('<svg'));
+    assert.ok(none.includes(missing("no arm's-length print this period")));
+    // No history to draw: no step line.
+    assert.ok(!none.includes('history:'));
     // No official value: said in words, not only with a dash.
     assert.ok(t.includes('Official value — no official value yet No official value yet: no period published yet'), t);
-    assert.ok(t.includes('Latest period · UTC — no period published yet'), t);
-    const empty = text(page(`/index/${LABEL}`, '/index/:label', <IndexKeyPage />, seed({ ...base, feed: { address: FEED, description: LABEL, decimals: 6, latest: null } })));
+    assert.ok(t.includes('Latest period — no period published yet'), t);
+    const empty = keyed(page(`/index/${LABEL}`, '/index/:label', <IndexKeyPage />, seed({ ...base, feed: { address: FEED, description: LABEL, decimals: 6, latest: null } })));
     assert.match(empty, /latestRoundData\(\) reverts NoData\(\): no official value yet/);
   });
 });
@@ -433,11 +472,20 @@ describe('Assurance page with the chain read', () => {
     assert.ok(t.includes(`Levies received · ${SYM} $12.00 n = 7 levies`), t);
     assert.ok(t.includes(`Cover paid · ${SYM} $20.00 n = 1 claim`), t);
     assert.ok(t.includes(`Cap per claim · ${SYM} $15,000.00 15.00% of assets, at most $250,000.00`), t);
-    assert.ok(t.includes(`ERC-4626 shares of T&E Delivery Assurance Fund · ${A.vault}`));
-    assert.ok(t.includes(`The cap ${capText(VAULT)} One claim is one seller in one series.`), t);
+    assert.ok(t.includes('ERC-4626 shares of T&E Delivery Assurance Fund ·'), t);
+    // the fund's address, whole in its tooltip and copyable (it breaks only in its middle)
+    assert.ok(out.includes(`title="${A.vault}"`));
+    assert.match(out, /aria-label="Copy fund address"/);
+    assert.match(t, /Sheet 2 · Cover rules Cover is capped at \$15,000\.00 a claim/);
+    assert.ok(
+      t.replace(/ ([;,])/g, '$1').includes(
+        `The cap ${capText(VAULT)} Fund assets $100,000.00 ${SYM} 15.00% of the assets is $15,000.00; the absolute cap, $250,000.00, is larger, so the 15.00% share sets the cap. One claim is one seller in one series.`,
+      ),
+      t,
+    );
     assert.ok(t.includes(`Connect a wallet to deposit to the fund or withdraw your share, or act as a seed account: ${shortDemoName(demoAccountAt(16).name)} · liquidity provider`), t);
     assert.match(t, /Levies by source Source Levies Amount · tUSDC Primary buyer fee 7 \$12\.00/);
-    assert.match(t, /Cover log Covered events, newest first/);
+    assert.match(t, /Cover log \$20\.00 paid on 1 claim Covered events, newest first/);
     assert.match(out, /href="\/series\/7"/);
   });
 
@@ -459,32 +507,47 @@ describe('Network page', () => {
     ...over,
   });
   const seed = (l: NetworkLive) => (qc: QueryClient) => qc.setQueryData([31337, 'network-live', D.deployedAt], l);
+  /** The em dash with its reason (Missing), whatever classes it carries. */
+  const missing = (why: string): string => `title="${why}"><span aria-hidden="true">—</span>`;
 
   it('shows the chain, every contract with its code, the feeds, the L1, ICM and the devnet controls', () => {
     const out = page('/network', '/network', <NetworkPage />, seed(live()));
     const t = text(out);
-    assert.match(t, /^Network Chain and contracts/);
-    assert.match(out, /<span class="chip chip--dashed" title="test tokens, no value">Local devnet<\/span>/);
+    assert.match(t, /^Network Chain and contracts Where the market runs: one chain holds every contract of this deployment\./);
+    // The lede claims no L1 on a single chain: the L1 is the one we are building.
+    assert.ok(t.includes('the T&E Compute L1 we are building'));
+    assert.match(out, /title="test tokens, no value"><span aria-hidden="true"[^>]*>.*?<\/span><span>Local devnet: test tokens, no value<\/span>/);
+    // The deployment as a map: this chain and its contracts grouped by what they do.
+    assert.match(t, /Sheet 1 · Chain Local devnet, chain 31337 Single chain: every contract on this network, no ICM\./);
+    assert.match(out, /aria-label="Deployment map"/);
+    assert.match(t, /Local devnet \(chain 31337\) holds CapacityExchange, CapacityToken, ProviderRegistry, DeliveryOracle, SettlementKeeper, CommitmentDesk, ComputePriceIndex, IndexFeed × 5, USDC, AssuranceVault\./);
     assert.match(t, /Network Local devnet · chain id 31337 RPC http:\/\/127\.0\.0\.1:8545 Explorer/);
-    assert.ok(out.includes(dash('local chains have no block explorer')));
+    assert.ok(out.includes(missing('local chains have no block explorer')));
     assert.ok(t.includes(`Block 420 Chain time ${timeText(HEAD.timestamp)}`), t);
     assert.ok(t.includes(`Deployment ${MODE_TEXT.single}`));
     assert.match(t, /Index period 3,600 s · report grace 3,600 s/);
-    assert.equal(count(out, '<span class="chip chip--ok">Deployed</span>'), Object.keys(D.contracts).length);
-    assert.match(t, /Contracts no explorer on this network/);
+    // No Avalanche IDs on a chain whose record has none.
+    assert.ok(!t.includes('Subnet ID'));
+    assert.equal(count(out, '<span>Deployed</span>'), Object.keys(D.contracts).length);
+    assert.match(t, /Sheet 2 · Deployment Contracts \d+ contracts deployed at block \d+ on [^:]+:\d\d UTC: what each does, its address and whether its code is there now\. no explorer on this network/);
     assert.ok(t.includes(`n = ${Object.keys(D.contracts).length} contracts`));
-    assert.ok(t.includes(`Index feeds AggregatorV3Interface, 6 decimals, roundId = period`));
+    assert.match(t, /Index feeds One IndexFeed per key, for other contracts: AggregatorV3Interface, 6 decimals, roundId = period\./);
     assert.match(out, /href="\/index\/DGT\.G2\.EUW\.D2"/);
-    assert.match(t, /T&E Compute L1 an Avalanche L1 with KYB-gated senders; genesis in l1\/genesis\.local\.json Chain id 202612/);
-    assert.match(t, /ICM Interchain Messaging between the L1 and C-Chain Single chain: no ICM/);
-    assert.match(t, /Local devnet keeper dev server: fast-forward chain time Asking the keeper/);
+    assert.match(t, /T&E Compute L1 The Avalanche L1 we are building for institutional throughput: KYB-gated senders, its own gas token and ICM to C-Chain, as its genesis defines it \(l1\/genesis\.local\.json\)\. Chain id 202612/);
+    assert.match(t, /Interchain Messaging How the L1 and C-Chain pass index points and USDC to each other when the market runs on the L1\. Single chain: no ICM/);
+    assert.match(t, /Chain time and the keeper On the local devnet the keeper's dev server moves chain time forward; the keeper then lists, publishes and settles what fell due\. Asking the keeper/);
+    // The sections the demo video finds by name.
+    for (const [id, name] of [['contracts-head', 'Contracts'], ['l1-head', 'T&amp;E Compute L1']] as const) {
+      assert.match(out, new RegExp(`aria-labelledby="${id}"`));
+      assert.match(out, new RegExp(`id="${id}"[^>]*>${name}</h2>`));
+    }
   });
 
   it('says when the RPC serves another chain, and what is still unread before the chain answers', () => {
     const t = text(page('/network', '/network', <NetworkPage />, seed(live({ rpcChainId: 43113 }))));
     assert.match(t, /RPC reports chain id 43113: the RPC URL points at another chain/);
     const before = page('/network', '/network', <NetworkPage />);
-    assert.ok(before.includes(dash('reading the chain')));
+    assert.ok(before.includes(missing('reading the chain')));
     assert.ok(!text(before).includes('RPC reports'));
   });
 });

@@ -166,6 +166,31 @@ export function groupHoldings(holdings: readonly Holding[]): HoldingGroups {
   };
 }
 
+/** What the holder has now, for the strip above the holdings (docs/DESIGN.md §4.7). */
+export interface HoldingsSummary {
+  /** Series in their delivery window and the dTok per minute their units draw together. */
+  readonly drawing: { readonly series: number; readonly rate: bigint };
+  /** Finalized series with a payout and what redeeming them all pays. */
+  readonly redeem: { readonly series: number; readonly amount: bigint };
+  /** Series that ended and wait on reports or settlement. */
+  readonly settling: number;
+  /** Series bought ahead of their window, and the soonest start among them. */
+  readonly upcoming: { readonly series: number; readonly nextStart: bigint | null };
+}
+
+export function holdingsSummary(holdings: readonly Holding[]): HoldingsSummary {
+  const of = (stage: HoldingStage) => holdings.filter((h) => holdingStage(h) === stage);
+  const drawing = of('drawing');
+  const redeem = of('redeem');
+  const upcoming = of('upcoming');
+  return {
+    drawing: { series: drawing.length, rate: drawing.reduce((t, h) => t + h.ratePerMinute, 0n) },
+    redeem: { series: redeem.length, amount: redeem.reduce((t, h) => t + (h.payout ?? 0n), 0n) },
+    settling: of('settling').length,
+    upcoming: { series: upcoming.length, nextStart: upcoming.reduce<bigint | null>((m, h) => (m === null || h.series.start < m ? h.series.start : m), null) },
+  };
+}
+
 export function planRedeem(protocol: DeployedProtocol, h: Pick<Holding, 'seriesId' | 'units'>): TxPlan {
   return {
     steps: [
@@ -348,6 +373,23 @@ export function issueTimeAfter(nowSeconds: number, record: KeyRevocationRecord |
 }
 
 // ── Quickstart ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What code samples (the quickstart, the node commands) put where this build names no gateway people
+ * can call on the network (the Demo snapshot, a public network without one): a placeholder to replace,
+ * never a local address a visitor's machine does not run (docs/DESIGN.md §6.7).
+ */
+export const GATEWAY_PLACEHOLDER = 'https://<your-gateway>';
+
+/** The gateway base for code samples: the one people can call on this network (`liveGatewayBase`), else the placeholder. */
+export const sampleGateway = (live: string | null): string => live ?? GATEWAY_PLACEHOLDER;
+
+/** The line above code samples that use the placeholder: why, and what to put in its place. */
+export function placeholderNote(snapshot: boolean): string {
+  return snapshot
+    ? `The Demo snapshot replays a gateway it recorded; there is none to call. Put the address of a running gateway in place of ${GATEWAY_PLACEHOLDER}, or run the whole stack on your machine with pnpm dev.`
+    : `This build hosts no gateway for this network. Put the address of a running gateway in place of ${GATEWAY_PLACEHOLDER}, or run the whole stack on your machine with pnpm dev.`;
+}
 
 export interface Quickstart {
   readonly curl: string;

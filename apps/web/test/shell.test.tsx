@@ -74,9 +74,10 @@ describe('toasts', () => {
       />,
     );
     assert.match(out, /role="status" aria-live="polite"/);
-    assert.match(out, new RegExp(`<a href="https://testnet.snowtrace.io/tx/${hash}" target="_blank" rel="noreferrer">0xabab…abab ↗</a>`));
-    assert.match(out, new RegExp(`<span title="${hash}">tx 0xabab…abab</span>`));
-    assert.equal((out.match(/<details>/g) ?? []).length, 1);
+    // The explorer link carries the drawn external mark (the fonts have no arrow glyphs).
+    assert.match(out, new RegExp(`<a href="https://testnet.snowtrace.io/tx/${hash}" target="_blank" rel="noreferrer"[^>]*><span class="font-mono">0xabab…abab</span><svg`));
+    assert.match(out, new RegExp(`<span title="${hash}">tx <span class="font-mono">0xabab…abab</span></span>`));
+    assert.equal((out.match(/<details/g) ?? []).length, 1);
     assert.match(text(out), /^Confirmed Close Buy 2 lots · confirmed in block 1,207 .* Failed Close Buy 2 lots: Trading in this series has closed/);
   });
 });

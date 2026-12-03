@@ -10,6 +10,8 @@ import { DeployedContext } from '../lib/deployedContext.js';
 import { useProtocol, type DeployedProtocol, type MissingProtocol } from '../lib/protocol.js';
 import { useLiveness } from '../lib/chainQueries.js';
 import { useSelectNetwork } from './NetworkSelector.js';
+import { buttonClass, cx } from './atlas/classes.js';
+import { PAGE_COLUMN } from './Page.js';
 import { Notice } from './States.js';
 
 /** `inline`: the notice renders in place (inside a page) instead of as the whole page. */
@@ -23,8 +25,9 @@ export function ProtocolGate({ children, inline = false }: { readonly children: 
   );
 }
 
+/** Inline: in place inside the page; otherwise the notice is the whole page, in the page column. */
 const Frame = ({ inline, children }: { readonly inline: boolean; readonly children: ReactNode }) =>
-  inline ? <div className="section">{children}</div> : <div className="wrap page">{children}</div>;
+  inline ? <div className="min-w-0">{children}</div> : <div className={cx(PAGE_COLUMN, 'pb-24 pt-10')}>{children}</div>;
 
 function SwitchButtons({ protocol }: { readonly protocol: MissingProtocol }) {
   const select = useSelectNetwork();
@@ -32,7 +35,7 @@ function SwitchButtons({ protocol }: { readonly protocol: MissingProtocol }) {
   return (
     <>
       {protocol.elsewhere.map((n) => (
-        <button key={n.id} type="button" className="btn btn--primary" onClick={() => select(n.id)}>
+        <button key={n.id} type="button" className={buttonClass('ink', 'md')} onClick={() => select(n.id)}>
           Switch to {n.name}
         </button>
       ))}
@@ -47,6 +50,7 @@ function NotDeployed({ protocol, inline }: { readonly protocol: MissingProtocol;
       <Notice
         kicker="Network"
         title={`Not deployed on ${network.name} (${network.id})`}
+        level={inline ? 2 : 1}
         actions={<SwitchButtons protocol={protocol} />}
       >
         {deployment ? (
@@ -61,7 +65,7 @@ function NotDeployed({ protocol, inline }: { readonly protocol: MissingProtocol;
             <code>pnpm --filter @tne/contracts run deploy</code> and rebuild the app.
           </p>
         )}
-        {protocol.elsewhere.length === 0 ? <p className="caption">No network in this build has a deployment yet.</p> : null}
+        {protocol.elsewhere.length === 0 ? <p className="text-caption text-fg-3">No network in this build has a deployment yet.</p> : null}
       </Notice>
     </Frame>
   );
@@ -111,8 +115,9 @@ function Live({ protocol, inline, children }: { readonly protocol: DeployedProto
         <Notice
           kicker="Network"
           title={title}
+          level={inline ? 2 : 1}
           actions={
-            <button type="button" className="btn" onClick={() => void live.refetch()}>
+            <button type="button" className={buttonClass('secondary', 'md')} onClick={() => void live.refetch()}>
               Retry
             </button>
           }

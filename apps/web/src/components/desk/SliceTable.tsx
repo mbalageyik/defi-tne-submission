@@ -1,20 +1,26 @@
 /**
- * Slice list (docs/DESIGN.md §9.6): id, instrument and terms, hub, face value, ask, sale mode, state
- * and the last change. The ask is a posted price until the slice settles, then the transacted one.
+ * The slice list of the Desk (docs/DESIGN.md §4.8): id, instrument and terms, hub, face value, ask, sale
+ * mode, state as a StatusDot with its word, seller and the last change. Prices are ink (§2.2.7): the ask
+ * is posted until the slice settles, which the state and the caption say. On phones each row is a
+ * block (DataTable's stacked layout), one DOM for every width.
  */
 import { Link } from 'react-router-dom';
-import { SALE_MODE_LABELS, SliceState, isTerminalSliceState, regionCode } from '@tne/sdk';
-import { sliceStateChip } from '../../lib/chips.js';
+import { REGION_INFO, SALE_MODE_LABELS, SliceState, isTerminalSliceState, regionCode, shortAddress } from '@tne/sdk';
+import { shortDemoName } from '../../lib/demoAccounts.js';
 import { termsSummary, type DeskSnapshot, type SliceRecord } from '../../lib/desk.js';
-import { moneyText, provenanceText, timeCell } from '../../lib/format.js';
+import { moneyText, timeCell } from '../../lib/format.js';
 import { nameOf } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { KeyText } from '../atlas/KeyDecoder.js';
+import { StatusDot } from '../atlas/StatusDot.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
-import { StatusChip } from '../StatusChip.js';
-import { Account, Missing } from '../Value.js';
+import { Missing } from '../Value.js';
+import { ProvenanceLine } from './ProvenanceLine.js';
+import { sliceStatus } from './status.js';
 
-const short = (h: string): string => `${h.slice(0, 10)}…`;
+/** An in-app link in ink with a hairline underline (links are never magenta). */
+export const INK_LINK = 'text-fg underline decoration-rule-2 underline-offset-4 transition-colors duration-150 ease-atlas hover:decoration-fg';
 
 /** The ask cell's tone: transacted once settled or printed, posted while listed, none before listing. */
 export function askTone(slice: Pick<SliceRecord, 'state' | 'askPrice'>): 'transacted' | 'posted' | null {
@@ -24,6 +30,26 @@ export function askTone(slice: Pick<SliceRecord, 'state' | 'askPrice'>): 'transa
 
 /** Open = not in a terminal state (a failed execution is still open until it is refunded). */
 export const isOpenSlice = (state: number): boolean => !isTerminalSliceState(state);
+
+/** A slice's state as a dot and its word, with what it means as the tooltip. */
+export function SliceStateDot({ state, size }: { readonly state: number; readonly size?: 'sm' | 'md' }) {
+  const s = sliceStatus(state);
+  return <StatusDot tone={s.tone} hollow={s.hollow} label={s.label} title={s.title} size={size} />;
+}
+
+/**
+ * An account by name: the short form of a demo account's name ("Corporate holder"), the full name and
+ * the address as the tooltip; the short address when the name is unknown.
+ */
+export function Who({ address, names, chainId, you = false }: { readonly address: string; readonly names: ReadonlyMap<string, string>; readonly chainId: number; readonly you?: boolean }) {
+  const full = nameOf(names, chainId, address);
+  return (
+    <span title={full ? `${full} · ${address}` : address}>
+      {full ? shortDemoName(full) : <span className="type-key">{shortAddress(address)}</span>}
+      {you ? <span className="text-fg-3"> · you</span> : null}
+    </span>
+  );
+}
 
 export function SliceTable({
   protocol,
@@ -40,60 +66,94 @@ export function SliceTable({
 }) {
   const me = snapshot.account?.address.toLowerCase();
   const columns: Column<SliceRecord>[] = [
-    { key: 'id', header: 'Slice', mono: true, nowrap: true, primary: true, render: (s) => <Link to={`/desk/${s.id}`}>#{String(s.id)}</Link> },
+    {
+      key: 'id',
+      header: 'Slice',
+      mono: true,
+      nowrap: true,
+      primary: true,
+      render: (s) => (
+        <Link className={INK_LINK} to={`/desk/${s.id}`}>
+          #{String(s.id)}
+        </Link>
+      ),
+    },
     {
       key: 'instrument',
       header: 'Instrument',
       block: true,
-      render: (s) => (
-        <span className="desk-instrument">
-          <span className="mono" title={s.instrument}>
-            {s.instrumentName ?? short(s.instrument)}
+      render: (s) => {
+        const terms = termsSummary(s.terms);
+        return (
+          <span className="flex min-w-0 flex-col">
+            <span title={s.instrument} className="min-w-0">
+              {s.instrumentName ? <KeyText text={s.instrumentName} /> : <span className="type-key">{`${s.instrument.slice(0, 10)}…`}</span>}
+            </span>
+            {terms ? <span className="text-caption text-fg-3">{terms}</span> : null}
           </span>
-          {termsSummary(s.terms) ? <span className="faint">{termsSummary(s.terms)}</span> : null}
-        </span>
-      ),
+        );
+      },
     },
-    { key: 'hub', header: 'Hub', mono: true, render: (s) => regionCode(s.region) },
-    { key: 'face', header: `Face · ${symbol}`, label: 'Face', align: 'right', render: (s) => (s.faceValue > 0n ? moneyText(s.faceValue) : <Missing why="set at attestation" />) },
+    {
+      key: 'hub',
+      header: 'Hub',
+      mono: true,
+      render: (s) => <span title={REGION_INFO[s.region as keyof typeof REGION_INFO]?.name}>{regionCode(s.region)}</span>,
+    },
+    {
+      key: 'face',
+      header: `Face · ${symbol}`,
+      label: 'Face',
+      align: 'right',
+      render: (s) => (s.faceValue > 0n ? moneyText(s.faceValue) : <Missing why="set at attestation" />),
+    },
     {
       key: 'ask',
       header: `Ask · ${symbol}`,
       label: 'Ask',
       align: 'right',
-      render: (s) => {
-        const tone = askTone(s);
-        return tone === null ? <Missing why="set when the seller lists" /> : <span className={`num tone-${tone}`}>{moneyText(s.askPrice)}</span>;
-      },
+      render: (s) => (askTone(s) === null ? <Missing why="set when the seller lists" /> : moneyText(s.askPrice)),
     },
-    { key: 'mode', header: 'Mode', render: (s) => (s.askPrice > 0n ? SALE_MODE_LABELS[s.mode as keyof typeof SALE_MODE_LABELS] ?? `mode ${s.mode}` : <Missing why="chosen when the seller lists" />) },
-    { key: 'state', header: 'State', render: (s) => <StatusChip chip={sliceStateChip(s.state)} /> },
+    {
+      key: 'mode',
+      header: 'Mode',
+      render: (s) => (s.askPrice > 0n ? (SALE_MODE_LABELS[s.mode as keyof typeof SALE_MODE_LABELS] ?? `mode ${s.mode}`) : <Missing why="chosen when the seller lists" />),
+    },
+    { key: 'state', header: 'State', nowrap: true, render: (s) => <SliceStateDot state={s.state} /> },
     {
       key: 'seller',
       header: 'Seller',
       hidePhone: true,
-      render: (s) => <Account address={s.seller} name={nameOf(names, protocol.chainId, s.seller)} you={s.seller.toLowerCase() === me} />,
+      render: (s) => <Who address={s.seller} names={names} chainId={protocol.chainId} you={s.seller.toLowerCase() === me} />,
     },
-    { key: 'updated', header: 'Updated (UTC)', label: 'Updated', align: 'right', hidePhone: true, render: (s) => timeCell(s.updatedAt) },
+    { key: 'updated', header: 'Updated (UTC)', label: 'Updated', align: 'right', nowrap: true, hidePhone: true, render: (s) => timeCell(s.updatedAt) },
   ];
   return (
     <DataTable
       label="Slices"
+      mobile="stack2"
       columns={columns}
       rows={rows}
       rowKey={(s) => String(s.id)}
       empty={
-        <Empty label="No slices">
-          {snapshot.slices.length > 0 ? 'No open slice: show all to see settled and closed ones.' : 'No commitment has been offered on the desk yet.'}
-        </Empty>
+        snapshot.slices.length > 0 ? (
+          <Empty label="No open slice">No open slice: show all to see settled and closed ones.</Empty>
+        ) : (
+          <Empty label="No slices">
+            No commitment has been offered on the desk yet. A company with reserved capacity it no longer needs opens a slice under Open a slice;
+            an attestor reviews it before it lists.
+          </Empty>
+        )
       }
-      caption={provenanceText({
-        chainId: protocol.chainId,
-        block: snapshot.head.number,
-        at: snapshot.now,
-        n: [rows.length, `of ${snapshot.slices.length} slices`],
-        extra: [...(snapshot.read < snapshot.total ? [`the newest ${snapshot.read} of ${snapshot.total} read`] : []), 'ask posted until printed'],
-      })}
+      caption={
+        <ProvenanceLine
+          chainId={protocol.chainId}
+          block={snapshot.head.number}
+          at={snapshot.now}
+          n={[rows.length, `of ${snapshot.slices.length} slices`]}
+          extra={[...(snapshot.read < snapshot.total ? [`the newest ${snapshot.read} of ${snapshot.total} read`] : []), 'ask posted until printed']}
+        />
+      }
     />
   );
 }

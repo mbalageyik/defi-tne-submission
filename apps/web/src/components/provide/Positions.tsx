@@ -1,27 +1,41 @@
 /**
  * The provider's resting asks (cancel frees their collateral reserve) and primary positions per series
  * with the settlement outcome: open, settleable (anyone may settle), delivered, short (imbalance paid
- * from collateral, then the fund), or settled without a report (counted as delivered in full).
+ * from collateral, then the fund), or settled without a report (counted as delivered in full). A
+ * shortfall reads in caution, with its numbers in words (docs/DESIGN.md §2.2).
  */
 import { Link } from 'react-router-dom';
 import { Source } from '@tne/sdk';
-import { sourceChip, type Chip } from '../../lib/chips.js';
+import { sourceChip } from '../../lib/chips.js';
 import { bpsText, countText, lotsText, moneyText, provenanceText, timeCell } from '../../lib/format.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { askFillOf, planCancel, planSettle, positionOutcome, type OutcomeKind, type ProviderAsk, type ProviderConsole, type ProviderPosition } from '../../lib/provide.js';
-import { PHASE_INFO } from '../../lib/seriesState.js';
+import { isSnapshotChain } from '../../lib/snapshot.js';
+import { KeyText } from '../atlas/KeyDecoder.js';
+import { LinkArrow } from '../atlas/icons.js';
+import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
 import { StatusChip } from '../StatusChip.js';
 import { TxButton } from '../TxButton.js';
 import { Missing, Price } from '../Value.js';
+import { CautionText, LINK, PhaseDot } from '../use/parts.js';
+
+/** A series ticker as a link to its page: mono, wrapping only at its dots. */
+export function SeriesLink({ seriesId, ticker }: { readonly seriesId: bigint; readonly ticker: string }) {
+  return (
+    <Link to={`/series/${seriesId}`} className={LINK}>
+      <KeyText text={ticker} />
+    </Link>
+  );
+}
 
 export function AsksTable({ protocol, data }: { readonly protocol: DeployedProtocol; readonly data: ProviderConsole }) {
   const columns: Column<ProviderAsk>[] = [
-    { key: 'id', header: 'Order', mono: true, nowrap: true, primary: true, render: (a) => `#${a.id}` },
-    { key: 'series', header: 'Series', mono: true, nowrap: true, render: (a) => <Link to={`/series/${a.seriesId}`}>{a.ticker}</Link> },
+    { key: 'series', header: 'Series', primary: true, render: (a) => <SeriesLink seriesId={a.seriesId} ticker={a.ticker} /> },
+    { key: 'id', header: 'Order', mono: true, nowrap: true, render: (a) => `#${a.id}` },
     { key: 'source', header: 'Source', render: (a) => <StatusChip chip={sourceChip(a.source)} /> },
-    { key: 'price', header: 'Price', align: 'right', render: (a) => <Price value={a.price} kind="posted" /> },
+    { key: 'price', header: 'Price · $/M dTok', label: 'Price', align: 'right', render: (a) => <Price value={a.price} kind="posted" /> },
     { key: 'left', header: 'Lots left', align: 'right', render: (a) => `${countText(a.remaining)} of ${countText(a.lots)}` },
     {
       key: 'fills',
@@ -33,21 +47,22 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
         if (data.now >= a.start) return <Missing why="delivery started: no longer fillable" />;
         const f = askFillOf(a, data.collateral, data.params);
         if (!f) return <Missing why="this deployment has no default-exposure rule" />;
-        if (f.blocker) return <span className="tone-critical" title={f.blocker}>none: {f.blocker}</span>;
+        if (f.blocker) return <CautionText title={f.blocker}>none: {f.blocker}</CautionText>;
         return f.fillable === a.remaining ? (
           <span title={`filling it in full adds ${moneyText(f.exposure)} of default exposure`}>all</span>
         ) : (
-          <span className="tone-critical" title={`your collateral covers the default exposure of ${countText(f.fillable)} lots`}>
+          <CautionText title={`your collateral covers the default exposure of ${lotsText(f.fillable)}`}>
             {countText(f.fillable)} of {countText(a.remaining)}
-          </span>
+          </CautionText>
         );
       },
     },
-    { key: 'placed', header: 'Placed (UTC)', label: 'Placed', align: 'right', hidePhone: true, render: (a) => timeCell(a.createdAt) },
+    { key: 'placed', header: 'Placed (UTC)', label: 'Placed', align: 'right', nowrap: true, hidePhone: true, render: (a) => timeCell(a.createdAt) },
     {
       key: 'action',
-      header: 'Action',
-      nowrap: true,
+      header: <span className="sr-only">Action</span>,
+      label: 'Action',
+      block: true,
       render: (a) => (
         <TxButton
           protocol={protocol}
@@ -63,12 +78,16 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
   return (
     <DataTable
       label="Your asks"
+      mobile="stack2"
       columns={columns}
       rows={data.asks}
       rowKey={(a) => String(a.id)}
       empty={
         <Empty label="No resting asks">
-          Place primary asks on a series in trading from its page on <Link to="/markets">Markets →</Link>
+          Place primary asks on a series in trading from its page on{' '}
+          <Link to="/markets" className={LINK}>
+            <LinkArrow>Markets</LinkArrow>
+          </Link>
         </Empty>
       }
       caption={provenanceText({ chainId: protocol.chainId, block: data.head.number, at: data.now, n: [data.asks.length, data.asks.length === 1 ? 'ask' : 'asks'], extra: ['prices $/M dTok'] })}
@@ -76,24 +95,35 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
   );
 }
 
-const OUTCOME_CHIPS: Readonly<Record<OutcomeKind, Omit<Chip, 'label'>>> = {
-  pending: { tone: 'neutral', variant: 'dashed' },
-  settleable: { tone: 'accent', variant: 'dashed' },
-  delivered: { tone: 'ok', variant: 'solid' },
-  short: { tone: 'critical', variant: 'outline' },
-  unreported: { tone: 'neutral', variant: 'outline' },
+/**
+ * How each settlement outcome reads: open is hollow and muted, settleable hollow ink (anyone may
+ * settle), delivered filled ink, short in caution (its diamond), settled without a report muted.
+ */
+export const OUTCOME_TONES: Readonly<Record<OutcomeKind, { readonly tone: StatusTone; readonly hollow: boolean }>> = {
+  pending: { tone: 'muted', hollow: true },
+  settleable: { tone: 'ink', hollow: true },
+  delivered: { tone: 'ink', hollow: false },
+  short: { tone: 'caution', hollow: false },
+  unreported: { tone: 'muted', hollow: false },
 };
 
+/** Delivered against what was sold: in full reads in ink, anything short in caution with how much. */
+export function DeliveredCell({ bps, title }: { readonly bps: number; readonly title: string }) {
+  if (bps >= 10_000) return <span title={title}>{bpsText(bps)}</span>;
+  return (
+    <CautionText title={title}>
+      {bpsText(bps)} · {bpsText(10_000 - bps).replace(/\.00%$/, '%')} short
+    </CautionText>
+  );
+}
+
 export function PositionsTable({ protocol, data }: { readonly protocol: DeployedProtocol; readonly data: ProviderConsole }) {
+  const recorded = isSnapshotChain(protocol.chainId);
   const columns: Column<ProviderPosition>[] = [
-    { key: 'series', header: 'Series', mono: true, nowrap: true, primary: true, render: (p) => <Link to={`/series/${p.seriesId}`}>{p.ticker}</Link> },
+    { key: 'series', header: 'Series', primary: true, render: (p) => <SeriesLink seriesId={p.seriesId} ticker={p.ticker} /> },
     { key: 'lots', header: 'Lots', align: 'right', render: (p) => countText(p.lots) },
     { key: 'notional', header: 'Notional', align: 'right', render: (p) => moneyText(p.notional) },
-    {
-      key: 'phase',
-      header: 'Series state',
-      render: (p) => <StatusChip chip={{ ...PHASE_INFO[p.phase].chip, label: PHASE_INFO[p.phase].label }} title={PHASE_INFO[p.phase].description} />,
-    },
+    { key: 'phase', header: 'Series state', label: 'State', render: (p) => <PhaseDot phase={p.phase} recorded={recorded} /> },
     {
       key: 'delivered',
       header: 'Delivered',
@@ -101,11 +131,7 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
       render: (p) => {
         const bps = p.settled ? p.deliveredBps : p.report?.deliveredBps;
         if (bps === undefined) return <Missing why={data.now < p.series.end ? 'the window has not ended' : 'no report yet'} />;
-        return (
-          <span className={bps === 10_000 ? 'tone-ok' : 'tone-critical'} title={p.settled ? 'settled' : 'reported, not settled yet'}>
-            {bpsText(bps)}
-          </span>
-        );
+        return <DeliveredCell bps={bps} title={p.settled ? 'settled' : 'reported, not settled yet'} />;
       },
     },
     {
@@ -113,7 +139,8 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
       header: 'Outcome',
       render: (p) => {
         const o = positionOutcome(p);
-        return <StatusChip chip={{ ...OUTCOME_CHIPS[o.kind], label: o.label }} title={o.detail} />;
+        const { tone, hollow } = OUTCOME_TONES[o.kind];
+        return <StatusDot tone={tone} hollow={hollow} label={o.label} title={o.detail} />;
       },
     },
     { key: 'payout', header: 'Payout', align: 'right', render: (p) => (p.settled ? moneyText(p.sellerPayout) : <Missing why="known after settlement" />) },
@@ -126,8 +153,9 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
     },
     {
       key: 'action',
-      header: 'Action',
-      nowrap: true,
+      header: <span className="sr-only">Action</span>,
+      label: 'Action',
+      block: true,
       render: (p) => {
         const o = positionOutcome(p);
         if (o.kind === 'settleable') {
@@ -144,18 +172,19 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
         }
         if (!p.settle.can && o.kind === 'pending') {
           return (
-            <span className="reason" title={o.detail}>
+            <span className="text-caption text-fg-2" title={o.detail}>
               {p.settle.until !== undefined ? `${o.detail} · from ${timeCell(p.settle.until)} UTC` : o.detail}
             </span>
           );
         }
-        return <span className="faint">settled</span>;
+        return <span className="text-caption text-fg-3">settled</span>;
       },
     },
   ];
   return (
     <DataTable
       label="Your positions"
+      mobile="stack2"
       columns={columns}
       rows={data.positions}
       rowKey={(p) => String(p.seriesId)}

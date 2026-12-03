@@ -66,7 +66,11 @@ describe('demo activity disclosure', () => {
 
   it('renders as one small labelled line', () => {
     const out = renderToStaticMarkup(<ActivityNote chainId={31337} />);
-    assert.ok(out.startsWith('<p class="activity-note"><span class="activity-note__label">Demo activity</span> '), out);
+    // One paragraph: a hollow dot (status is never colour alone), the label, the sentence.
+    assert.ok(out.startsWith('<p class="'), out);
+    assert.equal(out.match(/<p /g)?.length, 1);
+    assert.match(out, /<span class="type-label text-fg-3">Demo activity<\/span>/);
+    assert.match(out, /border bg-transparent/, 'a hollow dot');
     assert.equal(text(out), `Demo activity ${LOCAL_NOTE}`);
   });
 
@@ -123,7 +127,9 @@ describe('demo activity disclosure', () => {
       renderToStaticMarkup(
         <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
           <QueryClientProvider client={createQueryClient()}>
-            <Footer />
+            <MemoryRouter>
+              <Footer />
+            </MemoryRouter>
           </QueryClientProvider>
         </WagmiProvider>,
       ),

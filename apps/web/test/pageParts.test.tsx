@@ -39,20 +39,23 @@ import { DeskParams, IntakePanel, KybPanel } from '../src/components/desk/Intake
 import { SliceTable } from '../src/components/desk/SliceTable.js';
 import { SliceTimelineView } from '../src/components/desk/Timeline.js';
 import { ContractsTable, DevnetPanel, IcmPanel, L1Panel } from '../src/components/network/Panels.js';
-import { CollateralPanel } from '../src/components/provide/Collateral.js';
+import { collateralBar, CollateralPanel } from '../src/components/provide/Collateral.js';
 import { GatewayMeasurement, NodeSetup } from '../src/components/provide/NodeSetup.js';
-import { AsksTable, PositionsTable } from '../src/components/provide/Positions.js';
-import { EMPTY_REGISTRATION, RegisterForm, RegistryRecordView } from '../src/components/provide/Registry.js';
+import { nodePlaceText } from '../src/components/provide/NodeMap.js';
+import { AsksTable, OUTCOME_TONES, PositionsTable } from '../src/components/provide/Positions.js';
+import { EMPTY_REGISTRATION, meaningAfter, RegisterForm, RegistryRecordView, statusTone } from '../src/components/provide/Registry.js';
 import { ToastProvider } from '../src/components/Toast.js';
-import { ApiKeyPanel } from '../src/components/use/ApiKeyPanel.js';
-import { HoldingsTable } from '../src/components/use/Holdings.js';
+import { ApiKeyPanel, NO_GATEWAY_FOR_KEYS } from '../src/components/use/ApiKeyPanel.js';
+import { HoldingsStrip, HoldingsTable } from '../src/components/use/Holdings.js';
+import { phaseTone } from '../src/components/use/parts.js';
 import { TryIt } from '../src/components/use/TryIt.js';
-import { Quickstart, UsagePanel } from '../src/components/use/Usage.js';
+import { nextTab, Quickstart, UsagePanel } from '../src/components/use/Usage.js';
 import type { CoverEntry, VaultView } from '../src/lib/assurance.js';
 import { CHAINS } from '../src/lib/chains.js';
 import { demoAccountAt, demoAccountOf, shortDemoName } from '../src/lib/demoAccounts.js';
 import { consentDeadline, corridorView, sliceTimeline, toSliceRecord, type DeskAccount, type DeskSnapshot, type SliceDetail, type SliceRecord, type SliceTransitionEvent } from '../src/lib/desk.js';
 import { durationText, lotsText, timeCell, timeText, windowText } from '../src/lib/format.js';
+import { parsePlace } from '../src/lib/geo.js';
 import { keyOfLabel, SDK_THRESHOLDS, type IndexKeyRow, type IndexKeysView } from '../src/lib/indexData.js';
 import type { IndexPointData, SeriesBookData } from '../src/lib/market.js';
 import { L1_FACTS, PRECOMPILES, type IcmView, type NetworkLive } from '../src/lib/networkInfo.js';
@@ -103,7 +106,7 @@ const text = (markup: string): string =>
 const attr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
 
 /** The em dash with its reason as the title. */
-const dash = (why: string): string => `<span class="ghost" title="${attr(why)}"><span aria-hidden="true">—</span><span class="visually-hidden">${attr(why)}</span></span>`;
+const dash = (why: string): string => `<span class="text-fg-3" title="${attr(why)}"><span aria-hidden="true">—</span><span class="sr-only">${attr(why)}</span></span>`;
 
 const count = (markup: string, needle: string): number => markup.split(needle).length - 1;
 
@@ -176,57 +179,91 @@ describe('Index keys and the provisional period', () => {
   };
   const span = (period: bigint): string => `${timeCell(period * HOUR)}–${timeCell((period + 1n) * HOUR).split(' ').pop()}`;
 
-  it('headlines the official value in the transacted tone with its period, age, n, pairs and volume, then the latest flags', () => {
+  /** Visible text with keys read as one word (KeyText sets each segment and dot in its own span). */
+  const keyed = (markup: string): string => text(markup).replace(/(\w) \. (?=\w)/g, '$1.');
+  /** The text of the keys board's row of `label`. */
+  const rowOf = (markup: string, label: string): string => {
+    const at = markup.indexOf(`href="/index/${label}"`);
+    assert.ok(at > 0, `no row for ${label}`);
+    const from = markup.lastIndexOf('<tr', at);
+    return keyed(markup.slice(from, markup.indexOf('</tr>', at)));
+  };
+  /** The em dash with its reason (Missing), whatever classes it carries. */
+  const missing = (why: string): string => `title="${attr(why)}"><span aria-hidden="true">—</span>`;
+
+  it('headlines the official value in ink with its unit, period, age, n, pairs and volume, then the latest flags as dots with words', () => {
     const out = inApp(<KeysTable protocol={LOCAL} view={VIEW} />);
-    assert.match(out, /href="\/index\/DGT\.G2\.EUW\.D2"[^>]*>DGT\.G2\.EUW\.D2</);
-    assert.match(out, /<span class="tone-transacted">\$2\.460<\/span> <span class="faint">\/M dTok<\/span>/);
-    const t = text(out);
-    // The official period is the latest one here: the latest column says so and shows its flags.
-    assert.ok(t.includes(`DGT.G2.EUW.D2 $2.460 /M dTok ${span(PERIOD - 1n)} 30 min ago 12 4 600k dTok official Sufficient 5`), t);
-    // The flag chip carries its description as the tooltip.
-    assert.ok(out.includes('<span class="chip chip--ok" title="Every sufficiency test passed; value = period VWAP">Sufficient</span>'));
-    assert.match(t, /n = 4 keys · official value: the last period that passed every sufficiency test, carried until the next one · period 3,600 s/);
+    // The key links to its page; its text is the label (so its accessible name is the key).
+    assert.match(out, /<a[^>]*href="\/index\/DGT\.G2\.EUW\.D2"/);
+    assert.equal(keyed(out.slice(out.indexOf('href="/index/DGT.G2.EUW.D2"'), out.indexOf('</a>', out.indexOf('href="/index/DGT.G2.EUW.D2"')))).replace(/^[^>]*>\s*/, ''), 'DGT.G2.EUW.D2');
+    assert.match(out, /aria-label="Index keys"/);
+    const row = rowOf(out, 'DGT.G2.EUW.D2');
+    for (const part of ['G2 Workhorse · EU West · D2 ZDR', '$2.460 /M dTok', span(PERIOD - 1n), '30 min ago', 'n 12', 'Pairs 4', 'Volume 600k dTok', 'the official period Sufficient', 'Published 5']) {
+      assert.ok(row.includes(part), `${part} in ${row}`);
+    }
+    // The flag is a dot and its word, the description as the tooltip.
+    assert.ok(out.includes('title="Every sufficiency test passed; value = period VWAP"'));
+    // Without the recent points the change and the step line say they are being read.
+    assert.ok(out.includes(missing('reading the chain')));
+    assert.match(keyed(out), /n = 4 keys · period 3,600 s/);
   });
 
   it('keeps the official value, its period and its sample when the latest period had no trades', () => {
-    const t = text(inApp(<KeysTable protocol={LOCAL} view={VIEW} />));
+    const row = rowOf(inApp(<KeysTable protocol={LOCAL} view={VIEW} />), 'DGT.G4.EUW.D0');
     // n and pairs are the official period's (9 and 5), never the empty period's zeros.
-    assert.ok(t.includes(`DGT.G4.EUW.D0 $0.620 /M dTok ${span(PERIOD - 49n)} 2 d ago 9 5 5.4M dTok ${span(PERIOD - 1n)} Carried No trades 49`), t);
+    for (const part of ['$0.620 /M dTok', span(PERIOD - 49n), '2 d ago', 'n 9', 'Pairs 5', '5.4M dTok', span(PERIOD - 1n), 'Carried No trades', 'Published 49']) {
+      assert.ok(row.includes(part), `${part} in ${row}`);
+    }
   });
 
   it('says in words when a key has no official value, and why', () => {
     const out = inApp(<KeysTable protocol={LOCAL} view={VIEW} />);
-    const t = text(out);
-    assert.match(t, /DGT\.G3\.EUW\.D1 none yet/);
+    assert.match(rowOf(out, 'DGT.G3.EUW.D1'), /^DGT\.G3\.EUW\.D1 G3 Efficient · EU West · D1 No-Train none yet/);
     assert.ok(out.includes('title="none of 1 published period passed the sufficiency tests">none yet</span>'));
     assert.ok(out.includes('title="no period published yet">none yet</span>'));
-    assert.ok(out.includes(dash('no published point yet')));
-    assert.ok(out.includes('title="Fewer than 3 distinct unrelated buyer–seller pairs">Few pairs</span>'));
+    assert.ok(out.includes(missing('no published point yet')));
+    // A shortfall flag is caution: its word in the caution colour, its tooltip the test it failed.
+    assert.match(out, /class="[^"]*text-caution[^"]*" title="Fewer than 3 distinct unrelated buyer–seller pairs"/);
+    assert.match(rowOf(out, 'DGT.G3.EUW.D1'), /Low n Few pairs/);
     assert.match(text(inApp(<KeysTable protocol={LOCAL} view={{ ...VIEW, rows: [] }} />)), /No keys yet A key appears with its first print/);
+  });
+
+  it('draws the recent points as a step line and the change of the official value against the value before it', () => {
+    const recent = new Map([[VIEW.rows[0]!.key, [point({ period: PERIOD - 3n, value: 2_400_000n }), point({ period: PERIOD - 2n, value: 2_400_000n, flags: IndexFlag.CARRIED | IndexFlag.NO_TRADES }), point()]]]);
+    const out = inApp(<KeysTable protocol={LOCAL} view={VIEW} histories={recent} />);
+    const row = rowOf(out, 'DGT.G2.EUW.D2');
+    assert.ok(row.includes('up 2.50%'), row);
+    assert.match(out, /role="img" aria-label="DGT\.G2\.EUW\.D2, last 3 periods: 3 periods from [^"]*, latest \$2\.460 \/M dTok at [^"]*, 1 carried\."/);
+    // A key whose recent points are not in yet says so instead of drawing nothing.
+    assert.ok(out.includes(missing('reading the chain')));
+    const failed = inApp(<KeysTable protocol={LOCAL} view={VIEW} historyError={new Error('down')} />);
+    assert.ok(failed.includes(missing('could not read the recent points')));
   });
 
   it('gives the running period its bounds, the VWAP so far and the flags it would carry, marked provisional', () => {
     const out = inApp(<ProvisionalTable protocol={LOCAL} view={VIEW} />);
-    const t = text(out);
+    const t = keyed(out);
     assert.ok(t.includes(`period ${PERIOD}: ${timeText(START)} to ${timeText(START + HOUR)} · provisional: not published`), t);
-    assert.match(out, /<span class="num tone-transacted">\$2\.455<\/span>/);
-    assert.ok(out.includes(dash("no arm's-length print this period")));
-    assert.ok(out.includes(dash("no arm's-length print yet")));
+    assert.ok(t.includes('$2.455 /M dTok'), t);
+    assert.ok(out.includes(missing("no arm's-length print this period")));
+    assert.ok(out.includes(missing("no arm's-length print yet")));
     assert.match(t, /Low n Few pairs/);
     assert.match(t, /No trades/);
     assert.ok(t.includes(timeCell(START + 600n)));
   });
 
-  it('states every rule with the thresholds and lists every flag with plain apostrophes', () => {
+  it('states every threshold and rule and lists every flag as a dot with its word, with plain apostrophes', () => {
     const out = inApp(<Methodology thresholds={SDK_THRESHOLDS} periodLength={HOUR} />);
     for (const title of ['Prints', 'Related entities', 'Sufficiency', 'Carry-forward', 'Outlier hold', 'Publication', 'Disclosure']) {
-      assert.ok(out.includes(`<dt class="label">${title}</dt>`), title);
+      assert.match(out, new RegExp(`<dt[^>]*>${title}</dt>`), title);
     }
     const t = text(out);
+    assert.match(t, /Arm's-length transactions, at least per period 5 Distinct unrelated pairs, at least buyer and seller entities 3 One pair, at most of the period's volume 40%/);
+    assert.match(t, /Drift band from the value 24 periods back 50% Period length period = floor\(time \/ length\) 1 h/);
     for (const f of INDEX_FLAG_INFO) assert.ok(t.includes(f.label), f.label);
     assert.ok(t.includes("No arm's-length prints in the period"));
     // Body text uses plain apostrophes (the SDK prose has typographic ones).
-    assert.ok(!t.includes('\u2019'));
+    assert.ok(!t.includes('’'));
   });
 
   it('lists the feeds with what they answer, explorer links on Fuji and plain addresses on a local chain', () => {
@@ -235,11 +272,12 @@ describe('Index keys and the provisional period', () => {
     const local = resolveProtocol(31337, [{ ...deployment(31337), feeds }]);
     assert.ok(fuji.status === 'deployed' && local.status === 'deployed');
     const out = inApp(<FeedsTable protocol={fuji} />);
-    const t = text(out);
+    const t = keyed(out);
     assert.ok(t.indexOf('DGT.G2.EUW.D2') < t.indexOf('SLICE.PTU.AZURE-OPENAI'));
     assert.match(t, /DGT\.G2\.EUW\.D2 \$\/M dTok, 6 decimals/);
     assert.match(t, /SLICE\.PTU\.AZURE-OPENAI per \$1 face, 6 decimals/);
     assert.ok(out.includes(`href="https://testnet.snowtrace.io/address/${FEED}"`));
+    assert.ok(out.includes('href="/index/DGT.G2.EUW.D2"'));
     assert.match(t, /chain 43113 · n = 2 feeds · roundId = index period · latestRoundData reverts NoData\(\) until a key has an official value/);
     const plain = inApp(<FeedsTable protocol={local} />);
     assert.ok(!plain.includes('href="http'));
@@ -342,16 +380,22 @@ describe('slice list', () => {
   const PRINTED = slice(2n, { state: SliceState.Printed, buyer: ADDR.indie, escrowed: 0n });
   const INTAKE = slice(1n, { state: SliceState.Intake, faceValue: 0n, bestAlternative: 0n, askPrice: 0n, bond: 0n });
   const SNAP = snapshot([LISTED, PRINTED, INTAKE]);
+  /** Text with keys read whole: KeyText sets each dot in its own element. */
+  const keyText = (markup: string): string => text(markup).replace(/ \. /g, '.');
 
-  it('links each slice and shows instrument, terms, hub, face, ask in its tone, mode, state and seller', () => {
+  it('links each slice and shows instrument, terms, hub, face, ask, mode, state with its meaning and seller', () => {
     const out = inApp(<SliceTable protocol={LOCAL} snapshot={SNAP} rows={SNAP.slices} names={NO_NAMES} symbol={SYM} />);
     assert.match(out, /href="\/desk\/3"[^>]*>#3</);
-    assert.match(out, /<span class="num tone-posted">\$60,000\.00<\/span>/);
-    assert.match(out, /<span class="num tone-transacted">\$60,000\.00<\/span>/);
-    const t = text(out);
-    assert.ok(t.includes(`#3 PTU.AZURE-OPENAI 50 PTU · 4 months left · prepaid USE $100,000.00 $60,000.00 Desk Listed ${demoAccountOf(ADDR.fjord)?.name}`), t);
+    const fjord = demoAccountOf(ADDR.fjord)!.name;
+    const t = keyText(out);
+    assert.ok(t.includes(`#3 PTU.AZURE-OPENAI 50 PTU · 4 months left · prepaid USE $100,000.00 $60,000.00 Desk Listed ${shortDemoName(fjord)}`), t);
+    // The state is a dot and its word, what it means in the tooltip; the seller's short name keeps the full name and address in its own.
+    assert.ok(out.includes('title="listed: a KYB-cleared buyer can match it"'));
+    assert.ok(out.includes(`title="${attr(fjord)} · ${ADDR.fjord}"`));
     assert.match(t, /Printed/);
+    // Prices are ink: whether the ask is posted or printed is said by the state and the caption.
     assert.match(t, /n = 3 of 3 slices · ask posted until printed/);
+    assert.ok(!out.includes('tone-'));
   });
 
   it('leaves face, ask and mode as the em dash until attestation and listing set them', () => {
@@ -362,9 +406,12 @@ describe('slice list', () => {
     assert.match(text(out), /Intake/);
   });
 
-  it('explains an empty list: nothing open, or nothing offered yet', () => {
+  it('explains an empty list: nothing open, or nothing offered yet and who opens one', () => {
     assert.match(text(inApp(<SliceTable protocol={LOCAL} snapshot={SNAP} rows={[]} names={NO_NAMES} symbol={SYM} />)), /No open slice: show all to see settled and closed ones\./);
-    assert.match(text(inApp(<SliceTable protocol={LOCAL} snapshot={snapshot([])} rows={[]} names={NO_NAMES} symbol={SYM} />)), /No commitment has been offered on the desk yet\./);
+    assert.match(
+      text(inApp(<SliceTable protocol={LOCAL} snapshot={snapshot([])} rows={[]} names={NO_NAMES} symbol={SYM} />)),
+      /No commitment has been offered on the desk yet\. A company with reserved capacity it no longer needs opens a slice under Open a slice/,
+    );
   });
 });
 
@@ -379,33 +426,52 @@ describe('slice lifecycle timeline', () => {
     transactionHash: tx(i + 1),
   });
   const TRANSITIONS = [1, 2, 3, 4, 5, 6, 7].map((s, i) => ev(s, i, s === 6 ? ADDR.indie : ADDR.ops));
+  /** The route's own list: the markup between its <ol> and the next list or the end. */
+  const route = (markup: string): string => markup.slice(markup.indexOf('aria-label="Lifecycle"'), markup.includes('aria-label="Exits taken"') ? markup.indexOf('aria-label="Exits taken"') : undefined);
 
-  it('shows the main path with the current state highlighted, entry times and actors, and the exits still open', () => {
+  it('shows the main path as a route: the stations travelled in ink, the current one marked, entry times and actors, and the exits still open', () => {
     const timeline = sliceTimeline(SliceState.ConsentRequested, TRANSITIONS);
-    const out = inApp(<SliceTimelineView timeline={timeline} chainId={31337} names={NO_NAMES} />);
-    assert.match(out, /<ol class="timeline" aria-label="Lifecycle">/);
-    assert.equal(count(out, '<li class="timeline__step'), 11);
+    const out = inApp(<SliceTimelineView timeline={timeline} chainId={31337} names={NO_NAMES} live />);
+    const r = route(out);
+    assert.match(out, /<ol aria-label="Lifecycle" class="[^"]*">/);
+    assert.equal(count(r, '<li '), 11);
     assert.equal(count(out, 'aria-current="step"'), 1);
-    assert.match(out, /<li class="timeline__step is-current" aria-current="step"><span class="timeline__index mono">07<\/span><span class="timeline__label">Consent requested<\/span>/);
-    assert.equal(count(out, 'is-done'), 6);
-    assert.equal(count(out, 'is-upcoming'), 4);
+    // six segments travelled (solid ink), four ahead (dashed in the control-edge colour), none skipped
+    assert.equal(count(r, 'w-[3px] bg-fg'), 6);
+    assert.equal(count(r, 'border-dashed border-edge'), 4);
+    assert.equal(count(r, 'border-rule-2'), 0);
+    // a slice in flight on a live network: the current station is the route's live now
+    assert.equal(count(r, 'border-live-mark'), 1);
+    assert.ok(!inApp(<SliceTimelineView timeline={timeline} chainId={31337} names={NO_NAMES} />).includes('live-mark'), 'never live unless asked (the snapshot, a final state)');
     const t = text(out);
-    assert.ok(t.includes(`01 Intake ${timeCell(START)} T&E Ops`), t);
-    assert.ok(t.includes(`06 Matched ${timeCell(START + 5n * HOUR)} Indie developer`), t);
-    assert.match(t, /08 Consented not yet/);
-    // The transaction of each entry is its time's tooltip.
+    assert.ok(t.includes(`Intake ${timeCell(START)} T&E Ops`), t);
+    assert.ok(t.includes(`Matched ${timeCell(START + 5n * HOUR)} Indie developer`), t);
+    assert.ok(t.includes(`Consent requested (current state) ${timeCell(START + 6n * HOUR)} T&E Ops`), t);
+    assert.match(t, /Consented not yet/);
+    // The transaction of each entry is its time's tooltip (no explorer on the local devnet).
     assert.ok(out.includes(`title="${tx(7)}">${timeCell(START + 6n * HOUR)}</span>`));
-    assert.match(t, /Exits from here: Expired Refused/);
+    assert.match(t, /Exits from here: Expired · Refused/);
     assert.ok(!out.includes('aria-label="Exits taken"'));
   });
 
-  it('marks the states an exit skipped as not reached and lists the exit taken', () => {
+  it('links each entry to its transaction where the network has an explorer', () => {
+    const out = inApp(<SliceTimelineView timeline={sliceTimeline(SliceState.Listed, TRANSITIONS.slice(0, 5))} chainId={43113} names={NO_NAMES} explorer="https://testnet.snowtrace.io" />);
+    assert.ok(out.includes(`href="https://testnet.snowtrace.io/tx/${tx(1)}"`));
+  });
+
+  it('marks the states an exit skipped as not reached and lists the exit taken with the state it left', () => {
     const timeline = sliceTimeline(SliceState.Refused, [...TRANSITIONS, { ...ev(15, 8, ADDR.ops), from: 7 }]);
     const out = inApp(<SliceTimelineView timeline={timeline} chainId={31337} names={NO_NAMES} />);
-    assert.equal(count(out, 'is-skipped'), 4);
+    // the four stations after the exit: hollow and faint, their segments dashed and faint
+    assert.equal(count(route(out), 'border-dashed border-rule-2 bg-ground'), 4);
     assert.match(out, /aria-label="Exits taken"/);
-    assert.match(out, /<li class="timeline__step is-exit is-current" aria-current="step"><span class="timeline__index mono">exit<\/span><span class="timeline__label">Refused<\/span>/);
-    assert.match(text(out), /11 Printed not reached/);
+    const exits = out.slice(out.indexOf('aria-label="Exits taken"'));
+    assert.match(exits, /<li aria-current="step"/);
+    const t = text(out);
+    assert.match(t, /Refused \(current state\) from Consent requested/);
+    // a refusal is a failure: its dot is red, with its word
+    assert.match(exits, /text-down/);
+    assert.match(t, /Printed not reached/);
     assert.ok(!out.includes('Exits from here'));
   });
 });
@@ -413,31 +479,36 @@ describe('slice lifecycle timeline', () => {
 describe('price corridor', () => {
   const S = slice(3n);
 
-  it('places floor, ceiling and ask on one scale from 0 to the face value', () => {
-    const out = inApp(<CorridorBar view={corridorView(S, SaleMode.Desk, 60_000_000_000n, 0n)} symbol={SYM} />);
-    assert.match(out, /<figure class="corridor" aria-label="Price corridor in Desk mode">/);
-    assert.match(out, /class="corridor__band" style="left:50%;width:50%"/);
-    assert.match(out, /class="corridor__mark corridor__mark--floor" style="left:50%" title="floor \$50,000\.00"/);
-    assert.match(out, /class="corridor__mark corridor__mark--ceiling" style="left:100%" title="ceiling \$100,000\.00"/);
-    assert.match(out, /class="corridor__ask corridor__ask--posted" style="left:60%" title="ask \$60,000\.00"/);
-    assert.ok(!out.includes('corridor__mark--min'));
+  it('draws floor, ceiling and ask on one scale from 0 to the face value, with every value in the legend', () => {
+    const view = corridorView(S, SaleMode.Desk, 60_000_000_000n, 0n);
+    assert.match(inApp(<CorridorBar view={view} symbol={SYM} />), /<figure aria-label="Price corridor in Desk mode" class="[^"]*">/);
+    const out = inApp(<CorridorBar view={view} symbol={SYM} width={601} />);
+    // the band from the floor (50%) to the ceiling (100%), the ask's pointer at 60% with its plate
+    assert.ok(out.includes('<rect x="300.5"'), 'the band starts at the floor');
+    assert.ok(out.includes('M360.5 37'), 'the ask pointer');
+    assert.match(out, />Ask \$60,000\.00<\/text>/);
+    assert.match(out, />\$0<\/text>/);
+    assert.match(out, />Face \$100,000\.00<\/text>/);
     const t = text(out);
-    assert.match(t, /0 face \$100,000\.00 Floor \$50,000\.00 Ceiling \$100,000\.00 Ask \$60,000\.00 Desk mode · tUSDC/);
+    assert.match(t, /Floor \$50,000\.00 Ceiling \$100,000\.00 Ask \$60,000\.00 posted Desk mode · tUSDC/);
     assert.ok(!t.includes('outside'));
+    assert.ok(!t.includes('Stolen-inventory'));
   });
 
-  it('flags an ask outside the corridor and shows the stolen-inventory minimum from the slice index', () => {
-    const out = inApp(<CorridorBar view={corridorView(S, SaleMode.Desk, 40_000_000_000n, 650_000n)} symbol={SYM} askKind="transacted" />);
-    assert.match(out, /class="corridor__ask corridor__ask--transacted is-out" style="left:40%"/);
-    assert.match(out, /class="corridor__mark corridor__mark--min" style="left:26%" title="stolen-inventory minimum \$26,000\.00"/);
-    assert.match(out, /<span class="num tone-transacted">\$40,000\.00<\/span><span class="tone-critical"> · outside<\/span>/);
-    assert.match(text(out), /Stolen-inventory min \$26,000\.00/);
+  it('flags an ask outside the corridor in caution and shows the stolen-inventory minimum from the slice index', () => {
+    const out = inApp(<CorridorBar view={corridorView(S, SaleMode.Desk, 40_000_000_000n, 650_000n)} symbol={SYM} askKind="transacted" width={601} />);
+    assert.match(out, />Ask \$40,000\.00 · outside<\/text>/);
+    assert.ok(out.includes('stroke-dasharray="3 2"'), 'the minimum as a dashed tick');
+    const t = text(out);
+    assert.match(t, /Ask \$40,000\.00 printed · outside the corridor/);
+    assert.match(t, /Stolen-inventory min \$26,000\.00/);
+    assert.match(out, /class="[^"]*text-caution[^"]*"/);
   });
 
   it('draws no band when the floor is above the ceiling, and says so', () => {
-    const out = inApp(<CorridorBar view={corridorView({ ...S, bestAlternative: 95_000_000_000n }, SaleMode.Desk, null, 0n)} symbol={SYM} />);
-    assert.ok(!out.includes('corridor__band'));
-    assert.ok(!out.includes('corridor__ask'));
+    const out = inApp(<CorridorBar view={corridorView({ ...S, bestAlternative: 95_000_000_000n }, SaleMode.Desk, null, 0n)} symbol={SYM} width={601} />);
+    assert.ok(!out.includes('var(--a-rule-2)'), 'no band');
+    assert.ok(!out.includes('>Ask '), 'no ask');
     assert.match(text(out), /Desk mode · tUSDC · empty: the floor is above the ceiling/);
     assert.match(inApp(<CorridorBar view={corridorView(S, SaleMode.RFQ, null, 0n)} symbol={SYM} />), /aria-label="Price corridor in RFQ mode"/);
   });
@@ -449,15 +520,15 @@ describe('slice actions by role', () => {
   it('lets the simulated consent authority sign on the local devnet, labelled simulated, and anyone expire after transfer-by', () => {
     const d = sliceDetail(slice(3n, { ...MATCHED, state: SliceState.ConsentRequested }));
     const out = inApp(<SliceActions protocol={LOCAL} detail={d} symbol={SYM} account={undefined} />);
-    assert.ok(out.includes('<span class="chip chip--accent chip--dashed">Consent authority · simulated</span>'));
-    assert.match(out, /<button type="button" class="btn" disabled="">Sign as the authority \(simulated\)<\/button><span class="reason">Connect a wallet<\/span>/);
+    assert.match(out, />Consent authority · simulated<\/p>/);
+    assert.match(out, /<button type="button" class="[^"]*" disabled="">Sign as the authority \(simulated\)<\/button><span[^>]*>Connect a wallet<\/span>/);
     const t = text(out);
     assert.ok(
       t.includes("Simulated: Provider consent desk (simulated) is a demo key held by the local node, standing in for the provider's consent desk. Any connected wallet relays its signature."),
       t,
     );
     assert.ok(t.includes(`Signature valid until ${timeText(consentDeadline(d.now, TRANSFER_BY))} (7 days, never past transfer-by).`));
-    assert.match(t, /Approve · the assignment may execute Refuse · full refund to the buyer, bond back to the seller/);
+    assert.match(t, /Decision Approve · the assignment may execute Refuse · full refund to the buyer, bond back to the seller/);
     assert.ok(t.includes(`Anyone Expire After transfer-by (${timeText(TRANSFER_BY)}): full refund to the buyer, bond back to the seller. Expire Opens after the transfer deadline, ${timeText(TRANSFER_BY)}`), t);
   });
 
@@ -465,7 +536,7 @@ describe('slice actions by role', () => {
     const d = sliceDetail(slice(3n, { ...MATCHED, state: SliceState.ConsentRequested }));
     const out = inApp(<SliceActions protocol={FUJI} detail={d} symbol={SYM} account={undefined} />);
     assert.ok(!out.includes('simulated'));
-    assert.match(out, /<span class="chip">Consent authority<\/span>/);
+    assert.match(out, />Consent authority<\/p>/);
     assert.ok(text(out).includes(`Sign with your wallet Only the consent authority ${AUTHORITY} signs; anyone can relay its signature`));
     assert.match(text(out), /The authority signs Consent\(sliceId, seller, buyer, approve, deadline\); anyone relays it\./);
   });
@@ -477,6 +548,14 @@ describe('slice actions by role', () => {
     assert.match(t, /Anyone Expire/);
   });
 
+  it('makes the one step forward the primary button, and the exits secondary or red', () => {
+    const out = inApp(<SliceActions protocol={LOCAL} detail={sliceDetail(slice(3n))} symbol={SYM} account={undefined} />);
+    const button = (label: string): string => out.match(new RegExp(`<button[^>]*class="([^"]*)"[^>]*>${label}</button>`))?.[1] ?? '';
+    assert.match(button('Approve and match'), /bg-primary/);
+    assert.match(button('Delist'), /text-down/);
+    assert.doesNotMatch(button('Expire'), /bg-primary/);
+  });
+
   it('lets the seller back out of a match, says when the authority changed since listing, and offers held payments to claim', () => {
     const matched = text(inApp(<SliceActions protocol={LOCAL} detail={sliceDetail(slice(3n, { ...MATCHED, state: SliceState.Matched }))} symbol={SYM} account={undefined} />));
     assert.match(matched, /Seller Back out of the match \(bond to buyer\) The buyer's escrow is refunded in full and the listing bond, \$250\.00 tUSDC, goes to the buyer as documented costs\./);
@@ -484,7 +563,7 @@ describe('slice actions by role', () => {
     const r = text(inApp(<SliceActions protocol={LOCAL} detail={rotated} symbol={SYM} account={undefined} />));
     assert.match(r, /Anyone Expire The consent authority changed since listing, so the slice can expire now: full refund to the buyer, bond back to the seller\./);
     const held = text(inApp(<SliceActions protocol={LOCAL} detail={sliceDetail(slice(3n, { state: SliceState.Printed }), { account: deskAccount({ claimable: 1_500_000n }) })} symbol={SYM} account={undefined} />));
-    assert.match(held, /You Payments held for you \$1\.50 tUSDC: a desk payment to this account that the settlement token refused, held so it never blocks the other side of a slice\. Claim it once the token lets this account receive again\. Claim \$1\.50/);
+    assert.match(held, /You Payments held for you \$1\.50 tUSDC ?: a desk payment to this account that the settlement token refused, held so it never blocks the other side of a slice\. Claim it once the token lets this account receive again\. Claim \$1\.50/);
   });
 
   it('opens the attest and reject forms on intake and settlement once executed; a final state has none', () => {
@@ -504,10 +583,11 @@ describe('desk intake, KYB and rules', () => {
     const out = inApp(<IntakePanel protocol={LOCAL} />);
     assert.match(out, /value="PTU\.AZURE-OPENAI"/);
     for (const hub of ['USE · US East', 'EUW · EU West', 'TRC · T']) assert.ok(out.includes(`>${hub}`), hub);
-    assert.match(out, /disabled="">Open slice<\/button><span class="reason">Enter a whole number of units<\/span>/);
+    assert.match(out, /disabled="">Open slice<\/button><span[^>]*>Enter a whole number of units<\/span>/);
     // Nothing typed yet: no inline errors.
-    assert.ok(!out.includes('field__error'));
+    assert.ok(!out.includes('aria-invalid="true"'));
     assert.match(out, /name="intake-billing" checked=""/);
+    assert.match(text(out), /Billing Prepaid · the provider bills nothing more Monthly · the provider still bills the rest/);
   });
 
   it('shows the account roles and gates clearing to the KYB role', () => {
@@ -522,13 +602,14 @@ describe('desk intake, KYB and rules', () => {
     assert.match(kyb, /Clear KYB Enter an address/);
   });
 
-  it('states the bond, the execution window, the fees per mode and whether trading is paused', () => {
+  it('states the bond, the execution window, the fees of each sale mode and whether trading is paused', () => {
     const open = text(inApp(<DeskParams snapshot={snapshot([])} symbol={SYM} />));
     assert.ok(open.includes(`Listing bond $250.00 tUSDC Execution window ${durationText(7n * DAY)} after consent`));
-    assert.match(open, /Desk fees seller 10\.00% · buyer 0\.00% RFQ fees seller 8\.00% · buyer 0\.00% Posted fees seller 8\.00% · buyer 2\.00%/);
+    assert.match(open, /Fees by sale mode, charged only on success Mode Seller fee Buyer fee Desk 10\.00% 0\.00% RFQ 8\.00% 0\.00% Posted 8\.00% 2\.00%/);
     assert.match(open, /Trading open/);
     const paused = inApp(<DeskParams snapshot={snapshot([], { paused: true })} symbol={SYM} />);
-    assert.match(paused, /<span class="tone-critical">paused by governance<\/span>/);
+    // paused is a hold, not a failure: caution, with its words
+    assert.match(paused, /class="[^"]*text-caution[^"]*"[^>]*>.*paused by governance/);
   });
 });
 
@@ -612,15 +693,28 @@ function consoleData(over: Partial<ProviderConsole> = {}): ProviderConsole {
 }
 
 describe('registry record and register form', () => {
+  /** The em dash with its reason (title and screen-reader text), whatever classes the shared Missing gives it. */
+  const missing = (out: string, why: string): boolean => {
+    const w = attr(why).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`<span[^>]*title="${w}"[^>]*><span aria-hidden="true">—</span><span[^>]*>${w}</span></span>`).test(out);
+  };
+
   it('shows a qualified record: status and what it means, grade, class, track, what it may sell, and the history newest first', () => {
     const out = inApp(<RegistryRecordView record={record()} history={HISTORY} />);
-    assert.match(out, /<span class="chip chip--ok" title="Qualified: may place primary asks/);
+    assert.match(out, /title="Qualified: may place primary asks/);
     const t = text(out);
+    // the dot says the status; the sentence after it does not repeat the word
+    assert.match(t, /^Qualified May place primary asks in the series its grade, hub and data class cover\./);
     assert.match(t, /Kind Data center Hub EU West \(EUW\) Grade G2 Workhorse Data class D2 ZDR Verification Attested May sell G2–G4 · EU West \(EUW\) · D0–D2/);
     const entity = providerEntityId(zeroAddress, FORM.entity);
-    assert.ok(t.includes(`Name Kestrel DC Models llama3.1:8b Entity id ${entity.slice(0, 10)}…${entity.slice(-6)}`), t);
+    assert.ok(t.includes(`Name Kestrel DC Models llama3.1:8b Entity id ${entity.slice(0, 10)}…${entity.slice(-6)} Copy`), t);
+    // a shortened hash keeps its full value as the title and a copy button beside it
+    assert.ok(out.includes(`title="${entity}"`));
+    assert.match(out, /aria-label="Copy entity id"/);
+    assert.match(out, /aria-label="Copy model digest"/);
+    assert.match(t, /Hardware 8x H100/);
     assert.ok(t.includes(`Registered ${timeText(START - 10n * DAY)}`));
-    assert.match(out, /<ol class="plain-list provide-history" aria-label="Registry history">/);
+    assert.match(out, /<ol aria-label="Registry history"/);
     assert.ok(t.indexOf('Qualified G2 Workhorse') < t.indexOf('Registered as data center'));
   });
 
@@ -630,26 +724,45 @@ describe('registry record and register form', () => {
     assert.match(t, /Provisional Registered\. An attestor probes the node/);
     assert.match(t, /Data class applied for D2 ZDR/);
     assert.match(t, /May sell None yet/);
-    assert.ok(out.includes(dash('set by the attestor at qualification')));
-    assert.ok(out.includes(dash('set at qualification')));
+    assert.ok(missing(out, 'set by the attestor at qualification'));
+    assert.ok(missing(out, 'set at qualification'));
     assert.ok(!out.includes('Registry history'));
+  });
+
+  it('draws each status as its own dot: provisional hollow, qualified ink, deranked caution, suspended down', () => {
+    assert.deepEqual(statusTone(ProviderStatus.Provisional), { tone: 'muted', hollow: true });
+    assert.deepEqual(statusTone(ProviderStatus.Qualified), { tone: 'ink', hollow: false });
+    assert.deepEqual(statusTone(ProviderStatus.Deranked), { tone: 'caution', hollow: false });
+    assert.deepEqual(statusTone(ProviderStatus.Suspended), { tone: 'down', hollow: false });
+    assert.equal(meaningAfter('Qualified', 'Qualified: may place primary asks.'), 'May place primary asks.');
+    assert.equal(meaningAfter('Provisional', 'Registered. An attestor probes the node.'), 'Registered. An attestor probes the node.');
   });
 
   it('explains both kinds with their collateral rule and waits for the required fields', () => {
     const out = inApp(<RegisterForm protocol={LOCAL} params={DEFAULT_EXCHANGE_PARAMS} form={EMPTY_REGISTRATION} onChange={() => undefined} backend="ollama" onBackend={() => undefined} />);
-    assert.match(out, /aria-label="Register as a provider"/);
+    assert.match(out, /<section aria-label="Register as a provider"/);
     const t = text(out);
     assert.match(t, /Local personal or community hardware: a GPU box or a Mac running open weights Collateral: 20% of open notional, at least \$25\.00/);
     assert.match(t, /Data center institutional capacity: neocloud, colocation or an enterprise cluster Collateral: 10% of open notional, at least \$5,000\.00/);
-    assert.match(out, /<label class="provide-kind is-selected"><input type="radio" name="provider-kind" checked=""\/><span class="provide-kind__name">Local</);
+    // Local is the checked kind
+    const radios = [...out.matchAll(/<input type="radio"[^>]*name="provider-kind"[^>]*\/>/g)].map((m) => m[0]);
+    assert.equal(radios.length, 2);
+    assert.match(radios[0]!, /checked=""/);
+    assert.doesNotMatch(radios[1]!, /checked=""/);
+    assert.ok(out.indexOf(radios[0]!) < out.indexOf('>Local<'));
     assert.match(out, /<option value="1" selected="">EUW · EU West<\/option>/);
-    assert.match(out, /disabled="">Register<\/button><span class="reason">Enter the name buyers see<\/span>/);
+    for (const label of ['Delivery hub', 'Data class applied for', 'Name buyers see', 'Entity (operator or company)', 'Model id', 'Weights digest (sha256, optional)', 'Backend', 'Hardware (optional)']) {
+      assert.ok(out.includes(`>${attr(label)}</label>`), label);
+    }
+    assert.match(out, /<button type="button"[^>]*disabled=""[^>]*>Register<\/button>/);
+    assert.match(t, /Register Enter the name buyers see/);
     // Nothing typed yet: the button names the first missing field, the fields keep their hints.
-    assert.ok(!out.includes('field__error'));
+    assert.doesNotMatch(out, /aria-invalid="true"/);
     assert.match(t, /Wallets of one operator are one entity to the index, once an attestor confirms it/);
     const typed = inApp(<RegisterForm protocol={LOCAL} params={DEFAULT_EXCHANGE_PARAMS} form={{ ...EMPTY_REGISTRATION, name: 'Lisbon Homelab' }} onChange={() => undefined} backend="ollama" onBackend={() => undefined} />);
-    assert.match(typed, /<div class="field__error" id="[^"]+">Enter the operator or company name<\/div>/);
-    assert.match(typed, /disabled="">Register<\/button><span class="reason">Enter the operator or company name<\/span>/);
+    assert.match(typed, /id="[^"]+-error">Enter the operator or company name<\/div>/);
+    assert.match(typed, /aria-invalid="true"/);
+    assert.match(text(typed), /Register Enter the operator or company name/);
   });
 
   it('shows the entity id and model digest the call will store as the form is filled in', () => {
@@ -659,49 +772,78 @@ describe('registry record and register form', () => {
     assert.ok(t.includes(`entity id ${entity.slice(0, 10)}…${entity.slice(-6)}: keccak256 of the lower-cased name; it counts for the index once an attestor confirms it (qualification does)`), t);
     assert.match(t, /model digest 0x[0-9a-f]{8}…[0-9a-f]{6}: derived from the model id until you give the weights digest/);
     // Every field is valid: only the wallet is missing.
-    assert.match(out, /disabled="">Register<\/button><span class="reason">Connect a wallet<\/span>/);
+    assert.match(out, /<button type="button"[^>]*disabled=""[^>]*>Register<\/button>/);
+    assert.match(t, /Register Connect a wallet/);
+  });
+
+  it('places the node from its hardware or name, approximate at the hub without a city', () => {
+    assert.equal(nodePlaceText(parsePlace('H100 cluster, Frankfurt', 'Brightwater DC', 1), 1, 'record'), 'Frankfurt · EU West hub');
+    assert.equal(nodePlaceText(parsePlace('RTX 4090', 'Lisbon Homelab', 1), 1, 'form'), 'Lisbon · EU West hub');
+    assert.match(nodePlaceText(parsePlace('RTX 4090', 'My node', 1), 1, 'form'), /^EU West, approx\.: no city in the name or the hardware yet\. End the hardware with the city/);
+    assert.match(nodePlaceText(parsePlace('', 'My node', 0), 0, 'record'), /^US East, approx\.: the metadata names no city/);
   });
 });
 
 describe('collateral, asks and positions', () => {
-  it('shows deposited, required, open notional and free with the kind rule and both forms', () => {
+  /** Visible text with keys joined at their dots: KeyText sets each dot in its own element. */
+  const flat = (markup: string): string => text(markup).replace(/ \. /g, '.');
+  const missing = (out: string, why: string): boolean => {
+    const w = attr(why).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`<span[^>]*title="${w}"[^>]*><span aria-hidden="true">—</span><span[^>]*>${w}</span></span>`).test(out);
+  };
+
+  it('leads with what is free, then deposited, required and open notional, with the kind rule, the bar and both forms', () => {
     const out = inApp(<CollateralPanel protocol={LOCAL} data={consoleData()} symbol={SYM} />);
     const t = text(out);
-    assert.match(t, /Deposited · tUSDC \$10,000\.00/);
-    assert.match(t, /Required · tUSDC \$5,000\.00 max\(rate × open notional, minimum\)/);
-    assert.match(t, /Open notional · tUSDC \$2\.94 resting primary asks and unsettled positions/);
-    assert.match(t, /Free · tUSDC \$5,000\.00 withdrawable now/);
+    assert.match(t, /^Free \$5,000\.00 tUSDC withdrawable now Deposited \$10,000\.00 tUSDC held by CapacityExchange/);
+    assert.match(t, /Required \$5,000\.00 tUSDC max\(rate × open notional, minimum\)/);
+    assert.match(t, /Open notional \$2\.94 tUSDC resting primary asks and unsettled positions/);
+    assert.ok(!t.includes('Default exposure'), 'no exposure figure on a deployment without the rule');
+    assert.match(out, /role="img" aria-label="Collateral: \$10,000\.00 deposited, \$5,000\.00 required, \$5,000\.00 free\."/);
+    assert.match(t, /backs open sales \$5,000\.00 free \$5,000\.00/);
     assert.match(t, /Data center rule: 10% of open notional, at least \$5,000\.00 · chain 31337 · block 420/);
     assert.match(t, /balance \$2,000\.00/);
+    assert.match(t, /allowance to CapacityExchange \$0\.00: a deposit above it approves first/);
     assert.match(t, /Deposit Enter an amount/);
     assert.match(t, /free \$5,000\.00/);
     const unregistered = text(inApp(<CollateralPanel protocol={LOCAL} data={consoleData({ provider: null })} symbol={SYM} />));
     assert.match(unregistered, /Local: 20% of open notional, at least \$25\.00 · Data center: 10% of open notional, at least \$5,000\.00/);
+    // an unlimited approval is never a neutral fact
+    assert.match(text(inApp(<CollateralPanel protocol={LOCAL} data={consoleData({ allowance: maxUint256 })} symbol={SYM} />)), /unlimited approval to CapacityExchange · you can revoke it in your wallet/);
   });
 
-  it('lists resting asks with the posted price, how much buyers can fill, and cancel, or where to place one', () => {
+  it('splits the bar into what backs open sales, what is free, what is short and what the asks need', () => {
+    assert.deepEqual(collateralBar({ deposited: 10n, required: 5n }, undefined), { locked: 0.5, free: 0.5, short: 0, needed: null });
+    assert.deepEqual(collateralBar({ deposited: 6n, required: 8n }, undefined), { locked: 0.75, free: 0, short: 0.25, needed: null });
+    assert.deepEqual(collateralBar({ deposited: 10n, required: 5n }, 20n), { locked: 0.25, free: 0.25, short: 0, needed: 1 });
+    assert.deepEqual(collateralBar({ deposited: 10n, required: 5n }, 4n), { locked: 0.5, free: 0.5, short: 0, needed: null });
+    assert.deepEqual(collateralBar({ deposited: 0n, required: 0n }, undefined), { locked: 0, free: 0, short: 0, needed: null });
+  });
+
+  it('lists resting asks with the price, how much buyers can fill, and cancel, or where to place one', () => {
     const ask = { id: 5n, seriesId: 7n, ticker: TICKER, source: Source.Primary, price: 2_450_000n, lots: 4n, remaining: 2n, createdAt: START - 2n * HOUR, start: START, lotDTok: 600_000n, reference: undefined };
     const out = inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [ask] })} />);
     assert.match(out, /href="\/series\/7"/);
-    assert.match(out, /<span class="num tone-posted">\$2\.450<\/span>/);
-    const t = text(out);
-    assert.ok(t.includes(`#5 ${TICKER} Primary $2.450 2 of 4 — this deployment has no default-exposure rule ${timeCell(START - 2n * HOUR)} Cancel Connect a wallet`), t);
-    assert.ok(out.includes(dash('this deployment has no default-exposure rule')));
+    assert.match(out, />\$2\.450<\/span>/);
+    const t = flat(out);
+    assert.ok(t.includes(`${TICKER} #5 Primary $2.450 2 of 4 — this deployment has no default-exposure rule ${timeCell(START - 2n * HOUR)} Cancel Connect a wallet`), t);
+    assert.ok(missing(out, 'this deployment has no default-exposure rule'));
     // with the rule: all, part, or none of the ask, and why
     const reference = { price: 2_500_000n, source: 'index' as const, floorBps: 7_000n };
     const exposed = { deposited: 10_000_000_000n, required: 5_000_000_000n, openNotional: 2_940_000n, exposure: 0n, exposureKnown: true, free: 5_000_000_000n };
-    const all = text(inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference }], collateral: exposed })} />));
+    const all = flat(inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference }], collateral: exposed })} />));
     assert.ok(all.includes(`$2.450 2 of 4 all ${timeCell(START - 2n * HOUR)}`), all);
     // a lot here adds $0.255 of exposure: $0.30 of room fills one of the two lots left, $0.20 none
-    const part = text(inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference }], collateral: { ...exposed, deposited: 5_000_000_000n, exposure: 4_999_700_000n } })} />));
-    assert.ok(part.includes('$2.450 2 of 4 1 of 2'), part);
+    const partOut = inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference }], collateral: { ...exposed, deposited: 5_000_000_000n, exposure: 4_999_700_000n } })} />);
+    assert.ok(flat(partOut).includes('$2.450 2 of 4 1 of 2'), flat(partOut));
+    assert.match(partOut, /class="text-caution" title="your collateral covers the default exposure of 1 lot"/);
     const none = text(inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference }], collateral: { ...exposed, deposited: 5_000_000_000n, exposure: 4_999_800_000n } })} />));
     assert.ok(none.includes('$2.450 2 of 4 none: collateral does not cover the default exposure of a fill'), none);
     const low = text(inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [{ ...ask, reference: { ...reference, price: 4_000_000n } }], collateral: exposed })} />));
     assert.match(low, /none: below 70% of the reference price now: reprice it/);
     assert.match(t, /n = 1 ask · prices \$\/M dTok/);
     const empty = inApp(<AsksTable protocol={LOCAL} data={consoleData()} />);
-    assert.match(text(empty), /No resting asks Place primary asks on a series in trading from its page on Markets →/);
+    assert.match(text(empty), /No resting asks Place primary asks on a series in trading from its page on Markets/);
     assert.match(empty, /href="\/markets"/);
   });
 
@@ -714,19 +856,22 @@ describe('collateral, asks and positions', () => {
       position(15n, { phase: 'finalized', settled: true, defaulted: true, deliveredBps: 10_000, sellerPayout: 2_851_800n }),
     ];
     const out = inApp(<PositionsTable protocol={LOCAL} data={consoleData({ positions })} />);
-    const t = text(out);
-    assert.ok(out.includes(dash('the window has not ended')));
+    const t = flat(out);
+    assert.ok(missing(out, 'the window has not ended'));
     assert.ok(t.includes(`The delivery window has not ended · from ${timeCell(END)} UTC`), t);
-    assert.match(out, /<span class="tone-critical" title="reported, not settled yet">95\.00%<\/span>/);
-    assert.match(out, /<span class="chip chip--accent chip--dashed" title="The delivery report is in: anyone may settle">Settleable<\/span>/);
+    // a shortfall reads in caution, with how much
+    assert.match(out, /<span class="text-caution" title="reported, not settled yet">.*?95\.00% · 5% short<\/span>/);
+    assert.match(out, /title="The delivery report is in: anyone may settle"><span aria-hidden="true"[^>]*>.*?<\/span><span>Settleable<\/span>/);
     assert.match(t, /Settle Connect a wallet/);
-    assert.match(out, /<span class="tone-ok" title="settled">100\.00%<\/span>/);
-    assert.match(out, /<span class="chip chip--ok chip--solid" title="Delivered in full: paid the notional less the seller fee">Delivered<\/span>/);
-    assert.ok(out.includes(`title="Delivered 90.00%; imbalance $120.00: collateral paid $100.00, the fund covered $20.00">Short</span>`));
-    assert.match(out, /title="Settled after the grace period without a delivery report: counted as delivered in full">No report<\/span>/);
-    assert.ok(out.includes(dash('known after settlement')));
+    assert.match(out, /<span title="settled">100\.00%<\/span>/);
+    assert.match(out, /title="Delivered in full: paid the notional less the seller fee">.*?<span>Delivered<\/span>/);
+    assert.ok(out.includes(`title="Delivered 90.00%; imbalance $120.00: collateral paid $100.00, the fund covered $20.00"`));
+    assert.match(t, /90\.00% · 10% short/);
+    assert.match(out, /title="Settled after the grace period without a delivery report: counted as delivered in full">.*?<span>No report<\/span>/);
+    assert.ok(missing(out, 'known after settlement'));
     assert.match(t, /\$2\.85/);
     assert.ok(t.includes(`n = 5 series · ${lotsText(10n)} sold`));
+    assert.deepEqual(OUTCOME_TONES.short, { tone: 'caution', hollow: false });
     assert.match(text(inApp(<PositionsTable protocol={LOCAL} data={consoleData()} />)), /No positions yet A position opens when a buyer fills one of your primary asks/);
   });
 });
@@ -735,8 +880,9 @@ describe('node setup and gateway measurement', () => {
   it('fills the commands from the form, signing with the seed key of the connected demo account on the local devnet', () => {
     const lisbon = demoAccountAt(9);
     const out = inApp(<NodeSetup protocol={LOCAL} account={lisbon.address} form={{ ...FORM, kind: ProviderKind.Local, name: 'Lisbon Homelab' }} backend="ollama" onBackend={() => undefined} registered={false} />);
-    assert.match(out, /<button type="button" aria-pressed="true" title="[^"]*">Ollama<\/button>/);
-    assert.match(out, /<button type="button" aria-pressed="false" title="[^"]*">vLLM<\/button>/);
+    assert.match(out, /role="group" aria-label="Backend"/);
+    assert.match(out, /<button type="button"[^>]*aria-pressed="true"[^>]*>Ollama<\/button>/);
+    assert.match(out, /<button type="button"[^>]*aria-pressed="false"[^>]*>vLLM<\/button>/);
     const t = text(out);
     assert.match(t, /1 · Register Copy Or use the form above/);
     assert.match(t, /2 · Serve with Ollama/);
@@ -744,15 +890,17 @@ describe('node setup and gateway measurement', () => {
     assert.match(t, /--gateway ws:\/\/127\.0\.0\.1:8787\/v1\/nodes\/connect/);
     assert.ok(t.includes(`--dev-account 9 signs with ${lisbon.name}'s public Hardhat test key (local devnet only).`));
     assert.match(t, /Gateway http:\/\/127\.0\.0\.1:8787\./);
-    assert.equal(count(out, 'class="codeblock"'), 2);
+    assert.equal(count(out, '<pre'), 2);
   });
 
-  it('adds a key step without a demo account and falls back to the default gateway where none is configured', () => {
+  it('adds a key step without a demo account, and uses a placeholder where this build names no gateway, never a local address', () => {
     const local = text(inApp(<NodeSetup protocol={LOCAL} account={undefined} form={EMPTY_REGISTRATION} backend="mock" onBackend={() => undefined} registered={false} />));
     assert.match(local, /1 · Key .* 2 · Register .* 3 · Serve the mock backend/);
     assert.match(local, /The node signs with its own key file; it never sees a wallet\./);
     const fuji = text(inApp(<NodeSetup protocol={FUJI} account={undefined} form={FORM} backend="vllm" onBackend={() => undefined} registered />));
-    assert.match(fuji, /This build knows no hosted gateway for this network: the commands use the local one that pnpm dev starts, ws:\/\/127\.0\.0\.1:8787\/v1\/nodes\/connect\./);
+    assert.match(fuji, /This build names no gateway for this network: put the address of a running gateway in place of https:\/\/<your-gateway>\./);
+    assert.match(fuji, /--gateway 'wss:\/\/<your-gateway>\/v1\/nodes\/connect'/);
+    assert.ok(!fuji.includes('127.0.0.1:8787'), fuji);
     assert.ok(!fuji.includes('· Register'));
   });
 
@@ -760,13 +908,15 @@ describe('node setup and gateway measurement', () => {
     const localMarkup = inApp(<GatewayMeasurement protocol={LOCAL} account={ADDR.kestrel} />, localStack());
     assert.match(localMarkup, /aria-label="Your connected nodes"/);
     assert.match(localMarkup, /aria-label="Your seats in delivery"/);
+    assert.match(localMarkup, /class="night /);
     const local = text(localMarkup);
+    assert.match(local, /^Metering gateway Asking the gateway… Live Your connected nodes/);
     assert.match(local, /Reading the chain…/);
     const fuji = text(inApp(<GatewayMeasurement protocol={FUJI} account={ADDR.kestrel} />));
     assert.match(fuji, /^Runs with the local stack Live measurement \(your connected nodes, their probes and availability per series\) comes from the metering gateway\. This public build .* pnpm dev/);
     const down = inApp(<GatewayMeasurement protocol={LOCAL} account={ADDR.kestrel} />, localStack({ gateway: false }));
     assert.match(text(down), /^Gateway not running .* Check again$/);
-    assert.ok(!down.includes('error-state'));
+    assert.ok(!down.includes('role="alert"'));
   });
 });
 
@@ -785,6 +935,12 @@ const holding = (seriesId: bigint, over: Partial<Holding> = {}): Holding => ({
 });
 
 describe('holdings', () => {
+  /** Visible text with keys joined at their dots: KeyText sets each dot in its own element. */
+  const flat = (markup: string): string => text(markup).replace(/ \. /g, '.');
+  const missing = (out: string, why: string): boolean => {
+    const w = attr(why).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`<span[^>]*title="${w}"[^>]*><span aria-hidden="true">—</span><span[^>]*>${w}</span></span>`).test(out);
+  };
   const VIEW: HoldingsView = {
     head: HEAD,
     now: START + 600n,
@@ -795,9 +951,11 @@ describe('holdings', () => {
   it('shows units, window, state, rate and redemption per series with what the holder can do now', () => {
     const out = inApp(<HoldingsTable protocol={LOCAL} view={VIEW} symbol={SYM} />);
     assert.match(out, /href="\/series\/7"/);
-    const t = text(out);
+    const t = flat(out);
     assert.ok(t.includes(`${TICKER}#7 3 ${windowText(SERIES.start, SERIES.end)} Delivering 30,000`), t);
-    assert.ok(out.includes(dash('known once every seller is settled')));
+    // the ticker breaks only at its dots: <wbr> elements, the text stays one string
+    assert.match(out, /<wbr\/>/);
+    assert.ok(missing(out, 'known once every seller is settled'));
     assert.match(t, /drawing: use the API key/);
     assert.match(t, /\$2\.94 Redeem Connect a wallet/);
     assert.match(t, /redeem after every seller settles/);
@@ -806,20 +964,20 @@ describe('holdings', () => {
 
   it('lists what needs the holder first: drawing, redeemable, settling, then folds the finalized rest into one row', () => {
     const out = inApp(<HoldingsTable protocol={LOCAL} view={VIEW} symbol={SYM} />);
-    const t = text(out);
+    const t = flat(out);
     const at = (id: bigint) => t.indexOf(`${TICKER}#${id} `);
     assert.ok(at(7n) < at(8n) && at(8n) < at(10n), t);
     // Series 9 (finalized, $0.00) is not listed: one summary row with a closed disclosure stands for it.
     assert.equal(at(9n), -1);
     assert.match(t, /1 finalized series · 3 units · nothing to redeem Show them/);
-    assert.match(out, /<button type="button" class="btn btn--small" aria-expanded="false" aria-controls="([^"]+)">Show them<\/button>/);
+    assert.match(out, /<button type="button"[^>]*aria-expanded="false" aria-controls="([^"]+)">Show them<\/button>/);
     const controls = /aria-controls="([^"]+)"/.exec(out)?.[1];
     assert.ok(controls && out.includes(`<tbody id="${controls}" hidden="">`));
   });
 
   it('says so when every series held is finalized with nothing to redeem', () => {
     const view = { ...VIEW, holdings: [holding(9n, { phase: 'finalized', payout: 0n }), holding(11n, { phase: 'finalized', payout: 0n, units: 4n })] };
-    const t = text(inApp(<HoldingsTable protocol={LOCAL} view={view} symbol={SYM} />));
+    const t = flat(inApp(<HoldingsTable protocol={LOCAL} view={view} symbol={SYM} />));
     assert.match(t, /Nothing to draw, redeem or wait for: every series held is finalized with nothing left to redeem\. 2 finalized series · 7 units · nothing to redeem Show them/);
     assert.ok(!t.includes('No units held'));
     assert.match(t, /n = 2 of 5 series held · 0 active · 2 finalized with nothing to redeem · redeemable now \$0\.00 tUSDC ·/);
@@ -827,8 +985,25 @@ describe('holdings', () => {
 
   it('points to Markets when nothing is held', () => {
     const out = inApp(<HoldingsTable protocol={LOCAL} view={{ ...VIEW, holdings: [] }} symbol={SYM} />);
-    assert.match(text(out), /No units held Buy lots of a series on Markets → ?; one unit draws 10,000 dTok per minute/);
+    assert.match(text(out), /No units held Buy lots of a series on Markets ; one unit draws 10,000 dTok per minute/);
     assert.ok(!out.includes('Show them'));
+  });
+
+  it('leads the strip with the throughput the holder can draw now, then what it can redeem, what settles and what starts next', () => {
+    const t = text(inApp(<HoldingsStrip view={{ ...VIEW, holdings: [...VIEW.holdings, holding(12n, { phase: 'trading' })] }} symbol={SYM} />));
+    assert.match(t, /^Drawing now 30,000 dTok\/min 1 series in delivery Redeemable now \$2\.94 tUSDC in 1 series Settling 1 series redeem once every seller settles Upcoming 1 series the next starts /);
+    const idle = text(inApp(<HoldingsStrip view={{ ...VIEW, holdings: [holding(9n, { phase: 'finalized', payout: 0n })] }} symbol={SYM} />));
+    assert.match(idle, /^Drawing now 0 dTok\/min no series held is in delivery Redeemable now \$0\.00 tUSDC nothing finalized to redeem/);
+    assert.match(idle, /Upcoming 0 series none bought ahead$/);
+  });
+
+  it('reads each phase as its dot: delivering live (ink on the snapshot), awaiting reports caution, finalized ink', () => {
+    assert.deepEqual(phaseTone('delivering', false), { tone: 'live', hollow: false });
+    assert.deepEqual(phaseTone('delivering', true), { tone: 'ink', hollow: false });
+    assert.deepEqual(phaseTone('awaiting-reports', false), { tone: 'caution', hollow: false });
+    assert.deepEqual(phaseTone('trading', false), { tone: 'ink', hollow: true });
+    assert.deepEqual(phaseTone('finalized', false), { tone: 'ink', hollow: false });
+    assert.deepEqual(phaseTone('closed', false), { tone: 'muted', hollow: true });
   });
 });
 
@@ -841,13 +1016,15 @@ describe('API key panel', () => {
     keyStore.noteRevocation(null);
   });
 
-  it('shows a new key once, in full, to copy', async () => {
+  it('shows a new key once, in full and as one text node, to copy', async () => {
     const k = await signed();
     keyStore.set({ key: k.key, buyer: k.payload.buyer, exp: k.payload.exp, iat: Number(START), revealed: true });
     const out = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />);
-    assert.ok(out.includes(`<div class="use-key__value mono" aria-label="API key">${k.key}</div>`));
+    assert.match(out, new RegExp(`<dd[^>]*>${k.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}</dd>`));
     const t = text(out);
     assert.match(t, /Copy this key now It is shown once\. It is not stored anywhere: reloading the page forgets it\./);
+    // the label and the sentence are separate blocks with a space between them, never "NOWIt is shown once"
+    assert.match(out, /<p class="[^"]*">Copy this key now<\/p> <p class="[^"]*">It is shown once\./);
     assert.ok(t.includes(`Copy key I have copied it expires ${timeText(BigInt(k.payload.exp))}`));
     assert.match(t, /Sign a new key/);
   });
@@ -871,63 +1048,91 @@ describe('API key panel', () => {
 
   it('offers lifetimes up to 90 days for this gateway and chain, or to paste a key saved earlier', () => {
     const out = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />);
-    assert.match(out, /<button type="button" aria-pressed="true">30 days<\/button>/);
-    assert.match(out, /<button type="button" aria-pressed="false">7 days<\/button>/);
-    assert.match(out, /<button type="button" aria-pressed="false">90 days<\/button>/);
+    assert.match(out, /role="group" aria-label="Key lifetime"/);
+    assert.match(out, /<button type="button"[^>]*aria-pressed="true"[^>]*>30 days<\/button>/);
+    assert.match(out, /<button type="button"[^>]*aria-pressed="false"[^>]*>7 days<\/button>/);
+    assert.match(out, /<button type="button"[^>]*aria-pressed="false"[^>]*>90 days<\/button>/);
     const t = text(out);
     assert.match(t, /Keys here are for http:\/\/127\.0\.0\.1:8787 · chain 31337/);
-    assert.match(t, /Sign API key/);
+    assert.match(out, /<button type="button"(?![^>]*disabled="")[^>]*>Sign an API key<\/button>/);
     assert.match(t, /works nowhere else, for at most 90 days/);
     assert.match(t, /Or use a key you saved/);
     assert.match(t, /No transaction, no fee\./);
   });
 
+  it('signs nothing where this build names no gateway for the network, and never shows a local address there', () => {
+    const fuji = inApp(<ApiKeyPanel account={OPS.address} protocol={FUJI} />);
+    assert.match(fuji, /<button type="button"[^>]*disabled=""[^>]*>Sign an API key<\/button>/);
+    assert.ok(text(fuji).includes(NO_GATEWAY_FOR_KEYS));
+    assert.ok(!fuji.includes('127.0.0.1'));
+    assert.ok(!text(fuji).includes('Or use a key you saved'));
+  });
+
   it('revokes through the gateway once it answers, after a confirmation, and says what a revocation did', () => {
     const down = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />, localStack({ gateway: false }));
-    assert.match(down, /disabled="">Revoke keys<\/button><span class="reason">The gateway at http:\/\/127\.0\.0\.1:8787 does not answer: a revocation is sent to it<\/span>/);
+    assert.match(down, /<button type="button"[^>]*disabled=""[^>]*>Revoke keys<\/button>/);
+    assert.match(text(down), /Revoke keys The gateway at http:\/\/127\.0\.0\.1:8787 does not answer: a revocation is sent to it/);
     const up = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />, localStack());
-    assert.match(up, /<button type="button" class="btn btn--small">Revoke keys<\/button>/);
+    assert.match(up, /<button type="button"(?![^>]*disabled="")[^>]*>Revoke keys<\/button>/);
     assert.match(text(up), /A leaked key\? Revoke: the gateway then refuses every key this wallet signed for it until now\./);
     keyStore.noteRevocation({ buyer: OPS.address, gateway: 'http://127.0.0.1:8787', chainId: 31337, before: Number(START) });
-    assert.ok(text(inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />, localStack())).includes(`Revoked The gateway refuses every key this wallet signed for it until ${timeText(START)}. Sign a new key to keep calling it.`));
+    const revoked = inApp(<ApiKeyPanel account={OPS.address} protocol={LOCAL} />, localStack());
+    assert.ok(text(revoked).includes(`Revoked The gateway refuses every key this wallet signed for it until ${timeText(START)}. Sign a new key to keep calling it.`));
+    assert.match(revoked, /<p class="[^"]*">Revoked<\/p> <p/);
   });
 });
 
 describe('quickstart, try it and usage', () => {
-  it('shows curl and OpenAI SDK snippets against the gateway, pinning a series when one is in delivery', () => {
+  it('shows curl and OpenAI SDK snippets against the gateway in tabs, pinning a series when one is in delivery', () => {
     const out = inApp(<Quickstart chainId={31337} seriesId={7n} />);
-    assert.match(out, /<button type="button" role="tab" aria-selected="true" title="Shell, streamed">curl<\/button>/);
-    assert.match(out, /role="tab" aria-selected="false" title="npm install openai">OpenAI SDK · JS<\/button>/);
-    assert.match(out, /role="tab" aria-selected="false" title="pip install openai">OpenAI SDK · Python<\/button>/);
+    assert.match(out, /role="tablist" aria-label="Language"/);
+    assert.match(out, /<button type="button" role="tab"[^>]*aria-selected="true"[^>]*tabindex="0"[^>]*title="Shell, streamed"[^>]*>curl<\/button>/);
+    assert.match(out, /role="tab"[^>]*aria-selected="false"[^>]*tabindex="-1"[^>]*title="npm install openai"[^>]*>OpenAI SDK · JS<\/button>/);
+    assert.match(out, /role="tab"[^>]*aria-selected="false"[^>]*title="pip install openai"[^>]*>OpenAI SDK · Python<\/button>/);
+    assert.match(out, /role="tabpanel"/);
+    assert.match(out, /class="night /);
     const t = text(out);
     assert.match(t, /curl -N http:\/\/127\.0\.0\.1:8787\/v1\/chat\/completions/);
     assert.match(t, /-H "Authorization: Bearer \$TNE_API_KEY"/);
     assert.match(t, /-H "X-TNE-Series: 7"/);
     assert.match(t, /export TNE_API_KEY=<the key you signed> · model "auto" serves whatever your series' sellers run · X-TNE-Series pins series #7/);
     assert.ok(!text(inApp(<Quickstart chainId={31337} seriesId={undefined} />)).includes('X-TNE-Series'));
-    assert.ok(!t.includes('this public build hosts no gateway'));
-    // No gateway for Fuji in this build: the snippets still show the API, against the local stack's gateway.
+    assert.ok(!t.includes('hosts no gateway'));
+    // No gateway for Fuji in this build: the snippets show the API against a placeholder, never a local address.
     const fuji = text(inApp(<Quickstart chainId={43113} seriesId={undefined} />));
-    assert.match(fuji, /^These point at the local gateway that pnpm dev starts; this public build hosts no gateway\. curl/);
-    assert.match(fuji, /curl -N http:\/\/127\.0\.0\.1:8787\/v1\/chat\/completions/);
+    assert.match(fuji, /This build hosts no gateway for this network\. Put the address of a running gateway in place of https:\/\/<your-gateway>/);
+    assert.match(fuji, /curl -N https:\/\/<your-gateway>\/v1\/chat\/completions/);
+    assert.ok(!fuji.includes('127.0.0.1'), fuji);
   });
 
-  it('holds the try-it box until there is a key and a series in delivery, then lets it send', () => {
+  it('moves between the language tabs with the arrow keys, Home and End', () => {
+    assert.equal(nextTab('ArrowRight', 0, 3), 1);
+    assert.equal(nextTab('ArrowRight', 2, 3), 0);
+    assert.equal(nextTab('ArrowLeft', 0, 3), 2);
+    assert.equal(nextTab('Home', 2, 3), 0);
+    assert.equal(nextTab('End', 0, 3), 2);
+    assert.equal(nextTab('Enter', 1, 3), null);
+  });
+
+  it('holds the try-it console until there is a key and a series in delivery, then lets it send', () => {
     const noKey = inApp(<TryIt protocol={LOCAL} apiKey={undefined} holdings={[]} names={NO_NAMES} />, localStack());
-    assert.match(noKey, /disabled="">Send<\/button><span class="reason">Sign an API key first<\/span>/);
+    assert.match(noKey, /class="night /);
+    assert.match(noKey, /<button type="button"[^>]*disabled=""[^>]*>Send<\/button>/);
+    assert.match(text(noKey), /Send Sign an API key first/);
     assert.match(noKey, /In two sentences: what is a delivery window\?/);
     assert.match(text(noKey), /auto · any model your sellers serve/);
     const idle = inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding(7n, { phase: 'finalized', payout: 0n })]} names={NO_NAMES} />, localStack());
-    assert.match(idle, /<span class="reason">Hold units of a series in its delivery window to draw throughput<\/span>/);
+    assert.match(text(idle), /Send Hold units of a series in its delivery window to draw throughput/);
     const ready = inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding(7n)]} names={NO_NAMES} />, localStack());
-    assert.match(ready, /<button type="button" class="btn btn--primary">Send<\/button>/);
+    assert.match(ready, /<button type="button"(?![^>]*disabled="")[^>]*>Send<\/button>/);
     assert.ok(ready.includes(`<option value="7">${TICKER}#7</option>`));
+    assert.match(ready, />Series<\/label>/);
   });
 
   it('explains calmly, with the command to run, when the gateway is not part of the build or not running', () => {
     const fuji = inApp(<TryIt protocol={FUJI} apiKey="tne_key" holdings={[holding(7n)]} names={NO_NAMES} />);
-    assert.ok(fuji.includes('<div class="empty service-notice" role="status">'));
-    assert.ok(!fuji.includes('error-state') && !fuji.includes('critical'), 'no red error');
+    assert.match(fuji, /role="status"/);
+    assert.ok(!fuji.includes('role="alert"'), 'no error state');
     assert.match(text(fuji), /^Runs with the local stack Try it sends one chat request through the metering gateway and draws on the units you hold\. This public build reads the chain directly and hosts no gateway\. To see it work, run the whole stack on your machine with pnpm dev/);
     const down = inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding(7n)]} names={NO_NAMES} />, localStack({ gateway: false }));
     assert.match(text(down), /^Gateway not running Try it sends one chat request .* The gateway at http:\/\/127\.0\.0\.1:8787 is not answering\. Start the local stack with pnpm dev ?, then check again\. Check again$/);
@@ -1004,7 +1209,7 @@ describe('assurance fund', () => {
     const closes = timeText(HEAD.timestamp - 60n + 172_800n);
     assert.ok(
       t.includes(
-        `Shares 50,000.00 tneDAF Worth now $50,000.00 tUSDC Exit window open until ${closes} Covered by the request 40,000.00 tneDAF · 10,000.00 tneDAF not covered Withdrawable now $40,000.00 tUSDC Wallet $5,000.00 tUSDC · allowance to the fund unlimited`,
+        `Shares 50,000.00 tneDAF Worth now $50,000.00 tUSDC Exit window open until ${closes} Covered by the request 40,000.00 tneDAF · 10,000.00 tneDAF not covered Withdrawable now $40,000.00 tUSDC Wallet $5,000.00 tUSDC Allowance to the fund unlimited approval you can revoke it in your wallet`,
       ),
       t,
     );
@@ -1017,6 +1222,21 @@ describe('assurance fund', () => {
     assert.match(t, /Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it\. Withdrawals are limited to assets the fund holds idle, and take two steps: request an exit, then withdraw in a 2-day window that opens 1 day later\./);
     const anon = text(inApp(<YourShare protocol={LOCAL} view={{ ...VAULT, account: undefined }} symbol={SYM} />));
     assert.ok(!anon.includes('Worth now'));
+  });
+
+  it('draws the exit on a time rail: requested, window opens, window closes, the close in caution as it nears', () => {
+    const out = inApp(<YourShare protocol={LOCAL} view={VAULT} symbol={SYM} />);
+    // the rail's stations are an ordered list named for the exit (the drawing itself needs a measured width)
+    assert.match(out, /aria-label="Your exit"/);
+    const t = text(out);
+    assert.ok(t.includes(`Window opens, ${timeCell(HEAD.timestamp - 60n)}, current`), t);
+    assert.ok(t.includes(`Window closes, ${timeCell(HEAD.timestamp - 60n + 172_800n)}`), t);
+    // an allowance with no limit is never a neutral fact: caution, with what to do about it
+    assert.match(out, /class="text-caution"/);
+    // nothing deposited and no exit pending: what a deposit does and how shares leave
+    const empty = text(inApp(<YourShare protocol={LOCAL} view={{ ...VAULT, account: { ...VAULT.account!, shares: 0n, assets: 0n, maxWithdraw: 0n, maxRedeem: 0n, exit: null } }} symbol={SYM} />));
+    assert.match(empty, /Nothing deposited yet A deposit mints shares at the current share price\. They bear the cover the fund pays and leave in two steps: request an exit, then withdraw in a 2-day window that opens 1 day later\./);
+    assert.ok(!empty.includes('Request exit'), 'no exit to request without shares');
   });
 
   it('asks for an exit first, then counts down the cooldown, and offers no redemption until the window opens', () => {
@@ -1050,11 +1270,12 @@ describe('assurance fund', () => {
 
   it('traces each cover to its series and seller, shows what was not covered, and links the transaction where there is an explorer', () => {
     const out = inApp(<CoverLog protocol={FUJI} view={VAULT} symbol={SYM} names={NAMES} />);
-    assert.match(out, /<a class="mono" href="\/series\/7"[^>]*>/);
-    const t = text(out);
-    assert.ok(t.includes(`${timeCell(START + 2n * HOUR)} ${TICKER} · Kestrel DC $20.00 $20.00`), t);
+    assert.match(out, /<a class="[^"]*" href="\/series\/7"[^>]*>/);
+    const t = text(out).replace(/ \. /g, '.');
+    assert.ok(t.includes(`${timeCell(START + 2n * HOUR)} ${TICKER} Kestrel DC $20.00 $20.00`), t);
     assert.ok(out.includes(dash('paid in full')));
-    assert.match(out, /<span class="tone-critical" title="above the cap or the idle assets">\$150\.00<\/span>/);
+    // what the cap or the idle assets left uncovered is a shortfall: caution, with its word
+    assert.match(out, /<span class="text-caution" title="above the cap or the idle assets">\$150\.00 short<\/span>/);
     assert.ok(t.includes(`0x${'ef'.repeat(4)}…`));
     assert.ok(out.includes(`href="https://testnet.snowtrace.io/tx/${tx(30)}"`));
     assert.match(t, /n = 2 claims covered/);
@@ -1067,16 +1288,22 @@ describe('assurance fund', () => {
 // ── Network ─────────────────────────────────────────────────────────────────────────────────────
 
 describe('network panels', () => {
+  /** The em dash with its reason (Missing), whatever classes it carries. */
+  const missing = (why: string): string => `title="${attr(why)}"><span aria-hidden="true">—</span>`;
+
   it('lists the contracts with explorer links on Fuji, and their code once read', () => {
     const d = deployment(43113);
     const loading = inApp(<ContractsTable deployment={d} explorer="https://testnet.snowtrace.io" live={undefined} />);
     assert.ok(loading.includes(`href="https://testnet.snowtrace.io/address/${CONTRACTS.CommitmentDesk}"`));
-    assert.equal(count(loading, dash('reading the chain')), Object.keys(CONTRACTS).length);
+    assert.equal(count(loading, missing('reading the chain')), Object.keys(CONTRACTS).length);
     assert.ok(text(loading).includes(`chain 43113 · single deployment · block 1 · ${timeText(BigInt(Math.floor(Date.parse(d.deployedAt) / 1000)))} · n = 9 contracts`));
+    // Every address keeps its copy button, named after its contract.
+    assert.ok(loading.includes('aria-label="Copy CommitmentDesk address"'));
     const live: NetworkLive = { head: HEAD, rpcChainId: 43113, code: { ...Object.fromEntries(Object.keys(CONTRACTS).map((k) => [k, true])), CommitmentDesk: false }, icm: null };
     const read = inApp(<ContractsTable deployment={d} explorer="https://testnet.snowtrace.io" live={live} />);
-    assert.equal(count(read, '<span class="chip chip--ok">Deployed</span>'), 8);
-    assert.match(read, /<span class="chip chip--critical" title="nothing at this address: a stale deployments file or another chain">No code<\/span>/);
+    // Code is a dot and its word: Deployed in ink, No code in the down colour with what it means.
+    assert.equal(count(read, '<span>Deployed</span>'), 8);
+    assert.match(read, /class="[^"]*text-down[^"]*" title="nothing at this address: a stale deployments file or another chain"><span aria-hidden="true"[^>]*>.*?<\/span><span>No code<\/span>/);
     const plain = inApp(<ContractsTable deployment={deployment(31337)} explorer={null} live={undefined} />);
     assert.ok(!plain.includes('href="http'));
     assert.ok(plain.includes(`title="${CONTRACTS.USDC} (no block explorer on this network)"`));
@@ -1093,7 +1320,8 @@ describe('network panels', () => {
     assert.ok(t.includes(`Warp quorum ${L1_FACTS.warp.quorumNumerator}% of validator weight`));
     assert.match(t, /Allowlisted senders 18 at genesis/);
     for (const p of PRECOMPILES) assert.ok(t.includes(`${p.name} ${p.address}`), p.name);
-    assert.match(out, /disabled="">Add T&amp;E Compute L1 \(local\) to wallet<\/button><span class="reason">No browser wallet found<\/span>/);
+    assert.match(out, /disabled="">Add T&amp;E Compute L1 \(local\) to wallet<\/button>/);
+    assert.match(t, /Add T&E Compute L1 \(local\) to wallet No browser wallet found/);
   });
 
   it('shows the ICM link: messenger, broadcaster and mirror, the bridge home and remote', () => {
@@ -1110,14 +1338,15 @@ describe('network panels', () => {
     };
     const out = inApp(<IcmPanel icm={icm} mode="l1" />);
     const t = text(out);
-    assert.match(out, /<span class="chip chip--critical">No code<\/span>/);
+    assert.match(out, /class="[^"]*text-down[^"]*"><span aria-hidden="true"[^>]*>.*?<\/span><span>No code<\/span>/);
     assert.ok(t.includes(`This blockchain ID 0x12121212…121212 Peer chain 43113`), t);
-    assert.ok(t.includes(`IndexBroadcaster ${CONTRACTS.SettlementKeeper} → mirror ${CONTRACTS.ComputePriceIndex} on 0x34343434…343434 · epoch 3`));
-    assert.ok(t.includes(`IndexMirror ${CONTRACTS.ComputePriceIndex} from broadcaster ${CONTRACTS.SettlementKeeper} · 5 keys mirrored`));
+    assert.ok(out.includes(`title="${id('12')}"`), 'the full blockchain ID is the title of its short form');
+    assert.ok(t.includes(`IndexBroadcaster ${CONTRACTS.SettlementKeeper} to the mirror ${CONTRACTS.ComputePriceIndex} on 0x34343434…343434 · epoch 3`), t);
+    assert.ok(t.includes(`IndexMirror ${CONTRACTS.ComputePriceIndex} from the broadcaster ${CONTRACTS.SettlementKeeper} · 5 keys mirrored`), t);
     assert.ok(t.includes(`SettlementTokenHome ${CONTRACTS.USDC} · $1,000.00 locked for the remote ${CONTRACTS.CapacityToken}`));
     assert.ok(t.includes(`SettlementTokenRemote ${CONTRACTS.CapacityToken} · $1,000.00 minted against the home ${CONTRACTS.USDC}`));
     const lone = inApp(<IcmPanel icm={{ ...icm, messengerHasCode: true, peerChainId: undefined, broadcaster: null, mirror: null, home: null, remote: null }} mode="l1" />);
-    assert.ok(lone.includes(dash('no peer chain in the deployment')));
+    assert.ok(lone.includes(missing('no peer chain in the deployment')));
     assert.ok(!lone.includes('No code'));
   });
 
@@ -1134,8 +1363,11 @@ describe('network panels', () => {
       /^Keeper not running Fast-forward moves chain time through the keeper's dev server, which then lists, publishes and settles what fell due\. The keeper's dev server at http:\/\/127\.0\.0\.1:8788 is not answering\. Start the local stack with pnpm dev ?, then check again\. Check again$/,
     );
     assert.ok(!down.includes('critical'));
-    const up = text(inApp(<DevnetPanel chainId={31337} />, localStack()));
-    assert.match(up, /^\+10 min \+1 h \+1 d \+7 d mines a block at the new time/);
+    const up = inApp(<DevnetPanel chainId={31337} />, localStack());
+    assert.match(text(up), /^\+10 min \+1 h \+1 d \+7 d mines a block at the new time/);
+    // The group keeps its name; each button names how far it moves chain time.
+    assert.ok(up.includes('role="group" aria-label="Fast-forward chain time"'));
+    assert.ok(up.includes('aria-label="Move chain time 1 h forward"'));
   });
 });
 
@@ -1145,10 +1377,13 @@ describe('code blocks and the connect prompt', () => {
   it('shows a labelled snippet with its note and a copy button, escaping the code', () => {
     const out = inApp(<CodeBlock label="1 · Serve" note="runs in the foreground" code={'echo "<hi>" && exit'} />);
     // The copy button names what it copies; the block takes focus so the keyboard can scroll long lines.
-    assert.match(out, /<span class="codeblock__label">1 · Serve<\/span><button type="button" class="btn btn--small" title="Copy to the clipboard" aria-label="Copy 1 · Serve" aria-live="polite">Copy<\/button>/);
-    assert.match(out, /<p class="codeblock__note">runs in the foreground<\/p>/);
-    assert.ok(out.includes('<pre class="code" tabindex="0"><code>echo &quot;&lt;hi&gt;&quot; &amp;&amp; exit</code></pre>'));
-    assert.ok(!inApp(<CodeBlock label="x" code="y" />).includes('codeblock__note'));
+    assert.match(out, /<span class="[^"]*">1 · Serve<\/span><button type="button" class="[^"]*" title="Copy to the clipboard" aria-label="Copy 1 · Serve" aria-live="polite">Copy<\/button>/);
+    assert.match(out, /<p class="[^"]*">runs in the foreground<\/p>/);
+    // A night inset; long lines scroll inside the block, which takes focus so the keyboard can scroll it.
+    assert.match(out, /^<div class="night /);
+    assert.match(out, /<pre class="[^"]*overflow-x-auto[^"]*" tabindex="0"><code>echo &quot;&lt;hi&gt;&quot; &amp;&amp; exit<\/code><\/pre>/);
+    assert.ok(!inApp(<CodeBlock label="x" code="y" />).includes('runs in the foreground'));
+    assert.equal(inApp(<CodeBlock label="x" code="y" />).match(/<p /g), null);
   });
 
   it('offers the seed accounts that fit the page on the local devnet, and only the wallet elsewhere', () => {
@@ -1161,7 +1396,7 @@ describe('code blocks and the connect prompt', () => {
     const fuji = text(inApp(<ConnectPrompt chainId={43113} purpose="see your units" accounts={[13]} />));
     assert.equal(
       fuji,
-      'Connect a wallet Connect a browser wallet (Core or MetaMask) on Avalanche Fuji to see your units. No browser wallet found: install Core ↗ or MetaMask ↗ , then reload. Gas: test AVAX from the Fuji faucet ↗ . Test tUSDC: the Faucet button in the header, once connected.',
+      'Connect a wallet Connect a browser wallet (Core or MetaMask) on Avalanche Fuji to see your units. No browser wallet found: install Core or MetaMask , then reload. Gas: test AVAX from the Fuji faucet . Test tUSDC: the Faucet button in the header, once connected.',
     );
     assert.ok(!fuji.includes(demoAccountAt(13).name));
     assert.ok(inApp(<ConnectPrompt chainId={43113} purpose="see your units" accounts={[]} />).includes('href="https://core.app/tools/testnet-faucet/"'));

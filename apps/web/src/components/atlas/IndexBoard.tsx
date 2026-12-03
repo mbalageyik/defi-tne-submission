@@ -66,6 +66,10 @@ export interface IndexBoardProps {
   readonly loading?: boolean | undefined;
   /** Where the methodology lives. */
   readonly methodologyHref?: string | undefined;
+  /** A recording (the Demo snapshot) or a stale head: an ink dot and "recorded" next to the time, nothing pulses. */
+  readonly recorded?: boolean | undefined;
+  /** The region's accessible name, when it differs from the title (the Overview's "Index · official values"). */
+  readonly regionLabel?: string | undefined;
   readonly className?: string | undefined;
   readonly style?: CSSProperties | undefined;
 }
@@ -93,17 +97,44 @@ const ROW_H: Readonly<Record<NonNullable<IndexBoardProps['variant']>, string>> =
   wide: 'min-h-[60px] py-3',
 };
 
-export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, footer, ports = [], variant = 'compact', loading = false, methodologyHref = '/index', className, style }: IndexBoardProps) {
+/**
+ * The hero board's corner ticks: at each corner of the neatline (4 px outside the board), two 8 px
+ * hairlines carry its edges on outwards, like the crop marks of a map inset.
+ */
+function CornerTicks() {
+  const tick = 'pointer-events-none absolute bg-ink';
+  return (
+    <span aria-hidden="true">
+      <span className={cx(tick, '-top-1 -left-[17px] h-px w-2')} />
+      <span className={cx(tick, '-top-[17px] -left-1 h-2 w-px')} />
+      <span className={cx(tick, '-top-1 -right-[17px] h-px w-2')} />
+      <span className={cx(tick, '-top-[17px] -right-1 h-2 w-px')} />
+      <span className={cx(tick, '-bottom-1 -left-[17px] h-px w-2')} />
+      <span className={cx(tick, '-bottom-[17px] -left-1 h-2 w-px')} />
+      <span className={cx(tick, '-bottom-1 -right-[17px] h-px w-2')} />
+      <span className={cx(tick, '-bottom-[17px] -right-1 h-2 w-px')} />
+    </span>
+  );
+}
+
+export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, footer, ports = [], variant = 'compact', loading = false, methodologyHref = '/index', recorded = false, regionLabel, className, style }: IndexBoardProps) {
   const hero = variant === 'hero';
   const wide = variant === 'wide';
   return (
-    <section aria-label={title} className={cx(NIGHT_PANEL, 'relative', hero && 'outline outline-1 outline-offset-[3px] outline-ink', className)} style={style}>
+    <section aria-label={regionLabel ?? title} className={cx(NIGHT_PANEL, 'relative', hero && 'outline outline-1 outline-offset-[3px] outline-ink', className)} style={style}>
+      {hero ? <CornerTicks /> : null}
       <header className={cx('flex items-start justify-between gap-4 border-b border-rule px-4', hero ? 'h-[58px] pt-3' : 'py-3')}>
         <div className="min-w-0">
           <h2 className="type-label text-fg">{title}</h2>
           <p className="mt-1 text-caption leading-tight text-fg-3">{caption}</p>
         </div>
-        {now ? <StatusDot tone="live" pulse label={<span className="font-mono text-label text-fg-2">{now}</span>} title="chain time of the latest read" className="mt-0.5" /> : null}
+        {now ? (
+          recorded ? (
+            <StatusDot tone="ink" label={<span className="font-mono text-label text-fg-2">recorded · {now}</span>} title="chain time of the recording" className="mt-0.5" />
+          ) : (
+            <StatusDot tone="live" pulse label={<span className="font-mono text-label text-fg-2">{now}</span>} title="chain time of the latest read" className="mt-0.5" />
+          )
+        ) : null}
       </header>
       {wide ? (
         <div aria-hidden="true" className="hidden grid-cols-[minmax(0,2.2fr)_minmax(0,1.4fr)_3rem_3.5rem_minmax(0,1fr)_6rem_7.5rem] gap-x-4 border-b border-rule px-4 py-2 lg:grid">

@@ -1,6 +1,7 @@
 /**
- * Try it (docs/DESIGN.md §9.5): one chat completion streamed from the gateway with the key in use,
- * drawing on the series the wallet holds; shows the text as it arrives and what was metered.
+ * Try it (docs/DESIGN.md §4.7): a night console that sends one chat completion through the gateway
+ * with the key in use, drawing on a series the wallet holds in delivery; the answer streams into a box
+ * that scrolls on its own, then the line of what was served and metered.
  */
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -10,9 +11,14 @@ import { nameOf } from '../../lib/market.js';
 import { gatewayBase, useGatewayModels } from '../../lib/pageQueries.js';
 import { useGatewayStatus } from '../../lib/services.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { isSnapshotChain } from '../../lib/snapshot.js';
 import type { Holding } from '../../lib/use.js';
+import { buttonClass, cx, LABEL, NIGHT_PANEL } from '../atlas/classes.js';
+import { StatusDot } from '../atlas/StatusDot.js';
+import { useFocusWhenScrolling } from '../DataTable.js';
 import { ServiceNotice } from '../ServiceNotice.js';
 import { SelectField, TextField } from '../TextField.js';
+import { CautionText, PanelHead } from './parts.js';
 import { dTokText } from './Usage.js';
 
 type Run =
@@ -51,6 +57,7 @@ export function TryIt({
   const [prompt, setPrompt] = useState('In two sentences: what is a delivery window?');
   const [run, setRun] = useState<Run>({ kind: 'idle' });
   const abort = useRef<AbortController | null>(null);
+  const out = useFocusWhenScrolling<HTMLDivElement>();
 
   if (base === null || gateway.state !== 'up') {
     return <ServiceNotice service="gateway" status={gateway} what="Try it sends one chat request through the metering gateway and draws on the units you hold." />;
@@ -58,6 +65,7 @@ export function TryIt({
 
   const blocker = tryItBlocker({ base, apiKey, drawable: drawable.length, prompt });
   const streaming = run.kind === 'streaming';
+  const recorded = isSnapshotChain(protocol.chainId);
 
   const send = async (): Promise<void> => {
     if (apiKey === undefined) return;
@@ -92,48 +100,72 @@ export function TryIt({
   const modelOptions = [{ value: 'auto', label: 'auto · any model your sellers serve' }, ...(models.data ?? []).map((m) => ({ value: m.id, label: m.id }))];
   const seriesOptions = [{ value: 'any', label: 'any series you hold in delivery' }, ...drawable.map((h) => ({ value: String(h.seriesId), label: h.ticker }))];
   const meta = run.kind === 'done' ? run.result : null;
+  const state = streaming ? (
+    <StatusDot tone={recorded ? 'ink' : 'live'} label="Streaming" />
+  ) : run.kind === 'done' ? (
+    <StatusDot tone="ink" label="Done" />
+  ) : run.kind === 'failed' ? (
+    <StatusDot tone="down" label={run.error === 'Stopped' ? 'Stopped' : 'Failed'} />
+  ) : (
+    <StatusDot tone="muted" hollow label="Ready" />
+  );
 
   return (
-    <div className="ticket stack use-try">
-      <div className="ticket__grid">
-        <SelectField label="Model" value={model} options={modelOptions} onChange={setModel} hint={models.error ? 'the gateway did not list its models' : undefined} />
-        <SelectField label="Series" value={series} options={seriesOptions} onChange={setSeries} />
-      </div>
-      <TextField label="Prompt" value={prompt} onChange={setPrompt} rows={3} />
-      <div className="row">
-        {streaming ? (
-          <button type="button" className="btn" onClick={() => abort.current?.abort()}>
-            Stop
-          </button>
-        ) : (
-          <button type="button" className="btn btn--primary" disabled={blocker !== undefined} onClick={() => void send()}>
-            Send
-          </button>
-        )}
-        {blocker && !streaming ? <span className="reason">{blocker}</span> : null}
-        {streaming ? <span className="caption">streaming from {base}…</span> : null}
-      </div>
-      {run.kind !== 'idle' ? (
-        <div className="use-try__out" aria-live="polite">
-          <pre className="code use-try__text">{run.text || (streaming ? '…' : '')}</pre>
-          {run.kind === 'failed' ? <div className="reason reason--critical">{run.error}</div> : null}
+    <div className={cx(NIGHT_PANEL, 'min-w-0 p-5 md:p-6')}>
+      <PanelHead label="Console" caption="POST /v1/chat/completions · streamed · metered against your units" aside={state} />
+      <div className="mt-6 grid min-w-0 gap-x-8 gap-y-6 lg:grid-cols-12">
+        <div className="flex min-w-0 flex-col gap-5 lg:col-span-5">
+          <SelectField label="Model" value={model} options={modelOptions} onChange={setModel} hint={models.error ? 'the gateway did not list its models' : undefined} />
+          <SelectField label="Series" value={series} options={seriesOptions} onChange={setSeries} />
+          <TextField label="Prompt" value={prompt} onChange={setPrompt} rows={3} />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {streaming ? (
+              <button type="button" className={buttonClass('secondary', 'md')} onClick={() => abort.current?.abort()}>
+                Stop
+              </button>
+            ) : (
+              <button type="button" className={buttonClass('ink', 'md')} disabled={blocker !== undefined} onClick={() => void send()}>
+                Send
+              </button>
+            )}
+            {blocker && !streaming ? <span className="text-caption text-fg-2">{blocker}</span> : null}
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-col gap-3 lg:col-span-7">
+          <p className={LABEL}>Answer</p>
+          <div
+            ref={out}
+            role="region"
+            aria-live="polite"
+            aria-label="Answer"
+            className="min-h-40 max-h-80 overflow-y-auto rounded-sm border border-rule bg-inset p-4 font-mono text-code whitespace-pre-wrap break-code text-fg"
+          >
+            {run.kind === 'idle' ? <span className="text-fg-3">The streamed answer appears here, token by token.</span> : run.text || (streaming ? '…' : '')}
+          </div>
+          {run.kind === 'failed' && run.error !== 'Stopped' ? (
+            <p className="max-w-none text-caption">
+              <CautionText>{run.error}</CautionText>
+            </p>
+          ) : null}
           {meta ? (
-            <p className="caption">
+            <p className="max-w-none text-caption text-fg-2">
               {meta.model ?? 'model not reported'}
               {meta.tne ? (
                 <>
                   {' '}
                   · series #{String(meta.tne.seriesId)} · served by {nameOf(names, protocol.chainId, meta.tne.provider) ?? meta.tne.provider} · metered{' '}
-                  {dTokText(meta.tne.dTok)} dTok · receipt <span className="mono">{meta.tne.receiptId.slice(0, 8)}</span>
+                  {dTokText(meta.tne.dTok)} dTok · receipt <span className="font-mono">{meta.tne.receiptId.slice(0, 8)}</span>
                 </>
               ) : (
                 ' · no metering block in the stream'
               )}
               {meta.finishReason ? ` · finish ${meta.finishReason}` : ''}
             </p>
+          ) : streaming ? (
+            <p className="max-w-none text-caption text-fg-3">streaming from the gateway…</p>
           ) : null}
         </div>
-      ) : null}
+      </div>
     </div>
   );
 }

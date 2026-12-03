@@ -9,6 +9,7 @@ import type { Address, Hex, PublicClient } from 'viem';
 import {
   computePriceIndexAbi,
   indexFeedAbi,
+  IndexFlag,
   INDEX_THRESHOLDS,
   instrumentId,
   labelForIndexKey,
@@ -16,12 +17,13 @@ import {
   indexKey,
   formatDTok,
   periodBounds,
+  REGION_INFO,
   revertErrorName,
   sliceIndexKey,
 } from '@tne/sdk';
 import { bytes32Text } from './bytes.js';
 import { KNOWN_INSTRUMENTS } from './desk.js';
-import { bpsText, durationText, moneyText, priceText, sliceValueText } from './format.js';
+import { bpsText, countText, dataClassText, durationText, gradeText, moneyText, priceText, sliceValueText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
 import { optionalRead } from './chainReads.js';
 import { readHead, readOfficial, toPoint, type ChainHead, type IndexPointData, type OfficialValue } from './market.js';
@@ -71,6 +73,23 @@ export const indexValueText = (kind: IndexKeyKind, value: bigint): string => (ki
 /** A period's volume: dTok for DGT keys (compact), face value for SLICE keys. */
 export const indexVolumeText = (kind: IndexKeyKind, volume: bigint): string =>
   kind === 'slice' ? `${moneyText(volume)} face` : formatDTok(volume, { compact: true });
+
+/**
+ * A key in words, for the line under it: "G2 Workhorse · EU West · D2 ZDR" for a DGT key, "Commitment
+ * slices, per $1 of face" for a slice key, "Index key" for anything else.
+ */
+export function keyName(label: string): string {
+  const kind = keyKindOf(label);
+  if (kind === 'dgt') {
+    try {
+      const k = parseKeyLabel(label);
+      return `${gradeText(k.grade)} · ${REGION_INFO[k.region].name} · ${dataClassText(k.dataClass)}`;
+    } catch {
+      return 'Graded throughput';
+    }
+  }
+  return kind === 'slice' ? 'Commitment slices, per $1 of face' : 'Index key';
+}
 
 // ── Methodology ───────────────────────────────────────────────────────────────────────────
 
@@ -150,6 +169,31 @@ export function methodologyRules(t: IndexThresholds, periodLength: bigint): Meth
       title: 'Disclosure',
       text: 'Every point carries its n, pairs, volume, raw VWAP and flags, so a reader can see how much data stands behind a value before using it.',
     },
+  ];
+}
+
+export interface ThresholdRow {
+  /** What is measured, with its direction ("Arm's-length transactions, at least"). */
+  readonly label: string;
+  /** The figure ("5", "40%", "1 h"). */
+  readonly value: string;
+  /** What the figure is measured against, when it needs saying. */
+  readonly note?: string | undefined;
+}
+
+/** The thresholds as a ruled list of figures (the methodology's legend), read from the contract. */
+export function thresholdRows(t: IndexThresholds, periodLength: bigint): ThresholdRow[] {
+  return [
+    { label: "Arm's-length transactions, at least", value: countText(t.minTransactions), note: 'per period' },
+    { label: 'Distinct unrelated pairs, at least', value: countText(t.minPairs), note: 'buyer and seller entities' },
+    { label: 'One pair, at most', value: pct(t.maxPairShareBps), note: "of the period's volume" },
+    { label: 'One seller entity, at most', value: pct(t.maxSellerShareBps), note: "of the period's volume" },
+    { label: 'One buyer entity, at most', value: pct(t.maxBuyerShareBps), note: "of the period's volume" },
+    { label: 'Outlier band', value: pct(t.outlierBandBps), note: 'from the last official value' },
+    ...(t.driftBandBps !== undefined && t.driftLookbackPeriods !== undefined
+      ? [{ label: 'Drift band', value: pct(t.driftBandBps), note: `from the value ${countText(t.driftLookbackPeriods)} periods back` }]
+      : []),
+    { label: 'Period length', value: durationText(periodLength), note: 'period = floor(time / length)' },
   ];
 }
 
@@ -269,6 +313,84 @@ export async function loadIndexKeys(client: PublicClient, protocol: DeployedProt
   );
   rows.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.label.localeCompare(b.label));
   return { head, index, periodLength: len, currentPeriod: current, thresholds, rows };
+}
+
+// ── Recent history of every key (the keys board's step lines and changes) ────────────────────
+
+/** How many of a key's latest published points the keys board draws. */
+export const BOARD_HISTORY = 24;
+
+/**
+ * The last `length` published points of each key, oldest first: the same reads as a key page's history
+ * (publishedPeriods, then pointAt for each period), only fewer of them.
+ */
+export async function loadKeyHistories(
+  client: PublicClient,
+  protocol: DeployedProtocol,
+  keys: readonly Hex[],
+  length: number = BOARD_HISTORY,
+): Promise<ReadonlyMap<Hex, readonly IndexPointData[]>> {
+  const index = protocol.addresses.index;
+  const entries = await Promise.all(
+    keys.map(async (key) => {
+      const periods = await client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'publishedPeriods', args: [key] });
+      const points = await Promise.all(
+        periods.slice(-length).map(async (p) => toPoint(await client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'pointAt', args: [key, p] }))),
+      );
+      return [key, points] as const;
+    }),
+  );
+  return new Map(entries);
+}
+
+/** One step of a key's history for a step line: the start of its period, its value (null: none), carried or not. */
+export interface HistoryStep {
+  readonly t: number;
+  readonly value: number | null;
+  readonly carried: boolean;
+}
+
+/** Periods a history may span before its gaps are left out of the steps (a key published once a month). */
+const MAX_STEPS = 2_000;
+
+/**
+ * A key's published points as the steps of a step line, from its first to its last period: a period that
+ * published a value holds it (carried when the period was insufficient); a period that published no value
+ * (0 before the key's first official value), or nothing at all, is a gap.
+ */
+export function historySteps(points: readonly IndexPointData[], periodLength: bigint): HistoryStep[] {
+  if (points.length === 0) return [];
+  const sorted = [...points].sort((a, b) => (a.period < b.period ? -1 : a.period > b.period ? 1 : 0));
+  const step = (p: IndexPointData): HistoryStep => ({
+    t: Number(p.period * periodLength),
+    value: p.value > 0n ? Number(p.value) : null,
+    carried: p.value > 0n && (p.flags & IndexFlag.CARRIED) !== 0,
+  });
+  const first = sorted[0]!.period;
+  const last = sorted[sorted.length - 1]!.period;
+  if (last - first >= BigInt(MAX_STEPS)) return sorted.map(step);
+  const byPeriod = new Map(sorted.map((p) => [p.period, p]));
+  const out: HistoryStep[] = [];
+  for (let p = first; p <= last; p += 1n) {
+    const point = byPeriod.get(p);
+    out.push(point ? step(point) : { t: Number(p * periodLength), value: null, carried: false });
+  }
+  return out;
+}
+
+/**
+ * The change of a key's official value against the value before it (percent): the latest earlier point
+ * with a value, which is the official value that held until the official period. Null without an official
+ * value or without an earlier value among `points`.
+ */
+export function officialChange(official: OfficialValue | null, points: readonly IndexPointData[]): number | null {
+  if (!official) return null;
+  let before: IndexPointData | undefined;
+  for (const p of points) {
+    if (p.period < official.period && p.value > 0n && (!before || p.period > before.period)) before = p;
+  }
+  if (!before) return null;
+  return (Number(official.value - before.value) / Number(before.value)) * 100;
 }
 
 // ── One key ───────────────────────────────────────────────────────────────────────────────

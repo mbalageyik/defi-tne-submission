@@ -10,6 +10,7 @@ import { appEnv } from '../lib/env.js';
 import { explainError } from '../lib/errors.js';
 import { countText } from '../lib/format.js';
 import { useKeeperService } from '../lib/services.js';
+import { buttonClass } from './atlas/classes.js';
 import { useToasts } from './Toast.js';
 
 const STEPS: readonly { readonly seconds: number; readonly label: string }[] = [
@@ -43,12 +44,15 @@ export function FastForward({ chainId }: { readonly chainId: number }) {
   };
 
   return (
-    <span className="row" role="group" aria-label="Fast-forward chain time (local devnet)">
+    <span className="inline-flex items-center gap-1.5" role="group" aria-label="Fast-forward chain time (local devnet)">
+      <span aria-hidden="true" className="type-label mr-0.5 text-fg-3">
+        Fast-forward
+      </span>
       {STEPS.map((s) => (
         <button
           key={s.seconds}
           type="button"
-          className="btn"
+          className={buttonClass('secondary', 'sm')}
           disabled={busy !== null}
           aria-busy={busy === s.seconds || undefined}
           aria-label={`Move chain time ${s.label.slice(1)} forward`}

@@ -4,6 +4,7 @@
  * part runs with the local stack, and the notice gives the command that starts it.
  */
 import type { ServiceStatus } from '../lib/services.js';
+import { buttonClass, cx, INSET } from './atlas/classes.js';
 
 const NAMES = { gateway: 'gateway', keeper: "keeper's dev server" } as const;
 
@@ -24,9 +25,9 @@ export function serviceNoticeLabel(service: keyof typeof NAMES, state: ServiceSt
 export function ServiceNotice({ service, status, what }: ServiceNoticeProps) {
   const name = NAMES[service];
   return (
-    <div className="empty service-notice" role="status">
-      <div className="label">{serviceNoticeLabel(service, status.state)}</div>
-      <div className="empty__text">
+    <div className={cx(INSET, 'p-5')} role="status">
+      <div className="type-label text-fg-3">{serviceNoticeLabel(service, status.state)}</div>
+      <p className="mt-2 max-w-prose text-ui text-fg-2 [&_code]:break-code [&_code]:rounded-xs [&_code]:bg-surface [&_code]:px-1 [&_code]:font-mono [&_code]:text-caption [&_code]:text-fg">
         {what}{' '}
         {status.state === 'none' ? (
           <>
@@ -41,10 +42,10 @@ export function ServiceNotice({ service, status, what }: ServiceNoticeProps) {
             again.
           </>
         )}
-      </div>
+      </p>
       {status.state === 'down' ? (
-        <div className="notice__actions">
-          <button type="button" className="btn btn--small" onClick={status.recheck}>
+        <div className="mt-4">
+          <button type="button" className={buttonClass('secondary', 'sm')} onClick={status.recheck}>
             Check again
           </button>
         </div>

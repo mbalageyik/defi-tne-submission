@@ -1,8 +1,9 @@
 /**
- * Copy to clipboard (docs/DESIGN.md §5): a small secondary button that says "Copied" for two seconds,
+ * Copy to clipboard (docs/DESIGN.md §3.2): a small secondary button that says "Copied" for two seconds,
  * or, where the browser refuses the clipboard, that the text has to be selected by hand.
  */
 import { useEffect, useState } from 'react';
+import { buttonClass } from './atlas/classes.js';
 
 export type CopyState = 'idle' | 'copied' | 'failed';
 
@@ -43,7 +44,7 @@ export function CopyButton({ text, label = 'Copy', title, what }: { readonly tex
   return (
     <button
       type="button"
-      className="btn btn--small"
+      className={buttonClass('secondary', 'sm')}
       title={title ?? 'Copy to the clipboard'}
       aria-label={what && state === 'idle' ? `${label} ${what}` : undefined}
       aria-live="polite"

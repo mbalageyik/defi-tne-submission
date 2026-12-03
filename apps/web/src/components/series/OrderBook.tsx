@@ -1,19 +1,22 @@
 /**
- * Order book of one series (docs/DESIGN.md §5, §9.3): individual resting orders, each takeable by id.
- * Asks above the spread line (best, i.e. lowest, nearest it), bids below (best first). Posted prices in
- * the accent colour. Own orders carry YOURS and a Cancel action.
+ * Order book of one series (docs/DESIGN.md §4.3), a night instrument panel titled "Order book": the
+ * individual resting orders, each takeable by id. Asks above the spread line (the best, lowest, nearest
+ * it), bids below (best first); prices in their side's colour with the side spelled out for screen
+ * readers; a depth bar behind each row, its width the row's share of the deepest order. Lots read "2 of 6"
+ * in caution when the maker's collateral covers less, "not fillable" with the reason when it covers
+ * none. Own orders carry "you" and a Cancel action. A sparse book stays compact.
  */
+import { useId } from 'react';
 import { capacityExchangeAbi, Side, Source } from '@tne/sdk';
 import type { Address } from 'viem';
 import { asksForDisplay, type Book, type BookOrder } from '../../lib/book.js';
-import { sourceChip, YOURS_CHIP } from '../../lib/chips.js';
 import { countText, priceText } from '../../lib/format.js';
 import { nameOf } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
-import { DataTable, type Column } from '../DataTable.js';
-import { StatusChip } from '../StatusChip.js';
+import { DepthBar, SidePrice } from '../atlas/BookParts.js';
+import { buttonClass, cx, NIGHT_PANEL } from '../atlas/classes.js';
 import { TxButton } from '../TxButton.js';
-import { Account, Price } from '../Value.js';
+import { Account } from '../Value.js';
 
 export interface OrderBookProps {
   readonly protocol: DeployedProtocol;
@@ -31,6 +34,7 @@ export interface OrderBookProps {
    * its maker's collateral covers. Undefined: no such rules (resale asks, older deployments).
    */
   readonly fillOf?: (order: BookOrder) => { readonly blocker: string | undefined; readonly fillable: bigint | undefined } | undefined;
+  readonly className?: string | undefined;
 }
 
 /** Why an order cannot be taken now, or undefined when it can. */
@@ -40,127 +44,152 @@ export function takeBlocker(o: Pick<BookOrder, 'side' | 'source'>, takeable: boo
   return undefined;
 }
 
-export function OrderBook({ protocol, book, names, account, takeable, primaryOpen = true, selectedId, onTake, fillOf }: OrderBookProps) {
+/** "spread $0.015", "crossed by $0.010" (a crossed book stays visible), or "spread —" with one side empty. */
+export function spreadText(book: Pick<Book, 'spread'>): string {
+  if (book.spread === undefined) return 'spread —';
+  return book.spread >= 0n ? `spread ${priceText(book.spread)}` : `crossed by ${priceText(-book.spread)}`;
+}
+
+const HEAD = 'type-label py-1.5 pr-3 text-left font-medium text-fg-3 last:pr-0';
+const CELL = 'h-9 py-1 pr-3 align-middle last:pr-0';
+
+export function OrderBook({ protocol, book, names, account, takeable, primaryOpen = true, selectedId, onTake, fillOf, className }: OrderBookProps) {
+  const titleId = useId();
+  const deepest = [...book.asks, ...book.bids].reduce((m, o) => (o.remaining > m ? o.remaining : m), 0n);
   const fill = (o: BookOrder) => (o.side === Side.Ask ? fillOf?.(o) : undefined);
   const blocker = (o: BookOrder): string | undefined => takeBlocker(o, takeable, primaryOpen) ?? fill(o)?.blocker;
   const mine = (o: BookOrder): boolean => account !== undefined && o.maker.toLowerCase() === account.toLowerCase();
-  const columns = (side: number): Column<BookOrder>[] => [
-    {
-      key: 'id',
-      header: side === Side.Ask ? 'Asks' : 'Bids',
-      label: side === Side.Ask ? 'Ask' : 'Bid',
-      width: '11%',
-      mono: true,
-      nowrap: true,
-      render: (o) => <span className="faint">#{String(o.id)}</span>,
-    },
-    { key: 'price', header: 'Price', align: 'right', width: '15%', render: (o) => <Price value={o.price} kind="posted" /> },
-    {
-      key: 'lots',
-      header: 'Lots',
-      align: 'right',
-      width: '10%',
-      render: (o) => {
-        const f = fill(o);
-        if (f?.blocker) {
-          return (
-            <span className="faint" title={f.blocker}>
-              {countText(o.remaining)} · not fillable
-            </span>
-          );
-        }
-        if (f?.fillable !== undefined && f.fillable < o.remaining) {
-          return <span title={`the seller's collateral covers ${countText(f.fillable)} of these lots now`}>{`${countText(f.fillable)} of ${countText(o.remaining)}`}</span>;
-        }
-        return countText(o.remaining);
-      },
-    },
-    {
-      key: 'source',
-      header: 'Source',
-      width: '16%',
-      hidePhone: true,
-      render: (o) => (side === Side.Ask ? <StatusChip chip={sourceChip(o.source)} /> : <span className="faint" title="a bid can be filled by new capacity or by resale">any</span>),
-    },
-    {
-      key: 'maker',
-      header: 'Maker',
-      hidePhone: true,
-      render: (o) => (
-        <span className="row">
-          <Account address={o.maker} name={nameOf(names, protocol.chainId, o.maker)} />
-          {mine(o) ? <StatusChip chip={YOURS_CHIP} /> : null}
-        </span>
-      ),
-    },
-    {
-      key: 'action',
-      header: <span className="visually-hidden">Action</span>,
-      label: 'Action',
-      align: 'right',
-      width: '13%',
-      render: (o) =>
-        mine(o) ? (
-          <TxButton
-            protocol={protocol}
-            small
-            variant="danger"
-            label="Cancel"
-            plan={{
-              steps: [
-                {
-                  label: `Cancel ${side === Side.Ask ? 'ask' : 'bid'} #${o.id}`,
-                  request: { address: protocol.addresses.exchange, abi: capacityExchangeAbi, functionName: 'cancel', args: [o.id] },
-                },
-              ],
-            }}
-          />
-        ) : (
-          <button
-            type="button"
-            className="btn btn--small"
-            disabled={blocker(o) !== undefined}
-            title={blocker(o)}
-            aria-pressed={selectedId === o.id}
-            aria-label={`${side === Side.Ask ? 'Buy' : 'Sell'} into ${side === Side.Ask ? 'ask' : 'bid'} #${o.id} at ${priceText(o.price)}`}
-            onClick={() => onTake(o)}
-          >
-            {side === Side.Ask ? 'Buy' : 'Sell'}
-          </button>
-        ),
-    },
-  ];
 
-  const spread =
-    book.spread !== undefined ? `spread ${book.spread >= 0n ? priceText(book.spread) : `crossed by ${priceText(-book.spread)}`}` : 'spread —';
+  const table = (side: 'ask' | 'bid', rows: readonly BookOrder[]) => (
+    <table aria-label={side === 'ask' ? 'Asks' : 'Bids'} className="w-full border-collapse text-ui text-fg">
+      <thead>
+        <tr className="border-b border-rule">
+          <th scope="col" className={cx(HEAD, 'w-[14%]')}>
+            {side === 'ask' ? 'Asks' : 'Bids'}
+          </th>
+          <th scope="col" className={cx(HEAD, 'text-right')}>
+            Price
+          </th>
+          <th scope="col" className={cx(HEAD, 'text-right')}>
+            Lots
+          </th>
+          <th scope="col" className={cx(HEAD, 'max-sm:hidden')}>
+            Source
+          </th>
+          <th scope="col" className={cx(HEAD, 'max-sm:hidden')}>
+            Maker
+          </th>
+          <th scope="col" className={cx(HEAD, 'text-right')}>
+            <span className="sr-only">Action</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.length === 0 ? (
+          <tr>
+            <td colSpan={6} className="py-2 text-caption text-fg-3">
+              {side === 'ask' ? 'No resting asks.' : 'No resting bids.'}
+            </td>
+          </tr>
+        ) : (
+          rows.map((o) => {
+            const f = fill(o);
+            const why = blocker(o);
+            const picked = o.id === selectedId;
+            const share = deepest > 0n ? Number(o.remaining) / Number(deepest) : 0;
+            return (
+              <tr key={String(o.id)} className={cx('relative border-b border-rule last:border-b-0', picked && 'bg-inset')}>
+                <td className={cx(CELL, 'border-l-2 pl-2 font-mono text-fg-3 tabular-nums', picked ? 'border-fg text-fg' : 'border-transparent')}>
+                  <DepthBar side={side} share={share} />
+                  <span className="relative">#{String(o.id)}</span>
+                </td>
+                <td className={cx(CELL, 'text-right')}>
+                  <SidePrice side={side}>{priceText(o.price)}</SidePrice>
+                </td>
+                <td className={cx(CELL, 'relative whitespace-nowrap text-right tabular-nums')}>
+                  {f?.blocker ? (
+                    <span className="text-fg-3" title={f.blocker}>
+                      {countText(o.remaining)} · not fillable
+                    </span>
+                  ) : f?.fillable !== undefined && f.fillable < o.remaining ? (
+                    <span className="text-caution" title={`the seller's collateral covers ${countText(f.fillable)} of these lots now`}>{`${countText(f.fillable)} of ${countText(o.remaining)}`}</span>
+                  ) : (
+                    countText(o.remaining)
+                  )}
+                </td>
+                <td className={cx(CELL, 'relative text-fg-2 max-sm:hidden')}>
+                  {side === 'ask' ? (
+                    o.source === Source.Resale ? 'Resale' : 'Primary'
+                  ) : (
+                    <span className="text-fg-3" title="a bid can be filled by new capacity or by resale">
+                      any
+                    </span>
+                  )}
+                </td>
+                <td className={cx(CELL, 'relative min-w-0 max-sm:hidden')}>
+                  <span className="inline-flex max-w-full items-baseline gap-1.5">
+                    <span className="min-w-0 break-words">
+                      <Account address={o.maker} name={nameOf(names, protocol.chainId, o.maker)} />
+                    </span>
+                    {mine(o) ? <span className="type-label text-fg">you</span> : null}
+                  </span>
+                </td>
+                <td className={cx(CELL, 'relative text-right')}>
+                  {mine(o) ? (
+                    <TxButton
+                      protocol={protocol}
+                      small
+                      variant="danger"
+                      label="Cancel"
+                      plan={{
+                        steps: [
+                          {
+                            label: `Cancel ${side} #${o.id}`,
+                            request: { address: protocol.addresses.exchange, abi: capacityExchangeAbi, functionName: 'cancel', args: [o.id] },
+                          },
+                        ],
+                      }}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className={cx(buttonClass('secondary', 'sm'), 'h-7 px-2.5')}
+                      disabled={why !== undefined}
+                      title={why}
+                      aria-pressed={picked}
+                      aria-label={`${side === 'ask' ? 'Buy' : 'Sell'} into ${side} #${o.id} at ${priceText(o.price)}`}
+                      onClick={() => onTake(o)}
+                    >
+                      {side === 'ask' ? 'Buy' : 'Sell'}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            );
+          })
+        )}
+      </tbody>
+    </table>
+  );
+
   return (
-    <div className="book">
-      <DataTable
-        label="Asks"
-        dense
-        mobile="scroll"
-        columns={columns(Side.Ask)}
-        rows={asksForDisplay(book)}
-        rowKey={(o) => String(o.id)}
-        rowClass={(o) => (o.id === selectedId ? 'is-selected' : undefined)}
-        empty={<span className="caption">No resting asks.</span>}
-      />
-      <div className="book-spread" aria-label="Spread">
-        <span>{spread}</span>
-        <span>
-          {countText(book.askLots)} lots offered · {countText(book.bidLots)} lots bid · $/M dTok
-        </span>
+    <section aria-labelledby={titleId} className={cx(NIGHT_PANEL, 'min-w-0 p-4 sm:p-5', className)}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id={titleId} className="type-display text-h3 text-fg">
+          Order book
+        </h2>
+        <p className="text-caption text-fg-3">{takeable ? 'take any order by id' : 'resting orders can still be cancelled'}</p>
       </div>
-      <DataTable
-        label="Bids"
-        dense
-        mobile="scroll"
-        columns={columns(Side.Bid)}
-        rows={book.bids}
-        rowKey={(o) => String(o.id)}
-        rowClass={(o) => (o.id === selectedId ? 'is-selected' : undefined)}
-        empty={<span className="caption">No resting bids.</span>}
-      />
-    </div>
+      <div className="mt-3 min-w-0">
+        {table('ask', asksForDisplay(book))}
+        <div aria-label="Spread" role="group" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-y border-edge py-2 text-caption">
+          <span className="font-mono text-fg">{spreadText(book)}</span>
+          <span className="text-fg-3">
+            {countText(book.askLots)} lots offered · {countText(book.bidLots)} lots bid · $/M dTok
+          </span>
+        </div>
+        {table('bid', book.bids)}
+      </div>
+    </section>
   );
 }

@@ -1,39 +1,54 @@
 /**
- * Provide (docs/DESIGN.md §9.4): the connected account's registry record or the register form,
- * collateral with deposit and withdraw, resting asks with cancel, primary positions with their
- * settlement outcome, and the node: tne-node commands for its backend and what the gateway measures.
+ * Provide (docs/DESIGN.md §4.6): the connected account's registry record (or the register form) beside
+ * where its node sits on the map, collateral with deposit and withdraw, resting asks with cancel,
+ * primary positions with their settlement outcome, and the node: tne-node commands for its backend and
+ * what the gateway measures. Six sheets, each opened by an ink rule.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useAccount } from 'wagmi';
+import { ProviderStatus } from '@tne/sdk';
 import { CollateralPanel } from '../components/provide/Collateral.js';
+import { NodeMap } from '../components/provide/NodeMap.js';
 import { GatewayMeasurement, NodeSetup } from '../components/provide/NodeSetup.js';
 import { AsksTable, PositionsTable } from '../components/provide/Positions.js';
 import { EMPTY_REGISTRATION, RegisterForm, RegistryRecordView } from '../components/provide/Registry.js';
+import { Provenance } from '../components/atlas/Figure.js';
+import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
-import { Glossary } from '../components/Glossary.js';
+import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
-import { ErrorState } from '../components/States.js';
+import { ErrorState, Loading } from '../components/States.js';
+import { LINK, SourceLine } from '../components/use/parts.js';
 import { useDeployed } from '../lib/deployedContext.js';
+import { countText, lotsText, moneyText, plural } from '../lib/format.js';
 import { useProviderConsole } from '../lib/pageQueries.js';
-import type { NodeBackend, ProviderConsole, RegistrationForm } from '../lib/provide.js';
+import { eligibilityText, positionOutcome, type NodeBackend, type ProviderConsole, type RegistrationForm } from '../lib/provide.js';
 import { useTokenSymbol } from '../lib/queries.js';
 
 export function ProvidePage() {
   return (
-    <div className="wrap page">
-      <div className="page-kicker">Provide</div>
-      <h1 className="page-title">Sell graded throughput</h1>
-      <p className="lede">
-        Register a node, post collateral and sell primary lots of a series before its delivery window. Each position settles
-        from the attested delivery report; a shortfall is paid from your collateral first, then the{' '}
-        <Link to="/assurance">Delivery Assurance Fund</Link>.
-      </p>
-      <Glossary terms={['grade', 'collateral', 'exposure', 'imbalance']} />
+    <Page>
+      <PageHeader
+        kicker="Provide"
+        title="Sell graded throughput"
+        lede={
+          <>
+            Register a node, post collateral and sell primary lots of a series before its delivery window. Each position settles
+            from the attested delivery report; a shortfall is paid from your collateral first, then the{' '}
+            <Link to="/assurance" className={LINK}>
+              Delivery Assurance Fund
+            </Link>
+            .
+          </>
+        }
+        glossary={['grade', 'collateral', 'exposure', 'imbalance']}
+        aside={<Provenance>Read from ProviderRegistry, CapacityExchange and the metering gateway</Provenance>}
+      />
       <ProtocolGate inline>
         <ProvideView />
       </ProtocolGate>
-    </div>
+    </Page>
   );
 }
 
@@ -56,6 +71,50 @@ export function nodeForm(form: RegistrationForm, data: ProviderConsole | undefin
   };
 }
 
+/** The Registry sheet's dek: who the account is on the registry, in a sentence. */
+export function registryDek(data: ProviderConsole | undefined, connected: boolean): string {
+  if (!connected) return 'Self-registration on ProviderRegistry; an attestor probes the node, then qualifies its grade and data class.';
+  if (!data) return 'Reading your registry record.';
+  const p = data.provider;
+  if (!p) return 'Not registered yet. The form calls ProviderRegistry.register; an attestor then probes the node and qualifies its grade and data class.';
+  const name = p.metadata?.name ?? 'This node';
+  switch (p.status) {
+    case ProviderStatus.Qualified:
+    case ProviderStatus.Deranked:
+      return `${name} is ${p.status === ProviderStatus.Deranked ? 'deranked' : 'qualified'}: it may sell ${eligibilityText(p)}.`;
+    case ProviderStatus.Suspended:
+      return `${name} is suspended: no new selling; its open positions still settle.`;
+    default:
+      return `${name} is provisional: an attestor probes the node, then qualifies its grade and data class, and selling starts.`;
+  }
+}
+
+/** The Collateral sheet's dek: what is free, and what the rest backs. */
+export function collateralDek(data: ProviderConsole): string {
+  const c = data.collateral;
+  if (c.deposited === 0n) return 'Nothing deposited yet. Collateral backs every primary lot you sell until it settles.';
+  if (c.required > c.deposited) return `${moneyText(c.deposited)} deposited, ${moneyText(c.required - c.deposited)} short of the ${moneyText(c.required)} your open sales require.`;
+  return `${moneyText(c.free)} of ${moneyText(c.deposited)} is free to withdraw; the rest backs ${moneyText(c.openNotional)} of open notional.`;
+}
+
+/** The Your asks sheet's dek. */
+export function asksDek(data: ProviderConsole): string {
+  if (data.asks.length === 0) return 'No resting asks. A resting primary ask reserves collateral; each fill adds its default exposure.';
+  const left = data.asks.reduce((t, a) => t + a.remaining, 0n);
+  return `${plural(data.asks.length, 'resting ask')}, ${lotsText(left)} left. Buyers fill only what your collateral covers.`;
+}
+
+/** The Positions sheet's dek: how the sold series stand. */
+export function positionsDek(data: ProviderConsole): string {
+  const n = data.positions.length;
+  if (n === 0) return 'No positions yet. Settlement is permissionless once a window has ended.';
+  const outcomes = data.positions.map((p) => positionOutcome(p).kind);
+  const open = outcomes.filter((k) => k === 'pending' || k === 'settleable').length;
+  const short = outcomes.filter((k) => k === 'short').length;
+  const sold = data.positions.reduce((t, p) => t + p.lots, 0n);
+  return `${plural(n, 'series', 'series')}, ${lotsText(sold)} sold: ${countText(open)} open, ${countText(n - open)} settled${short > 0 ? `, ${countText(short)} short` : ', none short'}.`;
+}
+
 function ProvideView() {
   const protocol = useDeployed();
   const { address } = useAccount();
@@ -69,68 +128,99 @@ function ProvideView() {
   };
   const data = query.data && address && query.data.account.toLowerCase() === address.toLowerCase() ? query.data : undefined;
   const reading = address !== undefined && data === undefined && !query.isError;
-
-  const head = (id: string, title: string, note?: string) => (
-    <div className="section__head">
-      <h2 className="label" id={id}>
-        {title}
-      </h2>
-      {note ? <span className="section__note">{note}</span> : null}
-    </div>
-  );
+  const source = (contract: string): ReactNode =>
+    data ? <SourceLine source={contract} chainId={protocol.chainId} block={data.head.number} at={data.now} /> : undefined;
+  const record = data?.provider ?? null;
 
   return (
     <>
-      <section className="section" aria-labelledby="registry-head">
-        {head('registry-head', 'Registry', 'self-registration; an attestor qualifies grade and data class after probes')}
-        {!address ? (
-          <ConnectPrompt chainId={protocol.chainId} purpose="register a node and sell capacity" accounts={PROVIDE_DEMO_ACCOUNTS} />
-        ) : query.isError ? (
-          <ErrorState label="Could not read your provider record" error={query.error} onRetry={() => void query.refetch()} />
-        ) : reading || !data ? (
-          <p className="caption">Reading chain {protocol.chainId}…</p>
-        ) : data.provider ? (
-          <RegistryRecordView record={data.provider} history={data.history} />
-        ) : (
-          <RegisterForm protocol={protocol} params={data.params} form={form} onChange={setForm} backend={backend} onBackend={onBackend} />
-        )}
+      <section aria-labelledby="registry-head" className="min-w-0">
+        <SheetHeader sheet={1} label="Record" title="Registry" id="registry-head" dek={registryDek(data, address !== undefined)} aside={source('ProviderRegistry')} />
+        <div className="mt-8 min-w-0">
+          {!address ? (
+            <ConnectPrompt chainId={protocol.chainId} purpose="register a node and sell capacity" accounts={PROVIDE_DEMO_ACCOUNTS} />
+          ) : query.isError ? (
+            <ErrorState label="Could not read your provider record" error={query.error} onRetry={() => void query.refetch()} />
+          ) : reading || !data ? (
+            <Loading chainId={protocol.chainId} />
+          ) : (
+            <div className="grid min-w-0 gap-x-6 gap-y-10 lg:grid-cols-12">
+              <div className="min-w-0 lg:col-span-7">
+                {record ? (
+                  <RegistryRecordView record={record} history={data.history} />
+                ) : (
+                  <RegisterForm protocol={protocol} params={data.params} form={form} onChange={setForm} backend={backend} onBackend={onBackend} />
+                )}
+              </div>
+              <div className="min-w-0 lg:col-span-5">
+                {record ? (
+                  <NodeMap name={record.metadata?.name ?? ''} hardware={record.metadata?.hardware} region={record.region} kind={record.kind} source="record" />
+                ) : (
+                  <NodeMap name={form.name} hardware={form.hardware} region={form.region} kind={form.kind} source="form" />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
       {data ? (
         <>
-          <section className="section" aria-labelledby="collateral-head">
-            {head('collateral-head', 'Collateral', 'required = max(minimum, rate × open notional, default exposure); only the free part withdraws')}
-            <CollateralPanel protocol={protocol} data={data} symbol={symbol} />
+          <section aria-labelledby="collateral-head" className="min-w-0">
+            <SheetHeader sheet={2} label="Backing" title="Collateral" id="collateral-head" dek={collateralDek(data)} aside={source('CapacityExchange')} />
+            <div className="mt-8 min-w-0">
+              <CollateralPanel protocol={protocol} data={data} symbol={symbol} primary={record !== null} />
+            </div>
           </section>
 
-          <section className="section" aria-labelledby="asks-head">
-            {head('asks-head', 'Your asks', 'a resting primary ask reserves collateral; each fill adds its default exposure, so buyers fill only what your collateral covers')}
-            <AsksTable protocol={protocol} data={data} />
+          <section aria-labelledby="asks-head" className="min-w-0">
+            <SheetHeader sheet={3} label="Orders" title="Your asks" id="asks-head" dek={asksDek(data)} aside={source('CapacityExchange')} />
+            <div className="mt-8 min-w-0">
+              <AsksTable protocol={protocol} data={data} />
+            </div>
           </section>
 
-          <section className="section" aria-labelledby="positions-head">
-            {head('positions-head', 'Positions', 'per series; settlement is permissionless once the window has ended')}
-            <PositionsTable protocol={protocol} data={data} />
+          <section aria-labelledby="positions-head" className="min-w-0">
+            <SheetHeader sheet={4} label="Outcomes" title="Positions" id="positions-head" dek={positionsDek(data)} aside={source('CapacityExchange')} />
+            <div className="mt-8 min-w-0">
+              <PositionsTable protocol={protocol} data={data} />
+            </div>
           </section>
         </>
       ) : null}
 
-      <section className="section" aria-labelledby="node-head">
-        {head('node-head', 'Node', 'tne-node connects your backend to the gateway, which routes buyers and probes your speed')}
-        <NodeSetup
-          protocol={protocol}
-          account={address}
-          form={nodeForm(form, data)}
-          backend={backend}
-          onBackend={onBackend}
-          registered={data?.provider != null}
+      <section aria-labelledby="node-head" className="min-w-0">
+        <SheetHeader
+          sheet={data ? 5 : 2}
+          label="Setup"
+          title="Node"
+          id="node-head"
+          dek="tne-node connects your backend to the gateway, which routes buyers to it and probes its speed."
         />
+        <div className="mt-8 min-w-0">
+          <NodeSetup
+            protocol={protocol}
+            account={address}
+            form={nodeForm(form, data)}
+            backend={backend}
+            onBackend={onBackend}
+            registered={data?.provider != null}
+          />
+        </div>
       </section>
 
       {address ? (
-        <section className="section" aria-labelledby="measure-head">
-          {head('measure-head', 'Gateway measurement', 'live from the gateway: your nodes, probes and availability')}
-          <GatewayMeasurement protocol={protocol} account={address} />
+        <section aria-labelledby="measure-head" className="min-w-0">
+          <SheetHeader
+            sheet={data ? 6 : 3}
+            label="Live"
+            title="Gateway measurement"
+            id="measure-head"
+            dek="What the metering gateway sees of your nodes right now: connections, probes against each series' speed floor, availability."
+          />
+          <div className="mt-8 min-w-0">
+            <GatewayMeasurement protocol={protocol} account={address} />
+          </div>
         </section>
       ) : null}
     </>

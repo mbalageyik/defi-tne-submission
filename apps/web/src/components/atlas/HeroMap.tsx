@@ -13,7 +13,7 @@ import { placeText, type Rect } from '../../lib/geo.js';
 import { cx } from './classes.js';
 import { DotLayer, Graticule, type Glow } from './DotMap.js';
 import { BOARD_HERO, boardRowCentre, type BoardPort } from './IndexBoard.js';
-import { hardwareShort, heroLayout, mapName, phoneMarkers, PLATE_LINES, REGION_STYLE, subLine, type HeroLayout, type MapProvider } from './heroLayout.js';
+import { hardwareShort, heroLayout, isLive, mapName, MARKER_PLATE, phoneInsets, PLATE_LINES, REGION_STYLE, subLine, type HeroLayout, type MapProvider, type PhoneInset } from './heroLayout.js';
 import { Symbol } from './icons.js';
 import { DotLayer as PhoneDots } from './DotMap.js';
 import { StatusDot } from './StatusDot.js';
@@ -36,6 +36,11 @@ export interface HeroMapProps {
   readonly children?: ReactNode | undefined;
   /** A note in the legend (no gateway in this build: no delivering marks). */
   readonly legendNote?: ReactNode | undefined;
+  /**
+   * A recording (the Demo snapshot) or a stale head (docs/DESIGN.md §2.2.1): nothing is live. No flow
+   * moves, no ring pings, marks are ink, and the legend says "at the recorded time".
+   */
+  readonly recorded?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
@@ -74,13 +79,23 @@ type LegendBox = { readonly x: number; readonly w: number; readonly h: number };
  * so their boxes can be measured first and the layout chosen from them (no flip-flopping between a
  * desktop that does not fit and a tablet that would).
  */
-export function HeroMap({ providers, board, boardRows, caption, variant = 'auto', children, legendNote, className }: HeroMapProps) {
+export function HeroMap({ providers, board, boardRows, caption, variant = 'auto', children, legendNote, recorded = false, className }: HeroMapProps) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const heroRef = useRef<HTMLDivElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
   const legendRef = useRef<HTMLDivElement | null>(null);
   const [boxes, setBoxes] = useState<{ text: Rect[]; legend: LegendBox | null }>({ text: [], legend: null });
   const fonts = useFontsReady();
+
+  const wantDesktop = variant === 'desktop' || (variant === 'auto' && width >= HERO_DESKTOP_MIN);
+  const desktop = useMemo(() => {
+    if (!wantDesktop || width === 0 || boxes.text.length === 0) return null;
+    const minHeight = Math.round(Math.min(760, Math.max(680, width * 0.5)));
+    return heroLayout({ width, height: minHeight, maxHeight: 980, providers, boardRows, text: boxes.text, legend: boxes.legend ?? undefined, legendBottom: 20, measure: textWidth }, 'desktop');
+  }, [wantDesktop, width, boxes, providers, boardRows, fonts]);
+  const mode = desktop ? 'desktop' : width === 0 ? 'pending' : variant === 'phone' || (variant === 'auto' && width < 768) ? 'phone' : 'tablet';
+  // measured again whenever the layout changes (the legend moves into another parent) or the fonts
+  // arrive: an observer of an element no longer on the page would leave the layout on stale boxes
   useIsoLayoutEffect(() => {
     const read = (): void => {
       const text = childRects(textRef.current, heroRef.current);
@@ -99,25 +114,21 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
     if (textRef.current) ro.observe(textRef.current);
     if (legendRef.current) ro.observe(legendRef.current);
     return () => ro.disconnect();
-  }, []);
-
-  const wantDesktop = variant === 'desktop' || (variant === 'auto' && width >= HERO_DESKTOP_MIN);
-  const desktop = useMemo(() => {
-    if (!wantDesktop || width === 0 || boxes.text.length === 0) return null;
-    const minHeight = Math.round(Math.min(780, Math.max(700, width * 0.52)));
-    return heroLayout({ width, height: minHeight, maxHeight: minHeight + 160, providers, boardRows, text: boxes.text, legend: boxes.legend ?? undefined, legendBottom: 20, measure: textWidth }, 'desktop');
-  }, [wantDesktop, width, boxes, providers, boardRows, fonts]);
-  const mode = desktop ? 'desktop' : width === 0 ? 'pending' : variant === 'phone' || (variant === 'auto' && width < 768) ? 'phone' : 'tablet';
+  }, [mode, fonts]);
   const listed = desktop?.listed ?? [];
+  const fed = providers.filter((p) => p.key !== null && boardRows.includes(p.key));
   const legend = (
     <div ref={legendRef} className="w-fit max-w-full">
       <Legend
         caption={caption}
         note={legendNote}
-        flows={mode !== 'phone' && boardRows.length > 0 && providers.some((p) => p.key && boardRows.includes(p.key))}
+        recorded={recorded}
+        liveFlows={mode !== 'phone' && !recorded && fed.some(isLive)}
+        stillFlows={mode !== 'phone' && fed.some((p) => recorded || !isLive(p))}
+        delivering={providers.some((p) => p.delivering)}
+        atRisk={providers.some((p) => p.status === 'at-risk')}
         approximate={providers.some((p) => p.place.approximate)}
       />
-      {mode === 'desktop' ? <ProviderList providers={providers} listed={listed} visible /> : null}
     </div>
   );
   const column = (inner: ReactNode, extra?: string) => (
@@ -128,7 +139,7 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
   return (
     <div ref={ref} className={cx('relative w-full min-w-0', className)}>
       <div ref={heroRef} className={cx('relative', mode === 'desktop' && 'overflow-hidden')} style={desktop ? { height: desktop.height } : undefined}>
-        {desktop ? <DesktopLayer width={width} layout={desktop} providers={providers} /> : null}
+        {desktop ? <DesktopLayer width={width} layout={desktop} providers={providers} recorded={recorded} /> : null}
         {column(
           <div ref={textRef} className={cx('pointer-events-auto relative flex flex-col items-start', mode === 'phone' ? 'pt-8' : mode === 'desktop' ? 'pt-14' : 'pt-10')}>
             {children}
@@ -142,8 +153,10 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
         ) : null}
         {mode === 'desktop' ? column(legend, 'absolute right-0 bottom-0 left-0 pb-5') : null}
       </div>
-      {mode === 'tablet' ? <TabletLayer width={width} providers={providers} boardRows={boardRows} board={board} legend={legend} column={column} /> : null}
-      {mode === 'phone' ? <PhoneLayer width={width} providers={providers} board={board} legend={legend} /> : null}
+      {/* providers whose label found no room on the map, by their number (kept out of the legend, whose height the map depends on) */}
+      {mode === 'desktop' && listed.length > 0 ? column(<ProviderList providers={providers} listed={listed} visible />, 'mt-1') : null}
+      {mode === 'tablet' ? <TabletLayer width={width} providers={providers} boardRows={boardRows} board={offMap(board)} legend={legend} column={column} recorded={recorded} /> : null}
+      {mode === 'phone' ? <PhoneLayer width={width} providers={providers} board={offMap(board)} legend={legend} recorded={recorded} /> : null}
       {mode === 'pending' ? column(<div className="mt-8">{legend}</div>) : null}
       <ProviderList providers={providers} listed={listed} visible={false} />
     </div>
@@ -152,52 +165,83 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
 
 // ── Parts drawn on every layout ───────────────────────────────────────────────────────────────────
 
-function Legend({ caption, note, flows, approximate }: { caption: ReactNode; note?: ReactNode; flows: boolean; approximate: boolean }) {
+function LegendItem({ children, mark }: { children: ReactNode; mark: ReactNode }) {
+  return (
+    <li className="flex items-center gap-1.5 whitespace-nowrap">
+      {mark}
+      {children}
+    </li>
+  );
+}
+
+const RingMark = ({ stroke, dash }: { stroke: string; dash?: string }) => (
+  <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
+    <circle cx="9" cy="9" r="6.5" fill="none" stroke={stroke} strokeWidth="1.25" strokeDasharray={dash} />
+    <circle cx="9" cy="9" r="3" fill="var(--color-ink)" />
+  </svg>
+);
+
+const FlowMark = ({ live }: { live: boolean }) => (
+  <svg width="26" height="6" aria-hidden="true" className="shrink-0">
+    {live ? (
+      <path d="M1 3H25" stroke="var(--color-magenta-bright)" strokeWidth="1.4" strokeDasharray="1 5" strokeLinecap="round" />
+    ) : (
+      <path d="M1 3H25" stroke="var(--a-fg-3)" strokeWidth="1.25" strokeDasharray="2 4" strokeLinecap="round" />
+    )}
+  </svg>
+);
+
+function Legend({
+  caption,
+  note,
+  recorded,
+  liveFlows,
+  stillFlows,
+  delivering,
+  atRisk,
+  approximate,
+}: {
+  caption: ReactNode;
+  note?: ReactNode;
+  recorded: boolean;
+  liveFlows: boolean;
+  stillFlows: boolean;
+  delivering: boolean;
+  atRisk: boolean;
+  approximate: boolean;
+}) {
   return (
     <div className="flex flex-wrap items-end gap-x-10 gap-y-3">
-      <div className="relative max-w-full px-3 py-2 font-mono text-label text-fg-3">
+      <div className="relative max-w-full shrink-0 px-3 py-2 font-mono text-label text-fg-3">
         <span aria-hidden="true" className="absolute top-0 left-0 size-2 border-t border-l border-fg-3" />
         <span aria-hidden="true" className="absolute top-0 right-0 size-2 border-t border-r border-fg-3" />
         <span aria-hidden="true" className="absolute bottom-0 left-0 size-2 border-b border-l border-fg-3" />
         <span aria-hidden="true" className="absolute right-0 bottom-0 size-2 border-r border-b border-fg-3" />
         <div className="break-code">{caption}</div>
       </div>
-      <ul className="flex flex-wrap items-center gap-x-5 gap-y-1 pb-2 text-caption text-fg-2">
-        <li className="flex items-center gap-1.5">
-          <Symbol kind="dc" className="text-fg" /> Data center
-        </li>
-        <li className="flex items-center gap-1.5">
-          <Symbol kind="local" className="text-fg" /> GPU or Mac at home
-        </li>
-        {approximate ? (
-          <li className="flex items-center gap-1.5">
-            <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="shrink-0">
-              <circle cx="9" cy="9" r="6" fill="none" stroke="var(--a-fg-3)" strokeWidth="1.25" strokeDasharray="2 2" />
-            </svg>
-            Approximate: only the hub is known
-          </li>
+      <ul aria-label="Legend" className="flex min-w-0 flex-1 basis-80 flex-wrap items-center gap-x-5 gap-y-1 pb-2 text-caption text-fg-2">
+        <LegendItem mark={<Symbol kind="dc" className="text-fg" />}>Data center</LegendItem>
+        <LegendItem mark={<Symbol kind="local" className="text-fg" />}>GPU or Mac at home</LegendItem>
+        {approximate ? <LegendItem mark={<RingMark stroke="var(--color-ink-3)" dash="2 2" />}>Approximate: only the hub is known</LegendItem> : null}
+        {delivering ? (
+          <LegendItem mark={<RingMark stroke={recorded ? 'var(--color-ink)' : 'var(--color-magenta-bright)'} />}>{recorded ? 'Delivering at the recorded time' : 'Delivering now'}</LegendItem>
         ) : null}
-        {flows ? (
-          <li className="flex items-center gap-2">
-            <svg width="26" height="6" aria-hidden="true" className="shrink-0">
-              <path d="M1 3H25" stroke="var(--color-magenta-bright)" strokeWidth="1.4" strokeDasharray="1 5" strokeLinecap="round" />
-            </svg>
-            Prints flowing into the index
-          </li>
-        ) : null}
+        {atRisk ? <LegendItem mark={<RingMark stroke="var(--color-ochre-mark)" />}>At risk</LegendItem> : null}
+        {liveFlows ? <LegendItem mark={<FlowMark live />}>Prints flowing into the index now</LegendItem> : null}
+        {stillFlows ? <LegendItem mark={<FlowMark live={false} />}>{recorded ? 'Prints, at the recorded time' : 'Prints of earlier periods'}</LegendItem> : null}
         {note ? <li className="text-fg-3">{note}</li> : null}
       </ul>
     </div>
   );
 }
 
-function ProviderMark({ p, x, y, reduced }: { p: MapProvider; x: number; y: number; reduced: boolean }) {
+function ProviderMark({ p, x, y, reduced, recorded }: { p: MapProvider; x: number; y: number; reduced: boolean; recorded: boolean }) {
   return (
     <g>
       {p.delivering ? (
         <>
-          <circle cx={x} cy={y} r={7.5} fill="none" stroke="var(--color-magenta-bright)" strokeWidth={1.25} />
-          {!reduced ? (
+          <circle cx={x} cy={y} r={7.5} fill="none" stroke={recorded ? 'var(--color-ink)' : 'var(--color-magenta-bright)'} strokeWidth={1.25} />
+          {!reduced && !recorded ? (
             <circle cx={x} cy={y} r={7.5} fill="none" stroke="var(--color-magenta-bright)" strokeWidth={1.25} className="motion-safe:animate-ping" style={{ transformBox: 'fill-box', transformOrigin: 'center', animationDelay: `${-((x * 7) % 24) / 10}s` }} />
           ) : null}
         </>
@@ -224,29 +268,43 @@ function Knockouts({ layout }: { layout: HeroLayout }) {
   );
 }
 
-function Flows({ layout, reduced }: { layout: HeroLayout; reduced: boolean }) {
+/**
+ * Flows from the providers into the board's rows, over a paper casing that knocks the land out. A live
+ * flow (docs/DESIGN.md §2.2.1) is magenta and moves; every other flow is a still fg-3 dash. Nothing is
+ * live on a recording.
+ */
+function Flows({ layout, reduced, recorded }: { layout: HeroLayout; reduced: boolean; recorded: boolean }) {
   return (
     <g fill="none" strokeLinecap="round" aria-hidden="true">
-      {layout.flows.map((f) => (
-        <g key={f.id}>
-          {/* a paper casing under the flow knocks the land dots out, so the flow reads on paper */}
-          <path d={f.d} stroke="var(--color-paper)" strokeWidth={4} />
-          <path d={f.d} stroke="var(--color-magenta-bright)" strokeWidth={1.35} strokeDasharray="1 5" className="motion-safe:animate-flow" />
-          {!reduced
-            ? [0, 0.5].map((off) => (
-                <circle key={off} r={2.4} fill="var(--color-magenta-bright)">
-                  <animateMotion dur="3.6s" repeatCount="indefinite" path={f.d} begin={`${-off * 3.6}s`} />
-                </circle>
-              ))
-            : null}
-        </g>
-      ))}
-      {layout.trunks.map((t) => (
-        <g key={`${t.row}${t.side}`}>
-          <path d={t.d} stroke="var(--color-paper)" strokeWidth={5.5} />
-          <path d={t.d} stroke="var(--color-magenta-bright)" strokeWidth={2.25} />
-        </g>
-      ))}
+      {layout.flows.map((f) => {
+        const live = f.live && !recorded;
+        return (
+          <g key={f.id}>
+            <path d={f.d} stroke="var(--color-paper)" strokeWidth={4} />
+            {live ? (
+              <path d={f.d} stroke="var(--color-magenta-bright)" strokeWidth={1.35} strokeDasharray="1 5" className="motion-safe:animate-flow" />
+            ) : (
+              <path d={f.d} stroke="var(--a-fg-3)" strokeWidth={1.25} strokeDasharray="2 4" />
+            )}
+            {live && !reduced
+              ? [0, 0.5].map((off) => (
+                  <circle key={off} r={2.4} fill="var(--color-magenta-bright)">
+                    <animateMotion dur="3.6s" repeatCount="indefinite" path={f.d} begin={`${-off * 3.6}s`} />
+                  </circle>
+                ))
+              : null}
+          </g>
+        );
+      })}
+      {layout.trunks.map((t) => {
+        const live = t.live && !recorded;
+        return (
+          <g key={`${t.row}${t.side}`}>
+            <path d={t.d} stroke="var(--color-paper)" strokeWidth={5.5} />
+            <path d={t.d} stroke={live ? 'var(--color-magenta-bright)' : 'var(--a-fg-3)'} strokeWidth={live ? 2.25 : 1.5} />
+          </g>
+        );
+      })}
     </g>
   );
 }
@@ -355,9 +413,17 @@ function withPorts(board: ReactNode, ports: readonly BoardPort[]): ReactNode {
   return board;
 }
 
+/** Off the map (tablet and phone) a `hero` board becomes the `compact` one, full column width. */
+function offMap(board: ReactNode): ReactNode {
+  if (isValidElement(board) && typeof board.type !== 'string' && (board.props as { variant?: unknown }).variant === 'hero') {
+    return cloneElement(board as ReactElement<{ variant?: string }>, { variant: 'compact' });
+  }
+  return board;
+}
+
 // ── Desktop: the map behind the headline column ───────────────────────────────────────────────────
 
-function DesktopLayer({ width, layout, providers }: { width: number; layout: HeroLayout; providers: readonly MapProvider[] }) {
+function DesktopLayer({ width, layout, providers, recorded }: { width: number; layout: HeroLayout; providers: readonly MapProvider[]; recorded: boolean }) {
   const reduced = useReducedMotion();
   const glows: Glow[] = useMemo(() => layout.symbols.map((s) => ({ x: s.x, y: s.y, r: 24 })), [layout]);
   return (
@@ -367,9 +433,9 @@ function DesktopLayer({ width, layout, providers }: { width: number; layout: Her
       <Graticule view={layout.view} avoid={layout.masks} lines={false} />
       <Regions layout={layout} />
       <Knockouts layout={layout} />
-      <Flows layout={layout} reduced={reduced} />
+      <Flows layout={layout} reduced={reduced} recorded={recorded} />
       {layout.symbols.map((s, i) => (
-        <ProviderMark key={s.id} p={providers[i]!} x={s.x} y={s.y} reduced={reduced} />
+        <ProviderMark key={s.id} p={providers[i]!} x={s.x} y={s.y} reduced={reduced} recorded={recorded} />
       ))}
       <Labels layout={layout} providers={providers} />
       <ScaleBar x={layout.scale.x} y={layout.scale.y} length={layout.scale.length} />
@@ -386,6 +452,7 @@ function TabletLayer({
   board,
   legend,
   column,
+  recorded,
 }: {
   width: number;
   providers: readonly MapProvider[];
@@ -393,6 +460,7 @@ function TabletLayer({
   board: ReactNode;
   legend: ReactNode;
   column: (inner: ReactNode, extra?: string) => ReactNode;
+  recorded: boolean;
 }) {
   const height = width >= 1024 ? 480 : 440;
   const reduced = useReducedMotion();
@@ -411,9 +479,9 @@ function TabletLayer({
             <DotLayer view={layout.view} pitch={7} glows={glows} masks={[]} />
             <Regions layout={layout} />
             <Knockouts layout={layout} />
-            <Flows layout={layout} reduced={reduced} />
+            <Flows layout={layout} reduced={reduced} recorded={recorded} />
             {layout.symbols.map((s, i) => (
-              <ProviderMark key={s.id} p={providers[i]!} x={s.x} y={s.y} reduced={reduced} />
+              <ProviderMark key={s.id} p={providers[i]!} x={s.x} y={s.y} reduced={reduced} recorded={recorded} />
             ))}
             <Labels layout={layout} providers={providers} />
           </svg>
@@ -432,42 +500,79 @@ function TabletLayer({
   );
 }
 
-// ── Phone: the hub map with numbered markers, the list, then the board ────────────────────────────
+// ── Phone: one inset map per hub, the numbered list, then the board ──────────────────────────────
 
-function PhoneLayer({ width, providers, board, legend }: { width: number; providers: readonly MapProvider[]; board: ReactNode; legend: ReactNode }) {
-  const mapW = Math.max(280, Math.min(350, width - 40));
-  const mapH = 240;
-  const { view, markers } = useMemo(() => phoneMarkers(providers, mapW, mapH), [providers, mapW]);
+function PhoneStatus({ p, recorded }: { p: MapProvider; recorded: boolean }) {
+  if (p.status === 'at-risk') return <StatusDot tone="caution" label="at risk" />;
+  if (p.delivering) return recorded ? <StatusDot tone="ink" label="delivering" title="delivering at the recorded time" /> : <StatusDot tone="live" label="delivering now" />;
+  if (isLive(p) && !recorded) return <StatusDot tone="live" hollow label="printed this hour" title="a print in the current index period" />;
+  return <StatusDot tone="muted" hollow label="idle" />;
+}
+
+/** One hub's inset: the land, the hub's name on a plate, numbered markers on plates (no names, no flows). */
+function HubInset({ inset, providers, recorded }: { inset: PhoneInset; providers: ReadonlyMap<string, MapProvider>; recorded: boolean }) {
+  const half = MARKER_PLATE / 2;
+  const nameWidth = textWidth(inset.name, REGION_STYLE) + 8;
+  return (
+    <svg
+      width={inset.width}
+      height={inset.height}
+      role="img"
+      aria-label={`${inset.name}: ${inset.markers.length === 1 ? 'provider' : 'providers'} ${inset.markers.map((m) => m.n).join(', ')} of the list below.`}
+      className="block"
+    >
+      <PhoneDots view={inset.view} pitch={5} />
+      <g aria-hidden="true">
+        <rect x={0} y={4} width={nameWidth} height={18} rx={2} fill="var(--color-paper)" />
+        <text x={4} y={17} className="font-sans" fontSize={11} fontWeight={600} letterSpacing="0.32em" fill="var(--color-ink-2)">
+          {inset.name.toUpperCase()}
+        </text>
+        {inset.markers.map((m) => {
+          const p = providers.get(m.id);
+          if (!p) return null;
+          const moved = Math.hypot(m.x - m.at[0], m.y - m.at[1]) > 4;
+          return (
+            <g key={m.id}>
+              {moved ? (
+                <>
+                  <line x1={m.at[0]} y1={m.at[1]} x2={m.x} y2={m.y} stroke="var(--color-ink-3)" strokeWidth={1} />
+                  <circle cx={m.at[0]} cy={m.at[1]} r={2} fill="var(--color-ink)" />
+                </>
+              ) : null}
+              <circle cx={m.x} cy={m.y} r={half + 5} fill="var(--color-paper)" />
+              {p.delivering ? <circle cx={m.x} cy={m.y} r={half + 3} fill="none" stroke={recorded ? 'var(--color-ink)' : 'var(--color-magenta-bright)'} strokeWidth={1.25} /> : null}
+              {p.status === 'at-risk' ? <circle cx={m.x} cy={m.y} r={half + 3} fill="none" stroke="var(--color-ochre-mark)" strokeWidth={1.5} /> : null}
+              {p.place.approximate && !p.delivering && p.status !== 'at-risk' ? <circle cx={m.x} cy={m.y} r={half + 3} fill="none" stroke="var(--color-ink-3)" strokeWidth={1.25} strokeDasharray="2 2" /> : null}
+              {p.kind === 'dc' ? (
+                <rect x={m.x - half} y={m.y - half} width={MARKER_PLATE} height={MARKER_PLATE} rx={2} fill="var(--color-ink)" />
+              ) : (
+                <circle cx={m.x} cy={m.y} r={half - 0.75} fill="var(--color-paper)" stroke="var(--color-ink)" strokeWidth={1.5} />
+              )}
+              <text x={m.x} y={m.y + 4} textAnchor="middle" className="font-mono" fontSize={11} fontWeight={600} fill={p.kind === 'dc' ? 'var(--color-paper)' : 'var(--color-ink)'}>
+                {m.n}
+              </text>
+            </g>
+          );
+        })}
+      </g>
+    </svg>
+  );
+}
+
+function PhoneLayer({ width, providers, board, legend, recorded }: { width: number; providers: readonly MapProvider[]; board: ReactNode; legend: ReactNode; recorded: boolean }) {
+  const mapW = Math.max(280, width - 40);
+  const insets = useMemo(() => phoneInsets(providers, mapW), [providers, mapW]);
+  const byId = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
   return (
     <div className="px-5">
       <figure className="mt-8">
-        <svg width={mapW} height={mapH} role="img" aria-label={`${heroSummary(providers, 0)} The numbers match the list below.`} className="block">
-          <PhoneDots view={view} pitch={5} />
-          {markers.map((m, i) => {
-            const p = providers[i]!;
-            const moved = Math.hypot(m.x - m.at[0], m.y - m.at[1]) > 4;
-            return (
-              <g key={m.id}>
-                {moved ? (
-                  <>
-                    <line x1={m.at[0]} y1={m.at[1]} x2={m.x} y2={m.y} stroke="var(--color-ink-3)" strokeWidth={1} />
-                    <circle cx={m.at[0]} cy={m.at[1]} r={2} fill="var(--color-ink)" />
-                  </>
-                ) : null}
-                {p.delivering ? <circle cx={m.x} cy={m.y} r={11} fill="none" stroke="var(--color-magenta-bright)" strokeWidth={1.25} /> : null}
-                {p.place.approximate ? <circle cx={m.x} cy={m.y} r={11} fill="none" stroke="var(--color-ink-3)" strokeWidth={1.25} strokeDasharray="2 2" /> : null}
-                {p.kind === 'dc' ? (
-                  <rect x={m.x - 8} y={m.y - 8} width={16} height={16} rx={2} fill="var(--color-ink)" />
-                ) : (
-                  <circle cx={m.x} cy={m.y} r={8} fill="var(--color-paper)" stroke="var(--color-ink)" strokeWidth={1.5} />
-                )}
-                <text x={m.x} y={m.y + 4} textAnchor="middle" className="font-mono" fontSize={11} fontWeight={600} fill={p.kind === 'dc' ? 'var(--color-paper)' : 'var(--color-ink)'}>
-                  {m.n}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
+        {insets.length > 0 ? (
+          <div className="grid gap-3" aria-label={`${heroSummary(providers, 0)} The numbers match the list below.`} role="group">
+            {insets.map((inset) => (
+              <HubInset key={inset.hub} inset={inset} providers={byId} recorded={recorded} />
+            ))}
+          </div>
+        ) : null}
         <figcaption className="mt-3">
           <ol aria-label="Providers on the map" className="divide-y divide-rule border-y border-rule">
             {providers.map((p, i) => (
@@ -486,13 +591,7 @@ function PhoneLayer({ width, providers, board, legend }: { width: number; provid
                     ))}
                   </span>
                 </span>
-                {p.status === 'at-risk' ? (
-                  <StatusDot tone="caution" label="at risk" />
-                ) : p.delivering ? (
-                  <StatusDot tone="live" label="delivering now" />
-                ) : (
-                  <StatusDot tone="muted" hollow label="idle" />
-                )}
+                <PhoneStatus p={p} recorded={recorded} />
               </li>
             ))}
           </ol>

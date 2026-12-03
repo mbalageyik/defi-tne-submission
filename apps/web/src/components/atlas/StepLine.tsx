@@ -45,6 +45,12 @@ export interface StepSegment {
   readonly fromY: number | null;
 }
 
+/** The centre of a label `w` px wide wanted at `x`, moved inside [lo, hi] so it never leaves the plot. */
+export function clampedCentre(x: number, w: number, lo: number, hi: number): number {
+  if (hi - lo <= w) return (lo + hi) / 2;
+  return Math.min(Math.max(x, lo + w / 2), hi - w / 2);
+}
+
 /** The held steps of a history: one per period with a value, joined vertically to the previous one unless a gap separates them. */
 export function stepSegments(points: readonly StepPoint[], x: (t: number) => number, y: (v: number) => number, periodEnd: (i: number) => number): StepSegment[] {
   const out: StepSegment[] = [];
@@ -82,8 +88,13 @@ export function StepLine({ points, unit, valueText, timeText, height, spark = fa
     const segs = stepSegments(sorted, x, y, (i) => x(sorted[i + 1]?.t ?? t1));
     const ticks = spark ? [] : niceTicks(domain[0], domain[1], 4).filter((v) => v >= domain[0] && v <= domain[1]);
     const tt = spark ? [] : timeTicks(t0, t1, width - pad.left - pad.right, 64);
-    const timeLabels = tt.map((t) => ({ t, text: hourTickText(t) }));
-    const keepTime = thinLabels(timeLabels.map((l) => ({ at: x(l.t), width: textWidth(l.text, TICK_STYLE) })), 8).map((i) => timeLabels[i]!);
+    // each label centred on its tick, but kept inside the plot (the first and last ticks sit at its edges)
+    const timeLabels = tt.map((t) => {
+      const text = hourTickText(t);
+      const w = textWidth(text, TICK_STYLE);
+      return { t, text, w, at: clampedCentre(x(t), w, 0, width - pad.right) };
+    });
+    const keepTime = thinLabels(timeLabels.map((l) => ({ at: l.at, width: l.w })), 8).map((i) => timeLabels[i]!);
     return { x, y, segs, ticks, keepTime, t1 };
   }, [width, sorted, ext, spark, H, pad.left, pad.right, pad.top, pad.bottom, fonts]);
 
@@ -111,7 +122,7 @@ export function StepLine({ points, unit, valueText, timeText, height, spark = fa
               </text>
             ))}
             {geo.keepTime.map((l) => (
-              <text key={l.t} x={geo.x(l.t)} y={H - 8} textAnchor="middle">
+              <text key={l.t} x={l.at} y={H - 8} textAnchor="middle">
                 {l.text}
               </text>
             ))}

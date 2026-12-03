@@ -1,13 +1,16 @@
 /**
- * Delivery Assurance Fund panels (docs/DESIGN.md §9.8): the connected account's shares with deposit and
- * the two-step exit (request an exit, wait for the cooldown, then withdraw or redeem inside the window;
- * ERC-4626, approving the fund first when needed), levies by source, and the cover log: every claim the
- * fund paid, by series and seller.
+ * Delivery Assurance Fund panels (docs/DESIGN.md §4.9): the connected account's share with the deposit
+ * form and the two-step exit (request an exit, wait for the cooldown, then withdraw or redeem inside the
+ * window; ERC-4626, approving the fund first when needed), drawn as a time rail with now marked and the
+ * closing station in caution as it nears; the cap per claim as a dimension under the fund's assets;
+ * levies by source; and the cover log: every claim the fund paid, by series and seller, with what the
+ * cap or the idle assets left uncovered in caution.
  */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { explorerUrl, formatDecimal } from '@tne/sdk';
+import { coverCap, explorerUrl, formatDecimal } from '@tne/sdk';
 import {
+  exitStations,
   exitStatus,
   exitText,
   planRequestExit,
@@ -22,20 +25,31 @@ import {
   type VaultView,
 } from '../../lib/assurance.js';
 import { useChainNow } from '../../lib/clock.js';
-import { allowanceText, countText, moneyText, noun, provenanceText, timeCell, timeText } from '../../lib/format.js';
+import { allowanceText, countText, durationText, moneyText, noun, timeCell, timeText } from '../../lib/format.js';
 import { parseDecimalInput } from '../../lib/input.js';
-import { nameOf } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { isSnapshotChain } from '../../lib/snapshot.js';
+import { cx, PANEL } from '../atlas/classes.js';
+import { ExternalMark } from '../atlas/icons.js';
+import { KeyText } from '../atlas/KeyDecoder.js';
+import { StatusDot } from '../atlas/StatusDot.js';
+import { TimeRail } from '../atlas/TimeRail.js';
 import { AmountInput } from '../AmountInput.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
 import { TxButton } from '../TxButton.js';
-import { Account, Missing } from '../Value.js';
+import { Missing } from '../Value.js';
+import { Kv } from '../desk/Kv.js';
+import { ProvenanceLine } from '../desk/ProvenanceLine.js';
+import { INK_LINK, Who } from '../desk/SliceTable.js';
 
 /** Shares in whole units with 2 decimals: "50,000.00 tneDAF". */
 export const sharesText = (shares: bigint, decimals: number, symbol: string): string => `${formatDecimal(shares, { decimals, dp: 2 })} ${symbol}`;
 
 const plain = (amount: bigint): string => moneyText(amount).replace(/^\$/, '').replace(/,/g, '');
+
+/** Allowances at or above 2^255 are a wallet's unlimited approval. */
+const UNLIMITED = 1n << 255n;
 
 /** The exit row of the account's figures: the phase in a few words. */
 export function exitSummary(status: ExitStatus): string {
@@ -51,6 +65,29 @@ export function exitSummary(status: ExitStatus): string {
     case 'closed':
       return `window closed ${status.closesAt !== null ? timeText(status.closesAt) : ''}`;
   }
+}
+
+/** "2 days", or as an adjective "2-day"; hours when not whole days. */
+const timeSpan = (seconds: bigint, adjective = false): string => {
+  const [n, unit] = seconds % 86_400n === 0n ? [seconds / 86_400n, 'day'] : seconds % 3_600n === 0n ? [seconds / 3_600n, 'hour'] : [seconds, 'second'];
+  return adjective ? `${n}-${unit}` : `${n} ${unit}${n === 1n ? '' : 's'}`;
+};
+
+/** The exit as a route through chain time: requested, window opens, window closes; now marked. */
+function ExitRail({ view, status, now, chainId }: { readonly view: VaultView; readonly status: ExitStatus; readonly now: bigint; readonly chainId: number }) {
+  const stations = exitStations(view.exitRules, status, now);
+  if (!stations) return null;
+  const recorded = isSnapshotChain(chainId);
+  return (
+    <TimeRail
+      variant="compact"
+      label={status.phase === 'none' ? 'An exit requested now' : 'Your exit'}
+      now={Number(now)}
+      timeText={(t) => timeCell(BigInt(Math.round(t)))}
+      nowText={`${recorded ? 'Recorded' : 'Now'} · ${timeCell(now)}`}
+      stations={stations.map((s) => ({ key: s.key, label: s.label, at: Number(s.at), caution: s.caution }))}
+    />
+  );
 }
 
 export function YourShare({ protocol, view, symbol }: { readonly protocol: DeployedProtocol; readonly view: VaultView; readonly symbol: string }) {
@@ -72,100 +109,125 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
   const pending = status !== undefined && (status.phase === 'cooldown' || status.phase === 'open');
   // Redeeming is offered where it can run: inside an open window with covered shares (or on a fund without exits).
   const redeemable = !status || status.phase === 'free' || (status.phase === 'open' && status.covered > 0n);
+  // Nothing to leave with: no shares and no exit pending.
+  const empty = a !== undefined && a.shares === 0n && !a.exit;
   return (
-    <div className="stack">
-      {a && status ? (
-        <dl className="kv">
-          <dt>Shares</dt>
-          <dd>{sharesText(a.shares, view.decimals, view.symbol)}</dd>
-          <dt>Worth now</dt>
-          <dd>
-            {moneyText(a.assets)} {symbol}
-          </dd>
-          {twoStep ? (
-            <>
-              <dt>Exit</dt>
-              <dd>{exitSummary(status)}</dd>
-              {a.exit ? (
+    <div className="flex min-w-0 flex-col gap-8">
+      <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-10 lg:grid-cols-12">
+        <div className="flex min-w-0 flex-col gap-6 lg:col-span-5">
+          {a && status ? (
+            <Kv
+              label="Your figures"
+              items={[
+                { label: 'Shares', value: sharesText(a.shares, view.decimals, view.symbol) },
+                { label: 'Worth now', value: `${moneyText(a.assets)} ${symbol}` },
+                twoStep ? { label: 'Exit', value: exitSummary(status) } : null,
+                twoStep && a.exit
+                  ? {
+                      label: 'Covered by the request',
+                      value: `${sharesText(status.covered, view.decimals, view.symbol)}${status.uncovered > 0n ? ` · ${sharesText(status.uncovered, view.decimals, view.symbol)} not covered` : ''}`,
+                    }
+                  : null,
+                { label: 'Withdrawable now', value: `${moneyText(a.maxWithdraw)} ${symbol}` },
+                { label: 'Wallet', value: `${moneyText(a.balance)} ${symbol}` },
+                {
+                  label: 'Allowance to the fund',
+                  value:
+                    a.allowance >= UNLIMITED ? (
+                      <span className="text-caution">
+                        <StatusDot tone="caution" label="unlimited approval" />
+                        <span className="block text-caption">you can revoke it in your wallet</span>
+                      </span>
+                    ) : (
+                      allowanceText(a.allowance)
+                    ),
+                },
+              ]}
+            />
+          ) : null}
+          <div className={cx(PANEL, 'flex min-w-0 flex-col gap-4 p-5 md:p-6')}>
+            <AmountInput
+              label={`Deposit · ${symbol}`}
+              value={depositText}
+              onChange={setDepositText}
+              unit={symbol}
+              error={dep.error}
+              placeholder="0.00"
+              onMax={a && a.balance > 0n ? () => setDepositText(plain(a.balance)) : undefined}
+              hint={mintPreview !== null ? `mints about ${sharesText(mintPreview, view.decimals, view.symbol)}` : 'mints shares at the current share price'}
+            />
+            <TxButton protocol={protocol} label={depPlan.plan && depPlan.plan.steps.length > 1 ? 'Approve and deposit' : 'Deposit'} plan={depPlan.plan} reason={dep.error ?? depPlan.reason} />
+            {pending ? <p className="text-caption text-fg-2">Shares you deposit now are not covered by your pending exit: they need a request of their own.</p> : null}
+          </div>
+        </div>
+        <div className="min-w-0 lg:col-span-7">
+          {empty ? (
+            <Empty label="Nothing deposited yet">
+              A deposit mints shares at the current share price. They bear the cover the fund pays and leave in two steps
+              {view.exitRules
+                ? `: request an exit, then withdraw in a ${timeSpan(view.exitRules.window, true)} window that opens ${timeSpan(view.exitRules.cooldown)} later.`
+                : '.'}
+            </Empty>
+          ) : (
+            <section aria-labelledby="exit-head" className={cx(PANEL, 'flex min-w-0 flex-col gap-5 p-5 md:p-6')}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h3 id="exit-head" className="type-display text-h3 text-fg">
+                  Exit and withdraw
+                </h3>
+                {view.exitRules ? (
+                  <span className="text-caption text-fg-3">
+                    cooldown {durationText(view.exitRules.cooldown)} · window {durationText(view.exitRules.window)}
+                  </span>
+                ) : null}
+              </div>
+              {twoStep && status ? (
                 <>
-                  <dt>Covered by the request</dt>
-                  <dd>
-                    {sharesText(status.covered, view.decimals, view.symbol)}
-                    {status.uncovered > 0n ? ` · ${sharesText(status.uncovered, view.decimals, view.symbol)} not covered` : ''}
-                  </dd>
+                  <ExitRail view={view} status={status} now={now} chainId={protocol.chainId} />
+                  <p className="max-w-prose text-ui text-fg" role="status">
+                    {exitText(status, view.exitRules, now)}
+                  </p>
+                  <TxButton
+                    protocol={protocol}
+                    variant="secondary"
+                    label={status.phase === 'none' || status.phase === 'closed' ? 'Request exit' : 'Request a new exit'}
+                    plan={request.plan}
+                    reason={request.reason}
+                    note={request.note}
+                  />
                 </>
               ) : null}
-            </>
-          ) : null}
-          <dt>Withdrawable now</dt>
-          <dd>
-            {moneyText(a.maxWithdraw)} {symbol}
-          </dd>
-          <dt>Wallet</dt>
-          <dd>
-            {moneyText(a.balance)} {symbol} · allowance to the fund {allowanceText(a.allowance)}
-          </dd>
-        </dl>
-      ) : null}
-      <div className="provide-forms">
-        <div className="ticket stack">
-          <AmountInput
-            label={`Deposit · ${symbol}`}
-            value={depositText}
-            onChange={setDepositText}
-            unit={symbol}
-            error={dep.error}
-            placeholder="0.00"
-            onMax={a && a.balance > 0n ? () => setDepositText(plain(a.balance)) : undefined}
-            hint={mintPreview !== null ? `mints about ${sharesText(mintPreview, view.decimals, view.symbol)}` : 'mints shares at the current share price'}
-          />
-          <TxButton protocol={protocol} label={depPlan.plan && depPlan.plan.steps.length > 1 ? 'Approve and deposit' : 'Deposit'} plan={depPlan.plan} reason={dep.error ?? depPlan.reason} />
-          {pending ? <p className="caption">Shares you deposit now are not covered by your pending exit: they need a request of their own.</p> : null}
-        </div>
-        <div className="ticket stack" aria-label="Exit and withdraw">
-          {twoStep && status ? (
-            <>
-              <p className="caption" role="status">
-                {exitText(status, view.exitRules, now)}
-              </p>
-              <TxButton
-                protocol={protocol}
-                variant={status.phase === 'none' || status.phase === 'closed' ? 'primary' : 'secondary'}
-                label={status.phase === 'none' || status.phase === 'closed' ? 'Request exit' : 'Request a new exit'}
-                plan={request.plan}
-                reason={request.reason}
-                note={request.note}
-              />
-            </>
-          ) : null}
-          <AmountInput
-            label={`Withdraw · ${symbol}`}
-            value={withdrawText}
-            onChange={setWithdrawText}
-            unit={symbol}
-            error={wd.error}
-            placeholder="0.00"
-            onMax={a && a.maxWithdraw > 0n ? () => setWithdrawText(plain(a.maxWithdraw)) : undefined}
-            hint={burnPreview !== null ? `burns about ${sharesText(burnPreview, view.decimals, view.symbol)}` : twoStep ? 'inside your exit window, up to the shares it covers' : 'burns shares at the current share price'}
-          />
-          <span className="row">
-            <TxButton protocol={protocol} variant="secondary" label="Withdraw" plan={wdPlan.plan} reason={wd.error ?? wdPlan.reason} />
-            {redeemable ? (
-              <TxButton
-                protocol={protocol}
-                variant="secondary"
-                small
-                label={status && status.uncovered > 0n ? 'Redeem covered shares' : 'Redeem all'}
-                plan={redeem.plan}
-                reason={redeem.reason}
-              />
-            ) : null}
-          </span>
+              <div className={cx('flex min-w-0 flex-col gap-4', twoStep && 'border-t border-rule pt-5')}>
+                <AmountInput
+                  label={`Withdraw · ${symbol}`}
+                  value={withdrawText}
+                  onChange={setWithdrawText}
+                  unit={symbol}
+                  error={wd.error}
+                  placeholder="0.00"
+                  onMax={a && a.maxWithdraw > 0n ? () => setWithdrawText(plain(a.maxWithdraw)) : undefined}
+                  hint={burnPreview !== null ? `burns about ${sharesText(burnPreview, view.decimals, view.symbol)}` : twoStep ? 'inside your exit window, up to the shares it covers' : 'burns shares at the current share price'}
+                />
+                <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-3">
+                  <TxButton protocol={protocol} variant="secondary" label="Withdraw" plan={wdPlan.plan} reason={wd.error ?? wdPlan.reason} />
+                  {redeemable ? (
+                    <TxButton
+                      protocol={protocol}
+                      variant="secondary"
+                      small
+                      label={status && status.uncovered > 0n ? 'Redeem covered shares' : 'Redeem all'}
+                      plan={redeem.plan}
+                      reason={redeem.reason}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            </section>
+          )}
         </div>
       </div>
-      <p className="caption">
-        Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it. Withdrawals are
-        limited to assets the fund holds idle
+      <p className="max-w-prose text-caption text-fg-2">
+        Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it. Withdrawals are limited to assets the
+        fund holds idle
         {view.exitRules
           ? `, and take two steps: request an exit, then withdraw in a ${timeSpan(view.exitRules.window, true)} window that opens ${timeSpan(view.exitRules.cooldown)} later. Shares keep bearing cover in the meantime, so nobody can leave between a delivery report and the settlement that draws on the fund.`
           : '.'}
@@ -174,11 +236,48 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
   );
 }
 
-/** "2 days", or as an adjective "2-day"; hours when not whole days. */
-const timeSpan = (seconds: bigint, adjective = false): string => {
-  const [n, unit] = seconds % 86_400n === 0n ? [seconds / 86_400n, 'day'] : seconds % 3_600n === 0n ? [seconds / 3_600n, 'hour'] : [seconds, 'second'];
-  return adjective ? `${n}-${unit}` : `${n} ${unit}${n === 1n ? '' : 's'}`;
-};
+/**
+ * The cap per claim as a dimension under the fund's assets: the share of the assets a claim may draw,
+ * bracketed, and the absolute cap as a tick when it is the smaller of the two.
+ */
+export function CapFigure({ view, symbol }: { readonly view: Pick<VaultView, 'totalAssets' | 'capAbsolute' | 'capBps'>; readonly symbol: string }) {
+  const share = coverCap(view.totalAssets, view.capAbsolute, view.capBps);
+  const byShare = (view.totalAssets * BigInt(view.capBps)) / 10_000n;
+  const absoluteSets = view.capAbsolute < byShare;
+  const pctOf = (v: bigint): number => (view.totalAssets === 0n ? 0 : Math.min(100, Number((v * 10_000n) / view.totalAssets) / 100));
+  const sharePct = pctOf(byShare);
+  const capPct = pctOf(share);
+  const pctText = `${(view.capBps / 100).toFixed(2)}%`;
+  return (
+    <figure className="m-0 min-w-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-caption text-fg-2">
+        <span>Fund assets</span>
+        <span className="font-medium tabular-nums text-fg">
+          {moneyText(view.totalAssets)} {symbol}
+        </span>
+      </div>
+      <div aria-hidden="true" className="relative mt-2 h-4 rounded-xs border border-edge bg-inset">
+        <div className="h-full rounded-l-xs bg-rule-2" style={{ width: `${sharePct}%` }} />
+        {absoluteSets ? <span className="absolute -inset-y-1 w-0.5 bg-fg" style={{ left: `${capPct}%` }} /> : null}
+      </div>
+      <div aria-hidden="true" className="mt-1.5 h-2 border-x border-b border-fg-2" style={{ width: `max(${sharePct}%, 1px)` }} />
+      <figcaption className="mt-2 text-caption text-fg-2">
+        {pctText} of the assets is <span className="font-medium tabular-nums text-fg">{moneyText(byShare)}</span>;{' '}
+        {absoluteSets ? (
+          <>
+            the absolute cap, <span className="font-medium tabular-nums text-fg">{moneyText(view.capAbsolute)}</span>, is smaller, so it sets the cap
+            (the tick).
+          </>
+        ) : (
+          <>
+            the absolute cap, <span className="font-medium tabular-nums text-fg">{moneyText(view.capAbsolute)}</span>, is larger, so the {pctText} share sets the
+            cap.
+          </>
+        )}
+      </figcaption>
+    </figure>
+  );
+}
 
 export function LevyTable({ protocol, view, symbol }: { readonly protocol: DeployedProtocol; readonly view: VaultView; readonly symbol: string }) {
   const columns: Column<LevySource>[] = [
@@ -194,7 +293,7 @@ export function LevyTable({ protocol, view, symbol }: { readonly protocol: Deplo
       rows={view.levies}
       rowKey={(l) => l.tag}
       empty={<Empty label="No levies yet">A share of every trade fee goes to the fund as a levy.</Empty>}
-      caption={provenanceText({ chainId: protocol.chainId, block: view.head.number, at: view.head.timestamp, n: [view.levyCount, noun(view.levyCount, 'levy', 'levies')] })}
+      caption={<ProvenanceLine chainId={protocol.chainId} block={view.head.number} at={view.head.timestamp} n={[view.levyCount, noun(view.levyCount, 'levy', 'levies')]} />}
     />
   );
 }
@@ -208,14 +307,16 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
       block: true,
       render: (c) =>
         c.seriesId !== undefined && c.seller ? (
-          <span>
-            <Link className="mono" to={`/series/${c.seriesId}`}>
-              {c.ticker ?? `#${c.seriesId}`}
-            </Link>{' '}
-            · <Account address={c.seller} name={nameOf(names, protocol.chainId, c.seller)} />
+          <span className="flex min-w-0 flex-col">
+            <Link className={INK_LINK} to={`/series/${c.seriesId}`}>
+              {c.ticker ? <KeyText text={c.ticker} /> : `#${c.seriesId}`}
+            </Link>
+            <span className="text-caption text-fg-2">
+              <Who address={c.seller} names={names} chainId={protocol.chainId} />
+            </span>
           </span>
         ) : (
-          <span className="mono" title={c.claimId}>
+          <span className="type-key" title={c.claimId}>
             {c.claimId.slice(0, 10)}…
           </span>
         ),
@@ -226,7 +327,14 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
       key: 'short',
       header: 'Not covered',
       align: 'right',
-      render: (c) => (c.shortfall > 0n ? <span className="tone-critical" title="above the cap or the idle assets">{moneyText(c.shortfall)}</span> : <Missing why="paid in full" />),
+      render: (c) =>
+        c.shortfall > 0n ? (
+          <span className="text-caution" title="above the cap or the idle assets">
+            {moneyText(c.shortfall)} short
+          </span>
+        ) : (
+          <Missing why="paid in full" />
+        ),
     },
     {
       key: 'tx',
@@ -235,11 +343,12 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
       render: (c) => {
         const href = explorerUrl(protocol.chainId, 'tx', c.transactionHash, protocol.explorer);
         return href ? (
-          <a className="addr" href={href} target="_blank" rel="noreferrer">
-            {c.transactionHash.slice(0, 10)}… ↗
+          <a className={cx(INK_LINK, 'type-key whitespace-nowrap')} href={href} target="_blank" rel="noreferrer" title={c.transactionHash}>
+            {c.transactionHash.slice(0, 10)}…
+            <ExternalMark className="ml-0.5 align-[-0.125em]" />
           </a>
         ) : (
-          <span className="addr" title={`${c.transactionHash} (no block explorer on this network)`}>
+          <span className="type-key" title={`${c.transactionHash} (no block explorer on this network)`}>
             {c.transactionHash.slice(0, 10)}…
           </span>
         );
@@ -253,7 +362,7 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
       rows={view.covers}
       rowKey={(c) => `${c.transactionHash}-${c.claimId}`}
       empty={<Empty label="No cover paid yet">Cover is paid when a seller delivers short and its collateral does not cover the imbalance.</Empty>}
-      caption={provenanceText({ chainId: protocol.chainId, block: view.head.number, at: view.head.timestamp, n: [view.covers.length, `${noun(view.covers.length, 'claim')} covered`] })}
+      caption={<ProvenanceLine chainId={protocol.chainId} block={view.head.number} at={view.head.timestamp} n={[view.covers.length, `${noun(view.covers.length, 'claim')} covered`]} />}
     />
   );
 }

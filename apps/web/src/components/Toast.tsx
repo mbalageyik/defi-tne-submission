@@ -1,9 +1,12 @@
 /**
- * Toasts (docs/DESIGN.md §5, §7): a polite live region at the bottom right (full width on phones); a
+ * Toasts (docs/DESIGN.md §3.2, §7): a polite live region at the bottom right (full width on phones); a
  * failed transaction is an alert, announced at once. Pending and failed toasts stay until replaced or
  * closed; confirmed and info toasts leave after 8 s.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { buttonClass, cx, PANEL } from './atlas/classes.js';
+import { ExternalMark } from './atlas/icons.js';
+import { StatusDot, type StatusTone } from './atlas/StatusDot.js';
 
 export type ToastKind = 'pending' | 'ok' | 'error' | 'info';
 
@@ -115,35 +118,41 @@ export function useToasts(): ToastApi {
   return api;
 }
 
+/** The dot of each kind: pending live (pulsing), confirmed up, failed down, a note muted. */
+const KIND_DOT: Readonly<Record<ToastKind, StatusTone>> = { pending: 'live', ok: 'up', error: 'down', info: 'muted' };
+
 export function ToastRegion({ toasts, onDismiss }: { readonly toasts: readonly ToastData[]; readonly onDismiss: (id: number) => void }) {
   return (
-    <div className="toasts" role="status" aria-live="polite">
+    <div className="pointer-events-none fixed inset-x-3 bottom-3 z-50 flex flex-col gap-2 md:inset-x-auto md:bottom-6 md:right-6 md:w-90" role="status" aria-live="polite">
       {toasts.map((t) => (
         // A failure interrupts (role alert); pending, confirmed and notes wait for a pause (the polite region).
-        <div key={t.id} className={`toast toast--${t.kind}`} role={t.kind === 'error' ? 'alert' : undefined}>
-          <div className="toast__head">
-            <span className="toast__title">{KIND_LABEL[t.kind]}</span>
-            <button type="button" className="toast__close" onClick={() => onDismiss(t.id)} aria-label="Close notification">
+        <div key={t.id} className={cx(PANEL, 'pointer-events-auto p-4 shadow-pop')} role={t.kind === 'error' ? 'alert' : undefined}>
+          <div className="flex items-center justify-between gap-3">
+            <StatusDot tone={KIND_DOT[t.kind]} pulse={t.kind === 'pending'} label={<span className="type-label">{KIND_LABEL[t.kind]}</span>} />
+            <button type="button" className={cx(buttonClass('ghost', 'sm'), '-my-1 -mr-2 px-2 text-fg-2')} onClick={() => onDismiss(t.id)} aria-label="Close notification">
               Close
             </button>
           </div>
-          <div className="toast__body">{t.title}</div>
-          {t.body ? <div className="toast__meta caption">{t.body}</div> : null}
+          <div className="mt-2 break-words text-ui text-fg">{t.title}</div>
+          {t.body ? <div className="mt-1 text-caption text-fg-2">{t.body}</div> : null}
           {t.hash ? (
-            <div className="toast__meta caption">
+            <div className="mt-1 text-caption text-fg-2">
               {t.href ? (
-                <a href={t.href} target="_blank" rel="noreferrer">
-                  {shortHash(t.hash)} ↗
+                <a href={t.href} target="_blank" rel="noreferrer" className="text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+                  <span className="font-mono">{shortHash(t.hash)}</span>
+                  <ExternalMark className="ml-1 align-[-0.125em]" />
                 </a>
               ) : (
-                <span title={t.hash}>tx {shortHash(t.hash)}</span>
+                <span title={t.hash}>
+                  tx <span className="font-mono">{shortHash(t.hash)}</span>
+                </span>
               )}
             </div>
           ) : null}
           {t.detail && t.detail !== t.title ? (
-            <details>
-              <summary>Details</summary>
-              {t.detail}
+            <details className="mt-2 text-caption text-fg-2">
+              <summary className="cursor-pointer text-fg">Details</summary>
+              <div className="mt-1 max-h-40 overflow-y-auto break-code font-mono">{t.detail}</div>
             </details>
           ) : null}
         </div>

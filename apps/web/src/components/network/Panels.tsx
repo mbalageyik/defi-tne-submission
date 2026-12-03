@@ -1,7 +1,8 @@
 /**
- * Network panels (docs/DESIGN.md §9.9): contracts with explorer links and whether each has code, the
- * T&E Compute L1 as its genesis defines it with an add-network button, the ICM link, and the local
- * devnet's chain-time controls through the keeper's dev server.
+ * Network panels (docs/DESIGN.md §4.5): the deployment's contracts with what each does, its address (copy,
+ * explorer) and whether code is there now; the T&E Compute L1 as its genesis defines it, with its
+ * precompiles and an add-network button; the ICM link; and the local devnet's chain-time controls through
+ * the keeper's dev server.
  */
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -14,39 +15,26 @@ import { countText, durationText, moneyText, timeText } from '../../lib/format.j
 import { contractRows, L1_FACTS, PRECOMPILES, type ContractRow, type IcmView, type NetworkLive, type Precompile } from '../../lib/networkInfo.js';
 import { useKeeperStatus, useKeeperTime } from '../../lib/pageQueries.js';
 import { useKeeperService } from '../../lib/services.js';
+import { buttonClass } from '../atlas/classes.js';
+import { StatusDot } from '../atlas/StatusDot.js';
 import { ServiceNotice } from '../ServiceNotice.js';
-import { CopyButton } from '../CopyButton.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
-import { StatusChip } from '../StatusChip.js';
 import { useToasts } from '../Toast.js';
 import { AddNetworkButton } from '../Wallet.js';
 import { Missing } from '../Value.js';
+import { AddressValue, Code, Kv } from './Kv.js';
 
 export function ContractsTable({ deployment, explorer, live }: { readonly deployment: Deployment; readonly explorer: string | null; readonly live: NetworkLive | undefined }) {
   const rows = contractRows(deployment, explorer);
   const columns: Column<ContractRow>[] = [
-    { key: 'name', header: 'Contract', mono: true, nowrap: true, primary: true, render: (r) => r.name },
-    { key: 'role', header: 'What it does', block: true, render: (r) => <span className="mut">{r.role}</span> },
+    { key: 'name', header: 'Contract', nowrap: true, primary: true, render: (r) => <span className="type-key text-fg">{r.name}</span> },
+    { key: 'role', header: 'What it does', block: true, render: (r) => <span className="text-fg-2">{r.role}</span> },
     {
       key: 'address',
       header: 'Address',
-      mono: true,
       block: true,
-      render: (r) => (
-        <span className="row net-address">
-          {r.href ? (
-            <a className="addr" href={r.href} target="_blank" rel="noreferrer" title={r.address}>
-              {r.address} ↗
-            </a>
-          ) : (
-            <span className="addr" title={`${r.address} (no block explorer on this network)`}>
-              {r.address}
-            </span>
-          )}
-          <CopyButton text={r.address} what={`${r.name} address`} />
-        </span>
-      ),
+      render: (r) => <AddressValue value={r.address} what={`${r.name} address`} href={r.href} />,
     },
     {
       key: 'code',
@@ -54,7 +42,11 @@ export function ContractsTable({ deployment, explorer, live }: { readonly deploy
       render: (r) => {
         const has = live?.code[r.name];
         if (has === undefined) return <Missing why="reading the chain" />;
-        return has ? <StatusChip tone="ok" label="Deployed" /> : <StatusChip tone="critical" label="No code" title="nothing at this address: a stale deployments file or another chain" />;
+        return has ? (
+          <StatusDot tone="ink" label="Deployed" title="the address holds contract code on this chain" />
+        ) : (
+          <StatusDot tone="down" label="No code" title="nothing at this address: a stale deployments file or another chain" />
+        );
       },
     },
   ];
@@ -74,49 +66,44 @@ export { AddNetworkButton };
 export function L1Panel({ chain }: { readonly chain: Chain }) {
   const f = L1_FACTS.feeConfig;
   const columns: Column<Precompile>[] = [
-    { key: 'name', header: 'Precompile', primary: true, render: (p) => p.name },
-    { key: 'address', header: 'Address', mono: true, block: true, render: (p) => <span className="addr">{p.address}</span> },
-    { key: 'what', header: 'Why it is on', block: true, render: (p) => <span className="mut">{p.what}</span> },
-    { key: 'key', header: 'Genesis key', mono: true, hidePhone: true, render: (p) => p.configKey },
+    { key: 'name', header: 'Precompile', primary: true, render: (p) => <span className="font-medium text-fg">{p.name}</span> },
+    { key: 'address', header: 'Address', block: true, render: (p) => <Code>{p.address}</Code> },
+    { key: 'what', header: 'Why it is on', block: true, render: (p) => <span className="text-fg-2">{p.what}</span> },
+    { key: 'key', header: 'Genesis key', hidePhone: true, render: (p) => <Code className="text-fg-2">{p.configKey}</Code> },
   ];
   return (
-    <div className="stack">
-      <div className="split">
-        <dl className="kv kv--wrap">
-          <dt>Chain id</dt>
-          <dd className="num">{L1_FACTS.chainId}</dd>
-          <dt>VM</dt>
-          <dd>{L1_FACTS.vm}</dd>
-          <dt>Gas token</dt>
-          <dd>{L1_FACTS.gasToken} · gas only, allocated by the native minter</dd>
-          <dt>Validators</dt>
-          <dd>{L1_FACTS.validators}</dd>
-          <dt>Admin</dt>
-          <dd className="addr">{L1_FACTS.admin}</dd>
-          <dt>RPC</dt>
-          <dd className="addr">{chain.rpcUrls.default.http[0] ?? '—'}</dd>
-        </dl>
-        <dl className="kv kv--wrap">
-          <dt>Block gas limit</dt>
-          <dd className="num">{countText(f.gasLimit)}</dd>
-          <dt>Target block rate</dt>
-          <dd>{f.targetBlockRate} s</dd>
-          <dt>Min base fee</dt>
-          <dd className="num">{countText(f.minBaseFee)} wei</dd>
-          <dt>Target gas</dt>
-          <dd className="num">{countText(f.targetGas)} per 10 s</dd>
-          <dt>Warp quorum</dt>
-          <dd>
-            {L1_FACTS.warp.quorumNumerator}% of validator weight{L1_FACTS.warp.requirePrimaryNetworkSigners ? ' · Primary Network signers required' : ''}
-          </dd>
-          <dt>Allowlisted senders</dt>
-          <dd className="num">{L1_FACTS.txAllowListEnabled} at genesis</dd>
-        </dl>
+    <div className="flex min-w-0 flex-col gap-10">
+      <div className="grid min-w-0 grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-2">
+        <Kv
+          label="The L1"
+          rows={[
+            { term: 'Chain id', value: <span className="tabular-nums">{L1_FACTS.chainId}</span> },
+            { term: 'VM', value: <Code>{L1_FACTS.vm}</Code> },
+            { term: 'Gas token', value: `${L1_FACTS.gasToken} · gas only, allocated by the native minter` },
+            { term: 'Validators', value: L1_FACTS.validators },
+            { term: 'Admin', value: <Code>{L1_FACTS.admin}</Code> },
+            { term: 'RPC', value: <Code>{chain.rpcUrls.default.http[0] ?? '—'}</Code> },
+          ]}
+        />
+        <Kv
+          label="Fee market and Warp"
+          rows={[
+            { term: 'Block gas limit', value: <span className="tabular-nums">{countText(f.gasLimit)}</span> },
+            { term: 'Target block rate', value: `${f.targetBlockRate} s` },
+            { term: 'Min base fee', value: <span className="tabular-nums">{countText(f.minBaseFee)} wei</span> },
+            { term: 'Target gas', value: <span className="tabular-nums">{countText(f.targetGas)} per 10 s</span> },
+            {
+              term: 'Warp quorum',
+              value: `${L1_FACTS.warp.quorumNumerator}% of validator weight${L1_FACTS.warp.requirePrimaryNetworkSigners ? ' · Primary Network signers required' : ''}`,
+            },
+            { term: 'Allowlisted senders', value: <span className="tabular-nums">{L1_FACTS.txAllowListEnabled} at genesis</span> },
+          ]}
+        />
       </div>
       <DataTable label="Precompiles" columns={columns} rows={PRECOMPILES} rowKey={(p) => p.address} caption="enabled in the L1 genesis (l1/genesis.local.json) at the fixed subnet-evm addresses" />
-      <div className="row">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <AddNetworkButton chain={chain} />
-        <span className="caption">adds the L1 with this build's RPC URL (wallet_addEthereumChain)</span>
+        <span className="text-caption text-fg-3">adds the L1 with this build's RPC URL (wallet_addEthereumChain)</span>
       </div>
     </div>
   );
@@ -128,61 +115,82 @@ export function IcmPanel({ icm, mode }: { readonly icm: IcmView | null; readonly
   if (!icm) {
     return (
       <Empty label="Single chain: no ICM">
-        {mode === 'single'
-          ? 'This deployment runs every contract on one chain. In l1 mode the market runs on the T&E Compute L1 and ICM carries published index points to an IndexMirror on C-Chain and moves USDC between a SettlementTokenHome on C-Chain and its remote on the L1.'
-          : 'The deployment for this network lists no ICM messenger.'}
+        {mode === 'single' ? (
+          <>
+            This deployment runs every contract on one chain. In <Code>l1</Code> mode the market runs on the T&amp;E Compute L1 and ICM carries published index points to an
+            IndexMirror on C-Chain and moves USDC between a SettlementTokenHome on C-Chain and its remote on the L1.
+          </>
+        ) : (
+          'The deployment for this network lists no ICM messenger.'
+        )}
       </Empty>
     );
   }
   return (
-    <div className="stack">
-      <dl className="kv kv--wrap">
-        <dt>Messenger</dt>
-        <dd className="addr">
-          {icm.messenger} {icm.messengerHasCode ? null : <StatusChip tone="critical" label="No code" />}
-        </dd>
-        <dt>This blockchain ID</dt>
-        <dd className="mono" title={icm.blockchainID}>
-          {hex(icm.blockchainID)}
-        </dd>
-        <dt>Peer chain</dt>
-        <dd>{icm.peerChainId ?? <Missing why="no peer chain in the deployment" />}</dd>
-        {icm.broadcaster ? (
-          <>
-            <dt>IndexBroadcaster</dt>
-            <dd>
-              <span className="addr">{icm.broadcaster.address}</span> → mirror <span className="addr">{icm.broadcaster.mirror}</span> on{' '}
-              <span className="mono">{hex(icm.broadcaster.destinationBlockchainID)}</span> · epoch {String(icm.broadcaster.destinationEpoch)}
-            </dd>
-          </>
-        ) : null}
-        {icm.mirror ? (
-          <>
-            <dt>IndexMirror</dt>
-            <dd>
-              <span className="addr">{icm.mirror.address}</span> from broadcaster <span className="addr">{icm.mirror.broadcaster}</span> · {countText(icm.mirror.keys)} keys
-              mirrored
-            </dd>
-          </>
-        ) : null}
-        {icm.home ? (
-          <>
-            <dt>SettlementTokenHome</dt>
-            <dd>
-              <span className="addr">{icm.home.address}</span> · {moneyText(icm.home.locked)} locked for the remote <span className="addr">{icm.home.remote}</span>
-            </dd>
-          </>
-        ) : null}
-        {icm.remote ? (
-          <>
-            <dt>SettlementTokenRemote</dt>
-            <dd>
-              <span className="addr">{icm.remote.address}</span> · {moneyText(icm.remote.totalSupply)} minted against the home <span className="addr">{icm.remote.home}</span>
-            </dd>
-          </>
-        ) : null}
-      </dl>
-    </div>
+    <Kv
+      label="ICM link"
+      rows={[
+        {
+          term: 'Messenger',
+          value: (
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <Code>{icm.messenger}</Code>
+              {icm.messengerHasCode ? null : <StatusDot tone="down" label="No code" />}
+            </span>
+          ),
+        },
+        {
+          term: 'This blockchain ID',
+          value: (
+            <Code title={icm.blockchainID}>
+              {hex(icm.blockchainID)}
+            </Code>
+          ),
+        },
+        { term: 'Peer chain', value: icm.peerChainId ?? <Missing why="no peer chain in the deployment" /> },
+        icm.broadcaster
+          ? {
+              term: 'IndexBroadcaster',
+              value: (
+                <span>
+                  <Code>{icm.broadcaster.address}</Code> to the mirror <Code>{icm.broadcaster.mirror}</Code> on <Code title={icm.broadcaster.destinationBlockchainID}>{hex(icm.broadcaster.destinationBlockchainID)}</Code> · epoch{' '}
+                  {String(icm.broadcaster.destinationEpoch)}
+                </span>
+              ),
+            }
+          : null,
+        icm.mirror
+          ? {
+              term: 'IndexMirror',
+              value: (
+                <span>
+                  <Code>{icm.mirror.address}</Code> from the broadcaster <Code>{icm.mirror.broadcaster}</Code> · {countText(icm.mirror.keys)} keys mirrored
+                </span>
+              ),
+            }
+          : null,
+        icm.home
+          ? {
+              term: 'SettlementTokenHome',
+              value: (
+                <span>
+                  <Code>{icm.home.address}</Code> · {moneyText(icm.home.locked)} locked for the remote <Code>{icm.home.remote}</Code>
+                </span>
+              ),
+            }
+          : null,
+        icm.remote
+          ? {
+              term: 'SettlementTokenRemote',
+              value: (
+                <span>
+                  <Code>{icm.remote.address}</Code> · {moneyText(icm.remote.totalSupply)} minted against the home <Code>{icm.remote.home}</Code>
+                </span>
+              ),
+            }
+          : null,
+      ]}
+    />
   );
 }
 
@@ -226,48 +234,61 @@ export function DevnetPanel({ chainId }: { readonly chainId: number }) {
   const t = time.data;
   const s = status.data;
   return (
-    <div className="stack">
-      <div className="row" role="group" aria-label="Fast-forward chain time">
-        {FORWARD.map((f) => (
-          <button
-            key={f.seconds}
-            type="button"
-            className="btn"
-            disabled={busy !== null}
-            aria-busy={busy === f.seconds || undefined}
-            aria-label={`Move chain time ${f.label.slice(1)} forward`}
-            onClick={() => void go(f.seconds, f.label)}
-          >
-            {busy === f.seconds ? `${f.label}…` : f.label}
-          </button>
-        ))}
-        <span className="caption">mines a block at the new time; the keeper then lists, publishes and settles what fell due</span>
+    <div className="flex min-w-0 flex-col gap-8">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div role="group" aria-label="Fast-forward chain time" className="flex flex-wrap gap-2">
+          {FORWARD.map((f) => (
+            <button
+              key={f.seconds}
+              type="button"
+              className={buttonClass('secondary', 'md')}
+              disabled={busy !== null}
+              aria-busy={busy === f.seconds || undefined}
+              aria-label={`Move chain time ${f.label.slice(1)} forward`}
+              onClick={() => void go(f.seconds, f.label)}
+            >
+              {busy === f.seconds ? `${f.label}…` : f.label}
+            </button>
+          ))}
+        </div>
+        <span className="max-w-prose text-caption text-fg-3">mines a block at the new time; the keeper then lists, publishes and settles what fell due</span>
       </div>
-      <div className="split">
-        <dl className="kv kv--wrap">
-          <dt>Chain time</dt>
-          <dd>{t ? timeText(t.now) : <Missing why="reading the keeper" />}</dd>
-          <dt>Ahead of wall clock</dt>
-          <dd>{t ? durationText(BigInt(Math.max(0, t.aheadOfWallClockSeconds))) : <Missing why="reading the keeper" />}</dd>
-          <dt>Chains moved</dt>
-          <dd>{t ? t.chains.map((c) => `${c.chainId} at ${timeText(c.timestamp)}`).join(' · ') : <Missing why="reading the keeper" />}</dd>
-        </dl>
-        <dl className="kv kv--wrap">
-          <dt>Keeper</dt>
-          <dd>{s ? `${countText(s.ticks)} ticks · ${s.running ? 'ticking now' : 'idle between ticks'}` : <Missing why="reading the keeper" />}</dd>
-          <dt>Done so far</dt>
-          <dd>
-            {s
-              ? `${countText(s.totals.listed)} listed · ${countText(s.totals.published)} published · ${countText(s.totals.settled)} settled · ${countText(s.totals.broadcasts)} broadcasts`
-              : '—'}
-          </dd>
-          <dt>Errors</dt>
-          <dd className={s && s.totals.errors > 0 ? 'tone-critical' : undefined}>{s ? countText(s.totals.errors) : '—'}</dd>
-          <dt>Last tick</dt>
-          <dd>{s?.lastTick ? `${timeText(s.lastTick.chainTime)} · ${countText(s.lastTick.durationMs)} ms` : <Missing why="no tick yet" />}</dd>
-          <dt>Listing · settling</dt>
-          <dd>{s ? `${s.listing} · via ${s.settleVia}` : '—'}</dd>
-        </dl>
+      <div className="grid min-w-0 grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-2">
+        <Kv
+          label="Chain time"
+          rows={[
+            { term: 'Chain time', value: t ? timeText(t.now) : <Missing why="reading the keeper" /> },
+            { term: 'Ahead of wall clock', value: t ? durationText(BigInt(Math.max(0, t.aheadOfWallClockSeconds))) : <Missing why="reading the keeper" /> },
+            { term: 'Chains moved', value: t ? t.chains.map((c) => `${c.chainId} at ${timeText(c.timestamp)}`).join(' · ') : <Missing why="reading the keeper" /> },
+          ]}
+        />
+        <Kv
+          label="Keeper"
+          rows={[
+            {
+              term: 'Keeper',
+              value: s ? (
+                <span className="flex flex-wrap items-center gap-x-3">
+                  <StatusDot tone="ink" hollow={!s.running} label={s.running ? 'ticking now' : 'idle between ticks'} />
+                  <span>{countText(s.ticks)} ticks</span>
+                </span>
+              ) : (
+                <Missing why="reading the keeper" />
+              ),
+            },
+            {
+              term: 'Done so far',
+              value: s ? (
+                `${countText(s.totals.listed)} listed · ${countText(s.totals.published)} published · ${countText(s.totals.settled)} settled · ${countText(s.totals.broadcasts)} broadcasts`
+              ) : (
+                <Missing why="reading the keeper" />
+              ),
+            },
+            { term: 'Errors', value: s ? <span className={s.totals.errors > 0 ? 'text-down' : undefined}>{countText(s.totals.errors)}</span> : <Missing why="reading the keeper" /> },
+            { term: 'Last tick', value: s?.lastTick ? `${timeText(s.lastTick.chainTime)} · ${countText(s.lastTick.durationMs)} ms` : <Missing why="no tick yet" /> },
+            { term: 'Listing · settling', value: s ? `${s.listing} · via ${s.settleVia}` : <Missing why="reading the keeper" /> },
+          ]}
+        />
       </div>
     </div>
   );

@@ -252,6 +252,8 @@ export interface SeriesRow {
   readonly bestBid: bigint | null;
   readonly bestAsk: bigint | null;
   readonly lastPrint: { readonly price: bigint; readonly blockNumber: bigint } | null;
+  /** The trade before the last one, for the change of the last print; null with fewer than two trades. */
+  readonly previousPrint?: { readonly price: bigint } | null | undefined;
   readonly volumeLots: bigint;
   readonly volumeNotional: bigint;
   readonly trades: number;
@@ -306,10 +308,10 @@ export async function loadMarket(
     }),
   );
 
-  const stats = new Map<bigint, { lots: bigint; notional: bigint; trades: number; last: TradeEvent | undefined }>();
+  const stats = new Map<bigint, { lots: bigint; notional: bigint; trades: number; last: TradeEvent | undefined; previous: TradeEvent | undefined }>();
   for (const tr of trades) {
-    const s = stats.get(tr.seriesId) ?? { lots: 0n, notional: 0n, trades: 0, last: undefined };
-    stats.set(tr.seriesId, { lots: s.lots + tr.lots, notional: s.notional + tr.notional, trades: s.trades + 1, last: tr });
+    const s = stats.get(tr.seriesId) ?? { lots: 0n, notional: 0n, trades: 0, last: undefined, previous: undefined };
+    stats.set(tr.seriesId, { lots: s.lots + tr.lots, notional: s.notional + tr.notional, trades: s.trades + 1, last: tr, previous: s.last });
   }
 
   const rows = await Promise.all(
@@ -345,6 +347,7 @@ export async function loadMarket(
         bestBid,
         bestAsk,
         lastPrint: st?.last ? { price: st.last.price, blockNumber: st.last.blockNumber } : null,
+        previousPrint: st?.previous ? { price: st.previous.price } : null,
         volumeLots: st?.lots ?? 0n,
         volumeNotional: st?.notional ?? 0n,
         trades: st?.trades ?? 0,
@@ -509,9 +512,13 @@ export interface ProviderRecord {
   readonly region: number;
   readonly dataClass: number;
   readonly registeredAt: bigint;
+  /** The metadata's hardware text ("H100 cluster, Frankfurt"), where the map reads the city from. */
+  readonly hardware?: string | undefined;
+  /** The metadata's model ids. */
+  readonly models?: readonly string[] | undefined;
 }
 
-/** Every registered provider with its decoded metadata name. */
+/** Every registered provider with its decoded metadata name (and hardware and models, when the metadata has them). */
 export async function loadProviders(client: PublicClient, protocol: DeployedProtocol): Promise<ProviderRecord[]> {
   const registry = protocol.addresses.registry;
   const count = await client.readContract({ address: registry, abi: providerRegistryAbi, functionName: 'providerCount' });
@@ -523,9 +530,12 @@ export async function loadProviders(client: PublicClient, protocol: DeployedProt
   return Promise.all(
     addresses.map(async (address) => {
       const p = await client.readContract({ address: registry, abi: providerRegistryAbi, functionName: 'getProvider', args: [address] });
+      const meta = decodeProviderMetadata(p.metadataURI);
       return {
         address,
-        name: decodeProviderMetadata(p.metadataURI)?.name,
+        name: meta?.name,
+        ...(meta?.hardware ? { hardware: meta.hardware } : {}),
+        ...(meta?.models ? { models: meta.models } : {}),
         kind: Number(p.kind),
         status: Number(p.status),
         track: Number(p.track),

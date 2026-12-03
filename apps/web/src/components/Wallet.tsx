@@ -16,6 +16,8 @@ import { useSelectedChainId } from '../lib/network.js';
 import { addChainToWallet, injectedWallet } from '../lib/walletChain.js';
 import { useProtocol } from '../lib/protocol.js';
 import { isSnapshotChain } from '../lib/snapshot.js';
+import { buttonClass } from './atlas/classes.js';
+import { LinkArrow } from './atlas/icons.js';
 import { useToasts } from './Toast.js';
 
 /** Avalanche Fuji's public faucet: test AVAX to pay gas. */
@@ -71,14 +73,14 @@ export function WalletButtons({ onConnected }: { readonly onConnected?: () => vo
   const { wallets, connect } = useBrowserWallets();
   if (wallets.length === 0) {
     return (
-      <span className="reason">
+      <span className="text-caption text-fg-2">
         No browser wallet found: install{' '}
-        <a href={CORE_WALLET_URL} target="_blank" rel="noreferrer">
-          Core ↗
+        <a href={CORE_WALLET_URL} target="_blank" rel="noreferrer" className="text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+          <LinkArrow external>Core</LinkArrow>
         </a>{' '}
         or{' '}
-        <a href={METAMASK_URL} target="_blank" rel="noreferrer">
-          MetaMask ↗
+        <a href={METAMASK_URL} target="_blank" rel="noreferrer" className="text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+          <LinkArrow external>MetaMask</LinkArrow>
         </a>
         , then reload.
       </span>
@@ -90,7 +92,7 @@ export function WalletButtons({ onConnected }: { readonly onConnected?: () => vo
         <button
           key={connector.uid}
           type="button"
-          className="btn btn--small btn--primary"
+          className={buttonClass('ink', 'sm')}
           onClick={() => void connect(connector).then((ok) => (ok ? onConnected?.() : undefined))}
         >
           Connect {label}
@@ -101,17 +103,17 @@ export function WalletButtons({ onConnected }: { readonly onConnected?: () => vo
 }
 
 /** Asks the browser wallet to add `chain` (wallet_addEthereumChain); says why when it cannot. */
-export function AddNetworkButton({ chain, className = 'btn btn--small', role }: { readonly chain: Chain; readonly className?: string; readonly role?: string }) {
+export function AddNetworkButton({ chain, className = buttonClass('secondary', 'sm'), role }: { readonly chain: Chain; readonly className?: string; readonly role?: string }) {
   const toasts = useToasts();
   const [busy, setBusy] = useState(false);
   const wallet = injectedWallet();
   if (!wallet) {
     return (
-      <span className="row">
+      <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
         <button type="button" className={className} role={role} disabled>
           Add {chain.name} to wallet
         </button>
-        <span className="reason">No browser wallet found</span>
+        <span className="text-caption text-fg-3">No browser wallet found</span>
       </span>
     );
   }
@@ -141,10 +143,10 @@ export function AddNetworkButton({ chain, className = 'btn btn--small', role }: 
 export function TestFunds({ chainId }: { readonly chainId: number }) {
   if (chainId !== FUJI_CHAIN_ID) return null;
   return (
-    <span className="reason">
+    <span className="text-caption text-fg-2">
       Gas: test AVAX from the{' '}
-      <a href={FUJI_AVAX_FAUCET} target="_blank" rel="noreferrer">
-        Fuji faucet ↗
+      <a href={FUJI_AVAX_FAUCET} target="_blank" rel="noreferrer" className="text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+        <LinkArrow external>Fuji faucet</LinkArrow>
       </a>
       . Test {networkInfo(chainId).tokenSymbol}: the Faucet button in the header, once connected.
     </span>
@@ -169,7 +171,7 @@ export function SwitchNetworkButton() {
   return (
     <button
       type="button"
-      className="btn btn--primary"
+      className={buttonClass('ink', 'sm')}
       disabled={isPending}
       title={`Your wallet is on chain ${walletChainId}; this app reads ${networkInfo(chainId).name}`}
       onClick={() =>

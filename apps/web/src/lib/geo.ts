@@ -280,6 +280,23 @@ export function polylineHitsRect(line: readonly Pt[], r: Rect, pad = 0): boolean
   return false;
 }
 
+const cross = (o: Pt, a: Pt, b: Pt): number => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+/** True when the segments a-b and c-d cross (touching at a shared end point does not count). */
+export function segmentsCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
+  const d1 = cross(c, d, a);
+  const d2 = cross(c, d, b);
+  const d3 = cross(a, b, c);
+  const d4 = cross(a, b, d);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+/** True when the segment a-b crosses the polyline. */
+export function segmentCrossesLine(a: Pt, b: Pt, line: readonly Pt[]): boolean {
+  for (let i = 1; i < line.length; i++) if (segmentsCross(a, b, line[i - 1]!, line[i]!)) return true;
+  return false;
+}
+
 // ── Symbols that would overlap are spread apart ───────────────────────────────────────────────────
 
 /**
@@ -370,8 +387,12 @@ export interface LabelPlacement {
 /** Room left between a plate and anything else (px). */
 export const LABEL_GAP = 3;
 
-/** Plate positions around a symbol: beside it first, then on leaders at growing distances. */
-function candidates(item: LabelItem, size: { w: number; h: number }): { box: Rect; leader: boolean; anchor: Pt }[] {
+/**
+ * Plate positions around a symbol: beside it first, then on leaders at growing distances. With
+ * `outward` (a unit vector away from the symbol's crowded neighbours), each group is ordered by how far
+ * it points away from them, so labels in a cluster fan out and their leaders do not cross.
+ */
+function candidates(item: LabelItem, size: { w: number; h: number }, outward: Pt | null = null): { box: Rect; leader: boolean; anchor: Pt }[] {
   const { x, y, r } = item;
   const { w, h } = size;
   const g = r + 5;
@@ -389,8 +410,19 @@ function candidates(item: LabelItem, size: { w: number; h: number }): { box: Rec
     { x: x - 6, y: y + g, w, h },
     { x: x - w + 6, y: y + g, w, h },
   ];
-  const out = near.map((box) => ({ box, leader: false, anchor: [x, y] as Pt }));
+  // how well a plate centred at (cx, cy) points away from the crowd: 1 straight out, -1 straight in
+  const away = (cx: number, cy: number): number => {
+    if (!outward) return 0;
+    const dx = cx - x;
+    const dy = cy - y;
+    const len = Math.hypot(dx, dy) || 1;
+    return (dx * outward[0] + dy * outward[1]) / len;
+  };
+  const byAway = <T extends { box: Rect }>(list: T[]): T[] =>
+    outward ? list.map((c, i) => ({ c, i, s: away(c.box.x + c.box.w / 2, c.box.y + c.box.h / 2) })).sort((a, b) => b.s - a.s || a.i - b.i).map((e) => e.c) : list;
+  const out = byAway(near.map((box) => ({ box, leader: false, anchor: [x, y] as Pt })));
   for (const dist of [30, 44, 60, 80, 104]) {
+    const ring: { box: Rect; leader: boolean; anchor: Pt }[] = [];
     for (let k = 0; k < 16; k++) {
       const a = (k * Math.PI) / 8;
       const px = x + Math.cos(a) * dist;
@@ -398,8 +430,9 @@ function candidates(item: LabelItem, size: { w: number; h: number }): { box: Rec
       // the plate's nearest edge faces the symbol
       const bx = Math.cos(a) >= 0.38 ? px : Math.cos(a) <= -0.38 ? px - w : px - w / 2;
       const by = Math.sin(a) >= 0.38 ? py : Math.sin(a) <= -0.38 ? py - h : py - h / 2;
-      out.push({ box: { x: bx, y: by, w, h }, leader: true, anchor: [px, py] });
+      ring.push({ box: { x: bx, y: by, w, h }, leader: true, anchor: [px, py] });
     }
+    out.push(...byAway(ring));
   }
   return out;
 }
@@ -420,6 +453,17 @@ export function placeLabels(items: readonly LabelItem[], obstacles: LabelObstacl
   const lines = obstacles.lines ?? [];
   const symbols: Rect[] = items.map((it) => ({ x: it.x - it.r - 1, y: it.y - it.r - 1, w: 2 * it.r + 2, h: 2 * it.r + 2 }));
   const crowd = (it: LabelItem): number => items.filter((o) => o !== it && Math.hypot(o.x - it.x, o.y - it.y) < 90).length;
+  // away from the centre of the neighbours within 90 px (null for a symbol on its own)
+  const outwardOf = (it: LabelItem): Pt | null => {
+    const near = items.filter((o) => Math.hypot(o.x - it.x, o.y - it.y) < 90);
+    if (near.length < 2) return null;
+    const cx = near.reduce((s, o) => s + o.x, 0) / near.length;
+    const cy = near.reduce((s, o) => s + o.y, 0) / near.length;
+    const dx = it.x - cx;
+    const dy = it.y - cy;
+    const len = Math.hypot(dx, dy);
+    return len < 2 ? [1, 0] : [dx / len, dy / len];
+  };
   const order = [...items].sort((a, b) => crowd(b) - crowd(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const placed: Rect[] = [];
   const leaders: [Pt, Pt][] = [];
@@ -437,6 +481,9 @@ export function placeLabels(items: readonly LabelItem[], obstacles: LabelObstacl
       if (placed.some((p) => segmentHitsRect(a, b, p, 1))) return false;
       if (symbols.some((s, i) => i !== self && segmentHitsRect(a, b, s, 1))) return false;
       if (boxes.some((bx) => segmentHitsRect(a, b, bx, 1))) return false;
+      // leaders never cross each other or a flow
+      if (leaders.some(([c, d]) => segmentsCross(a, b, c, d))) return false;
+      if (lines.some((l) => segmentCrossesLine(a, b, l))) return false;
     }
     return true;
   };
@@ -446,7 +493,7 @@ export function placeLabels(items: readonly LabelItem[], obstacles: LabelObstacl
     let done: LabelPlacement | null = null;
     for (const mode of ['full', 'name'] as const) {
       const size = mode === 'full' ? it.full : it.short;
-      for (const c of candidates(it, size)) {
+      for (const c of candidates(it, size, outwardOf(it))) {
         let leader: [Pt, Pt] | null = null;
         if (c.leader) {
           const end = nearestOnRect(c.box, [it.x, it.y]);
@@ -532,6 +579,40 @@ export interface FlowAvoid {
 
 const pathLength = (pts: readonly Pt[]): number => pts.reduce((s, p, i) => (i === 0 ? 0 : s + Math.hypot(p[0] - pts[i - 1]![0], p[1] - pts[i - 1]![1])), 0);
 
+const fx = (p: Pt): string => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+
+/**
+ * A path through axis-parallel legs with rounded corners (radius up to 12 px), and its points every
+ * 8 px or so for collision tests.
+ */
+export function elbow(corners: readonly Pt[], radius = 12): { d: string; points: Pt[] } {
+  const pts = corners.filter((p, i) => i === 0 || Math.hypot(p[0] - corners[i - 1]![0], p[1] - corners[i - 1]![1]) > 0.5);
+  let d = `M${fx(pts[0]!)}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1]!;
+    const p1 = pts[i]!;
+    const p2 = pts[i + 1]!;
+    const l1 = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    const l2 = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const r = Math.min(radius, l1 / 2, l2 / 2);
+    const a: Pt = [p1[0] + ((p0[0] - p1[0]) / l1) * r, p1[1] + ((p0[1] - p1[1]) / l1) * r];
+    const b: Pt = [p1[0] + ((p2[0] - p1[0]) / l2) * r, p1[1] + ((p2[1] - p1[1]) / l2) * r];
+    d += `L${fx(a)}Q${fx(p1)} ${fx(b)}`;
+  }
+  if (pts.length > 1) d += `L${fx(pts[pts.length - 1]!)}`;
+  const points: Pt[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]!;
+    if (i > 0) {
+      const q = pts[i - 1]!;
+      const n = Math.max(1, Math.ceil(Math.hypot(p[0] - q[0], p[1] - q[1]) / 8));
+      for (let k = 1; k < n; k++) points.push([q[0] + ((p[0] - q[0]) * k) / n, q[1] + ((p[1] - q[1]) * k) / n]);
+    }
+    points.push(p);
+  }
+  return { d, points };
+}
+
 /**
  * A flow from a symbol to a junction beside a board port (or above a port on the bottom edge, `down`):
  * a cubic that leaves the symbol level and arrives level with the port, or a straight leg along the
@@ -566,6 +647,17 @@ export function routeFlow(from: Pt, to: Pt, side: 'l' | 'r' | 'down', avoid: Flo
       if (Math.abs(to[0] - from[0]) < d + 10) continue;
       const w: Pt = [to[0] - sgn * d, from[1]];
       tries.push(cubic({ from: w, c1: [w[0] + sgn * d * 0.6, w[1]], c2: [to[0] - sgn * d * 0.4, to[1]], to }, [from]));
+    }
+  }
+  // an orthogonal route with rounded corners: along the symbol's parallel to a column on the source
+  // side of the junction, along that column to the junction's height, then into it. It keeps clear of
+  // the boxes the curves cut through (the headline column above, the board beside).
+  if (side !== 'down') {
+    const dir = side === 'l' ? -1 : 1;
+    for (const off of [10, 16, 24, 36, 52, 76, 110]) {
+      const xg = to[0] + dir * off;
+      if ((side === 'l' && xg <= from[0] + 8) || (side === 'r' && xg >= from[0] - 8)) continue;
+      tries.push(elbow([from, [xg, from[1]], [xg, to[1]], to]));
     }
   }
   let best: { route: { d: string; points: Pt[] }; score: number } | null = null;

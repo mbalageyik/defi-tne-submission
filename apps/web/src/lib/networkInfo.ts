@@ -253,3 +253,157 @@ export const MODE_TEXT: Readonly<Record<Deployment['mode'], string>> = {
   l1: 'T&E Compute L1 with C-Chain over ICM',
   'multichain-local': 'Two local chains standing in for C-Chain and the L1, linked by a mock ICM messenger',
 };
+
+// ── Words that follow the deployment ──────────────────────────────────────────────────────
+
+/** The Network page's lede for the selected network's deployment: it never claims an L1 the deployment does not have. */
+export function networkLede(deployment: Deployment | undefined, networkName: string): string {
+  if (!deployment) {
+    return `This build carries no deployment of the market on ${networkName}. Below are the chain itself and the T&E Compute L1 we are building, as its genesis defines it.`;
+  }
+  switch (deployment.mode) {
+    case 'single': {
+      const l1 = deployment.chain?.avalanche;
+      const where = l1 ? `${networkName}, an Avalanche L1 on ${l1.network === 'mainnet' ? 'Avalanche Mainnet' : 'Avalanche Fuji'},` : 'one chain';
+      return `Where the market runs: ${where} holds every contract of this deployment. Below are its contracts, the index feeds other contracts read, and the T&E Compute L1 we are building, as its genesis defines it.`;
+    }
+    case 'l1':
+      return 'Where the market runs: the T&E Compute L1 holds the order book, escrow and settlement; C-Chain holds USDC and the index feeds; Interchain Messaging (ICM) links the two.';
+    case 'multichain-local':
+      return 'Where the market runs on this machine: two local chains stand in for C-Chain and the T&E Compute L1, linked by a mock ICM messenger that the keeper relays.';
+  }
+}
+
+// ── The chain's Avalanche identity (an L1 described by its record) ──────────────────────────
+
+/** The P-Chain records of an Avalanche L1, as the Builder Console links them (scripts/write-deployments-table.mjs). */
+const P_CHAIN = {
+  fuji: { subnet: 'https://explorer-test.avax.network/subnets/', chain: 'https://build.avax.network/explorer/fuji/p-chain/chain/' },
+  mainnet: { subnet: 'https://explorer.avax.network/subnets/', chain: 'https://build.avax.network/explorer/mainnet/p-chain/chain/' },
+} as const;
+
+export interface AvalancheIdRow {
+  readonly label: 'Subnet ID' | 'Blockchain ID';
+  /** The CB58 ID. */
+  readonly id: string;
+  /** Its P-Chain record, when the network is known. */
+  readonly href: string | null;
+}
+
+/**
+ * The subnet and blockchain IDs of a deployment whose chain is an Avalanche L1 (`chain.avalanche`, written
+ * by the deploy-l1 workflow), with links to their P-Chain records: Fuji unless the record says mainnet (or
+ * says the chain is not a test network). Empty when the record has none.
+ */
+export function avalancheIds(deployment: Deployment | undefined): AvalancheIdRow[] {
+  const chain = deployment?.chain;
+  const a = chain?.avalanche;
+  if (!a) return [];
+  const network = a.network ?? (chain.testnet === false ? 'mainnet' : 'fuji');
+  const links = P_CHAIN[network];
+  return [
+    ...(a.subnetId ? [{ label: 'Subnet ID' as const, id: a.subnetId, href: `${links.subnet}${a.subnetId}` }] : []),
+    ...(a.blockchainId ? [{ label: 'Blockchain ID' as const, id: a.blockchainId, href: `${links.chain}${a.blockchainId}` }] : []),
+  ];
+}
+
+// ── The deployment as a map: which chain holds which contracts ─────────────────────────────
+
+export interface MapGroup {
+  /** "Market", "Index", "Money". */
+  readonly label: string;
+  readonly items: readonly string[];
+}
+
+export interface MapChain {
+  readonly chainId: number;
+  readonly name: string;
+  /** What this chain holds, in a few words. */
+  readonly holds: string;
+  readonly groups: readonly MapGroup[];
+  /** The network selected in the app. */
+  readonly current: boolean;
+  /** The contracts come from a deployment record of this build; false: as SPEC places them. */
+  readonly fromRecord: boolean;
+}
+
+export interface MapLink {
+  /** "ICM · Teleporter" or "Mock ICM messenger". */
+  readonly name: string;
+  /** What crosses the link, one line each. */
+  readonly carries: readonly { readonly what: string; readonly both: boolean }[];
+}
+
+export interface DeploymentMapModel {
+  readonly mode: Deployment['mode'];
+  /** One chain (single), or the L1 first and C-Chain second. */
+  readonly chains: readonly MapChain[];
+  readonly link: MapLink | null;
+}
+
+const GROUPS: readonly { readonly label: string; readonly names: readonly string[] }[] = [
+  { label: 'Market', names: ['CapacityExchange', 'CapacityToken', 'ProviderRegistry', 'DeliveryOracle', 'SettlementKeeper', 'CommitmentDesk'] },
+  { label: 'Index', names: ['ComputePriceIndex', 'IndexBroadcaster', 'IndexMirror'] },
+  { label: 'Money', names: ['USDC', 'SettlementTokenHome', 'SettlementTokenRemote', 'AssuranceVault'] },
+];
+
+/** Where SPEC places the contracts of l1 mode (§2), for the side of the link this build has no record of. */
+const SPEC_L1 = ['CapacityExchange', 'CapacityToken', 'ProviderRegistry', 'DeliveryOracle', 'SettlementKeeper', 'CommitmentDesk', 'ComputePriceIndex', 'IndexBroadcaster', 'SettlementTokenRemote', 'AssuranceVault'];
+const SPEC_C_CHAIN = ['USDC', 'SettlementTokenHome', 'IndexMirror'];
+
+/** The contract names grouped by what they do, an IndexFeed count with the index, anything unknown last. */
+export function mapGroups(names: readonly string[], feeds: number): MapGroup[] {
+  const groups = GROUPS.map((g) => ({
+    label: g.label,
+    items: [...g.names.filter((n) => names.includes(n)), ...(g.label === 'Index' && feeds > 0 ? [`IndexFeed × ${feeds}`] : [])],
+  }));
+  const known = GROUPS.flatMap((g) => g.names);
+  const other = names.filter((n) => !known.includes(n)).sort((a, b) => a.localeCompare(b));
+  return [...groups, { label: 'Other', items: other }].filter((g) => g.items.length > 0);
+}
+
+/** The market's side of a deployment: the chain whose record holds CapacityExchange. */
+const isExecution = (d: Pick<Deployment, 'contracts'>): boolean => d.contracts['CapacityExchange'] !== undefined;
+
+/**
+ * Which chain holds which contracts, drawn from the selected network's record: one chain in `single` mode;
+ * in `l1` and `multichain-local` the L1 (exchange, escrow and settlement) and C-Chain (USDC and the index
+ * feeds) joined by ICM, the other side from its own record when this build has it, else as SPEC places it.
+ */
+export function deploymentMap(deployment: Deployment, deployments: readonly Deployment[], nameOf: (chainId: number) => string): DeploymentMapModel {
+  const feedsOf = (d: Deployment) => Object.keys(d.feeds).length;
+  const own: MapChain = {
+    chainId: deployment.chainId,
+    name: nameOf(deployment.chainId),
+    holds:
+      deployment.mode === 'single'
+        ? 'every contract of the market'
+        : isExecution(deployment)
+          ? 'the market: order book, escrow and settlement'
+          : 'USDC and the index feeds',
+    groups: mapGroups(Object.keys(deployment.contracts).filter((n) => deployment.contracts[n] !== undefined), feedsOf(deployment)),
+    current: true,
+    fromRecord: true,
+  };
+  if (deployment.mode === 'single') return { mode: 'single', chains: [own], link: null };
+  const peerId = deployment.icm?.peer?.chainId;
+  const peerRecord = peerId === undefined ? undefined : deployments.find((d) => d.chainId === peerId);
+  const execution = isExecution(deployment);
+  const peerNames = peerRecord ? Object.keys(peerRecord.contracts).filter((n) => peerRecord.contracts[n] !== undefined) : execution ? SPEC_C_CHAIN : SPEC_L1;
+  const peer: MapChain = {
+    chainId: peerId ?? 0,
+    name: peerId === undefined ? (execution ? 'C-Chain' : 'T&E Compute L1') : nameOf(peerId),
+    holds: execution ? 'USDC and the index feeds' : 'the market: order book, escrow and settlement',
+    groups: mapGroups(peerNames, peerRecord ? feedsOf(peerRecord) : 0),
+    current: false,
+    fromRecord: peerRecord !== undefined,
+  };
+  const link: MapLink = {
+    name: deployment.mode === 'multichain-local' ? 'Mock ICM messenger' : 'ICM · Teleporter',
+    carries: [
+      { what: 'Published index points: IndexBroadcaster to IndexMirror', both: false },
+      { what: 'USDC: locked on C-Chain, minted on the L1, and back', both: true },
+    ],
+  };
+  return { mode: deployment.mode, chains: execution ? [own, peer] : [peer, own], link };
+}

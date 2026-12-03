@@ -169,6 +169,50 @@ export function layoutAnnotations(boxes: readonly SegmentBox[], widths: readonly
   return null;
 }
 
+/**
+ * The meanings a one-row decoder drops first when they do not fit, by segment: the product (DGT), then
+ * the window letter, then the data class. They stay in the visually hidden sentence.
+ */
+export function dropOrderOf(decoded: Pick<DecodedKey, 'kind'>): number[] {
+  switch (decoded.kind) {
+    case 'series':
+      return [0, 4, 3];
+    case 'key':
+      return [0, 3];
+    case 'slice':
+      return [0];
+    case 'unknown':
+      return [];
+  }
+}
+
+/**
+ * Places the meanings on one row under their brackets (the series header's budget, `rows={1}`): all of
+ * them if they fit, else without the meanings of `drop` taken away one by one in its order. Null when the
+ * key wraps to more than one line or the meanings left still do not fit.
+ */
+export function layoutOneRow(boxes: readonly SegmentBox[], widths: readonly (number | null)[], boxWidth: number, drop: readonly number[], gap = 14): Annotation[] | null {
+  if (boxes.length === 0) return [];
+  const top = boxes[0]!.top;
+  if (boxes.some((b) => Math.abs(b.top - top) > 2)) return null;
+  const left = [...widths];
+  for (let k = 0; k <= drop.length; k++) {
+    if (k > 0) left[drop[k - 1]!] = null;
+    const base: Omit<Annotation, 'row' | 'x'>[] = [];
+    boxes.forEach((b, i) => {
+      const w = left[i];
+      if (w === null || w === undefined) return;
+      const x0 = b.left + 1;
+      const x1 = Math.max(x0 + 2, b.right - 1);
+      base.push({ segment: i, x0, x1, cx: (x0 + x1) / 2, width: w });
+    });
+    if (base.length === 0) return [];
+    const placed = tryRows(base, 0, boxWidth, gap);
+    if (placed) return placed;
+  }
+  return null;
+}
+
 function tryRows(base: readonly Omit<Annotation, 'row' | 'x'>[], mask: number, boxWidth: number, gap: number): Annotation[] | null {
   const items: Annotation[] = base.map((a, i) => ({ ...a, row: ((mask >> i) & 1) as 0 | 1, x: a.cx - a.width / 2 }));
   const placed: Annotation[] = [];
@@ -229,11 +273,32 @@ export function KeyText({ text, className, dots = 'inherit' }: { readonly text: 
 
 const MEANING_STYLE: TextStyle = { face: 'sans', size: 12, weight: 400 };
 
-/** Geometry of the annotation band under the key, by size (px). */
+/** Geometry of the annotation band under the key, by size (px): two rows, or one (`rows={1}`). */
 const BAND = {
-  xl: { tick: 6, row0: 30, row1: 48, height: 56 },
-  md: { tick: 5, row0: 26, row1: 42, height: 48 },
+  xl: { tick: 6, row0: 30, row1: 48, height: 56, oneRow: 36 },
+  md: { tick: 5, row0: 26, row1: 42, height: 48, oneRow: 32 },
 } as const;
+
+/**
+ * The decoded segments of a key as a two-column list (segment, meaning), hidden from screen readers (the
+ * decoder's sentence says it). The series page shows it on phones where the brackets are left out, after
+ * its figures (`KeyDecoder list={false}` there).
+ */
+export function KeyMeanings({ ticker, className }: { readonly ticker: string; readonly className?: string | undefined }) {
+  const decoded = useMemo(() => decodeKey(ticker), [ticker]);
+  const items = decoded.segments.filter((s) => s.meaning);
+  if (items.length === 0) return null;
+  return (
+    <dl aria-hidden="true" className={cx('grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-caption', className)}>
+      {items.map((s, i) => (
+        <Fragment key={i}>
+          <dt className="type-key text-fg">{s.text}</dt>
+          <dd className="text-fg-2">{s.meaning}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
 
 export interface KeyDecoderProps {
   /** A series ticker ("DGT.G1.USE.D2.H.2026-12-05T01"), an index key label ("DGT.G2.EUW.D2") or a slice key label. */
@@ -245,10 +310,21 @@ export interface KeyDecoderProps {
   readonly annotate?: boolean | undefined;
   /** Content after the key on the same line (a phase StatusDot, a countdown). */
   readonly aside?: ReactNode | undefined;
+  /**
+   * Annotation rows under the key (default 2). With 1 (the series header), meanings that do not fit are
+   * dropped, the product first, then the window letter, then the data class (`dropOrderOf`); they stay in
+   * the visually hidden sentence.
+   */
+  readonly rows?: 1 | 2 | undefined;
+  /**
+   * The list of segments and meanings: on phones, and wherever the brackets do not fit (default true).
+   * False leaves it out; the caller places a `KeyMeanings` where its layout wants it.
+   */
+  readonly list?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
-export function KeyDecoder({ ticker, as = 'p', size = 'xl', annotate = true, aside, className }: KeyDecoderProps) {
+export function KeyDecoder({ ticker, as = 'p', size = 'xl', annotate = true, aside, rows = 2, list: withList = true, className }: KeyDecoderProps) {
   const decoded = useMemo(() => decodeKey(ticker), [ticker]);
   const showMeanings = annotate && decoded.segments.some((s) => s.meaning !== null);
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -256,6 +332,7 @@ export function KeyDecoder({ ticker, as = 'p', size = 'xl', annotate = true, asi
   const [layout, setLayout] = useState<{ readonly width: number; readonly items: Annotation[] | null } | undefined>(undefined);
   const fonts = useFontsReady();
   const band = BAND[size];
+  const oneRow = rows === 1;
 
   useIsoLayoutEffect(() => {
     if (!showMeanings) return;
@@ -268,62 +345,51 @@ export function KeyDecoder({ ticker, as = 'p', size = 'xl', annotate = true, asi
         return r ? { left: r.left - base.left, right: r.right - base.left, top: r.top - base.top } : { left: 0, right: 0, top: 0 };
       });
       const widths = decoded.segments.map((s) => (s.meaning ? textWidth(s.meaning, MEANING_STYLE) : null));
-      setLayout({ width: base.width, items: layoutAnnotations(boxes, widths, base.width) });
+      setLayout({
+        width: base.width,
+        items: oneRow ? layoutOneRow(boxes, widths, base.width, dropOrderOf(decoded)) : layoutAnnotations(boxes, widths, base.width),
+      });
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
     ro.observe(box);
     return () => ro.disconnect();
-  }, [decoded, showMeanings, fonts]);
+  }, [decoded, showMeanings, fonts, oneRow]);
 
   const Tag = as;
   const sizeClass = size === 'xl' ? 'text-key-xl' : 'text-key-md';
   const listOnly = layout !== undefined && layout.items === null;
-  const list = (
-    <dl aria-hidden="true" className={cx('mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-caption', !listOnly && 'sm:hidden')}>
-      {decoded.segments
-        .filter((s) => s.meaning)
-        .map((s, i) => (
-          <Fragment key={i}>
-            <dt className="type-key text-fg">{s.text}</dt>
-            <dd className="text-fg-2">{s.meaning}</dd>
-          </Fragment>
-        ))}
-    </dl>
-  );
+  const list = withList ? <KeyMeanings ticker={ticker} className={cx('mt-3', !listOnly && 'sm:hidden')} /> : null;
 
   return (
     <div className={cx('min-w-0', className)}>
       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2">
-        <div ref={boxRef} className="min-w-0 max-w-full">
-          <Tag className={cx('type-key m-0 font-medium tracking-tight text-fg', sizeClass)}>
-            {decoded.segments.map((s, i) => (
-              <Fragment key={i}>
-                <span className="whitespace-nowrap">
-                  <span
-                    ref={(el) => {
-                      segRefs.current[i] = el;
-                    }}
-                  >
-                    {s.text}
+        <div className="min-w-0 max-w-full">
+          <div ref={boxRef} className="min-w-0 max-w-full">
+            <Tag className={cx('type-key m-0 font-medium tracking-tight text-fg', sizeClass)}>
+              {decoded.segments.map((s, i) => (
+                <Fragment key={i}>
+                  <span className="whitespace-nowrap">
+                    <span
+                      ref={(el) => {
+                        segRefs.current[i] = el;
+                      }}
+                    >
+                      {s.text}
+                    </span>
+                    {i < decoded.segments.length - 1 ? <span className="text-fg-3">.</span> : null}
                   </span>
-                  {i < decoded.segments.length - 1 ? <span className="text-fg-3">.</span> : null}
-                </span>
-                {i < decoded.segments.length - 1 ? <wbr /> : null}
-              </Fragment>
-            ))}
-          </Tag>
-        </div>
-        {aside ? <div className="min-w-0">{aside}</div> : null}
-      </div>
-      <p className="sr-only">{decoded.sentence}</p>
-      {showMeanings ? (
-        <>
-          {!listOnly ? (
-            <svg aria-hidden="true" focusable="false" className="block max-sm:hidden" width={layout?.width ?? '100%'} height={band.height} overflow="visible">
+                  {i < decoded.segments.length - 1 ? <wbr /> : null}
+                </Fragment>
+              ))}
+            </Tag>
+          </div>
+          {/* the brackets stay under the key whether the aside fits beside it or wraps below */}
+          {showMeanings && !listOnly ? (
+            <svg aria-hidden="true" focusable="false" className="block max-sm:hidden" width={layout?.width ?? '100%'} height={oneRow ? band.oneRow : band.height} overflow="visible">
               {layout?.items?.map((a) => {
-                const y = a.row === 0 ? band.row0 : band.row1;
+                const y = a.row === 0 || oneRow ? band.row0 : band.row1;
                 return (
                   <g key={a.segment}>
                     <path d={`M${a.x0} 1v${band.tick}H${a.x1}V1M${a.cx} ${band.tick + 1}V${y - 13}`} fill="none" stroke="var(--a-fg-3)" strokeWidth={1} shapeRendering="crispEdges" />
@@ -335,9 +401,11 @@ export function KeyDecoder({ ticker, as = 'p', size = 'xl', annotate = true, asi
               })}
             </svg>
           ) : null}
-          {list}
-        </>
-      ) : null}
+        </div>
+        {aside ? <div className="min-w-0">{aside}</div> : null}
+      </div>
+      <p className="sr-only">{decoded.sentence}</p>
+      {showMeanings ? list : null}
     </div>
   );
 }

@@ -747,7 +747,7 @@ export function nodeCommands(input: NodeCommandInput): CommandBlock[] {
     case 'ollama':
       blocks.push({
         title: 'Serve with Ollama',
-        note: 'Ollama listens on 127.0.0.1:11434; the node reads the weights digest from /api/tags.',
+        note: 'Ollama listens on port 11434 of this machine; the node reads the weights digest from /api/tags.',
         lines: [`ollama pull ${shellWord(model)}`, 'ollama serve', cli('serve', '--backend ollama', `--model ${shellWord(model)}`, gateway)],
       });
       break;

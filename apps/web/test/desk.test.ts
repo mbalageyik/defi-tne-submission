@@ -180,16 +180,16 @@ describe('sliceTimeline', () => {
   });
 
   it('shows the exits a slice took and skips the main path it left', () => {
-    const tl = sliceTimeline(SliceState.Refunded, [t(1, 1n), t(2, 2n), t(3, 3n), t(4, 4n), t(5, 5n), t(6, 6n), t(7, 7n), t(8, 8n), t(16, 9n), t(17, 10n)]);
+    const tl = sliceTimeline(SliceState.Refunded, [t(1, 1n), t(2, 2n), t(3, 3n), t(4, 4n), t(5, 5n), t(6, 6n), t(7, 7n), t(8, 8n), { ...t(16, 9n), from: SliceState.Consented }, t(17, 10n)]);
     assert.deepEqual(
       tl.main.map((s) => s.status),
       ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'skipped', 'skipped', 'skipped'],
     );
     assert.deepEqual(
-      tl.exits.map((s) => [s.label, s.status, s.at]),
+      tl.exits.map((s) => [s.label, s.status, s.at, s.from]),
       [
-        ['Failed execution', 'done', START + 9n],
-        ['Refunded', 'current', START + 10n],
+        ['Failed execution', 'done', START + 9n, SliceState.Consented],
+        ['Refunded', 'current', START + 10n, SliceState.FailedExecution],
       ],
     );
     assert.deepEqual(tl.possibleExits, []);

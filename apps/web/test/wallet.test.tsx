@@ -62,8 +62,10 @@ describe('browser wallets on offer', () => {
 
   it('says where to get a wallet when the page has none', () => {
     const out = inApp(<WalletButtons />);
-    assert.equal(text(out), 'No browser wallet found: install Core ↗ or MetaMask ↗ , then reload.');
+    assert.equal(text(out), 'No browser wallet found: install Core or MetaMask , then reload.');
     assert.ok(out.includes('href="https://core.app/"') && out.includes('href="https://metamask.io/"'));
+    // Each link that leaves the app carries the drawn external mark (the fonts have no arrow glyphs).
+    assert.equal(out.match(/<svg/g)?.length, 2);
   });
 });
 
@@ -76,12 +78,12 @@ describe('network helpers', () => {
 
   it('disables "Add network" with a reason when there is no browser wallet', () => {
     const out = inApp(<AddNetworkButton chain={avalancheFuji} />);
-    assert.match(out, /<button type="button" class="btn btn--small" disabled="">Add Avalanche Fuji to wallet<\/button><span class="reason">No browser wallet found<\/span>/);
+    assert.match(out, /<button type="button" class="[^"]*" disabled="">Add Avalanche Fuji to wallet<\/button><span class="text-caption text-fg-3">No browser wallet found<\/span>/);
   });
 
   it('points to the Fuji faucet for gas and to the app faucet for tUSDC, on Fuji only', () => {
     const out = inApp(<TestFunds chainId={43113} />);
-    assert.equal(text(out), 'Gas: test AVAX from the Fuji faucet ↗ . Test tUSDC: the Faucet button in the header, once connected.');
+    assert.equal(text(out), 'Gas: test AVAX from the Fuji faucet . Test tUSDC: the Faucet button in the header, once connected.');
     assert.ok(out.includes(`href="${FUJI_AVAX_FAUCET}"`));
     assert.equal(inApp(<TestFunds chainId={31337} />), inApp(null));
   });

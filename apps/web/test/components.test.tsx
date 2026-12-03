@@ -23,7 +23,7 @@ import { Trades } from '../src/components/series/Trades.js';
 import { Sparkline, sparkSegments } from '../src/components/Sparkline.js';
 import { Stat, statCaption } from '../src/components/Stat.js';
 import { Empty, ErrorState, Loading, Notice } from '../src/components/States.js';
-import { StatusChip } from '../src/components/StatusChip.js';
+import { chipDot, StatusChip } from '../src/components/StatusChip.js';
 import { ToastProvider } from '../src/components/Toast.js';
 import { Account, Missing, Price } from '../src/components/Value.js';
 import { buildBook, type BookOrder } from '../src/lib/book.js';
@@ -79,14 +79,17 @@ const SERIES: Series = {
 describe('Stat', () => {
   it('shows the value with its unit and a provenance caption', () => {
     const out = html(<Stat label="Last print" value="2.455" unit="$/M dTok" at={START} n={[312, 'trades']} tone="transacted" />);
-    assert.match(out, /<span class="tone-transacted">2\.455<\/span><span class="stat__unit">\$\/M dTok<\/span>/);
-    assert.match(text(out), /4 Jan 2100 11:00 UTC · n = 312 trades$/);
+    // The figure in the figure face (never wrapped), in ink: a price says what it is in its label.
+    assert.match(out, /<span class="type-figure text-fig-l text-fg">2\.455<\/span><span class="[^"]*text-fg-3">\$\/M dTok<\/span>/);
+    assert.match(text(out), /^Last print 2\.455 \$\/M dTok 4 Jan 2100 11:00 UTC · n = 312 trades$/);
+    assert.doesNotMatch(out, /truncate|ellipsis/);
+    assert.match(html(<Stat label="Escrow" value="$1,316.06" size="xl" tone="caution" />), /type-figure text-fig-xl text-caution/);
   });
 
   it('renders a missing value as the em dash, titled with the reason', () => {
     const out = html(<Stat label="Best bid" value={null} missing="no resting bid" />);
-    assert.ok(out.includes('<span class="ghost" title="no resting bid"><span aria-hidden="true">—</span><span class="visually-hidden">no resting bid</span></span>'), out);
-    assert.doesNotMatch(out, /stat__caption/);
+    assert.ok(out.includes('<span class="text-fg-3" title="no resting bid"><span aria-hidden="true">—</span><span class="sr-only">no resting bid</span></span>'), out);
+    assert.equal(text(out), 'Best bid — no resting bid');
   });
 
   it('builds captions from either part', () => {
@@ -97,20 +100,37 @@ describe('Stat', () => {
 });
 
 describe('StatusChip and values', () => {
-  it('maps tone and variant to classes and keeps the description as title', () => {
-    assert.equal(html(<StatusChip label="Trading" />), '<span class="chip">Trading</span>');
-    assert.equal(
-      html(<StatusChip chip={{ tone: 'ok', variant: 'solid', label: 'Finalized', title: 'every seller settled' }} />),
-      '<span class="chip chip--ok chip--solid" title="every seller settled">Finalized</span>',
-    );
+  it('draws a chip as a dot and its word, keeping the description as title', () => {
+    const plain = html(<StatusChip label="Trading" />);
+    assert.equal(text(plain), 'Trading');
+    assert.match(plain, /bg-fg-3/, 'neutral: a muted dot');
+    const done = html(<StatusChip chip={{ tone: 'ok', variant: 'solid', label: 'Finalized', title: 'every seller settled' }} />);
+    assert.match(done, /title="every seller settled"/);
+    assert.match(done, /bg-fg\b/, 'ok: an ink dot');
+    assert.doesNotMatch(done, /chip/);
+    // Failure in the down colour with its word; provisional (dashed) as a hollow dot.
+    assert.match(html(<StatusChip tone="critical" label="No code" />), /text-down/);
+    assert.deepEqual(chipDot('accent', 'dashed', 'Settleable'), { tone: 'ink', hollow: true });
+    assert.deepEqual(chipDot('ghost', 'outline', 'No trades'), { tone: 'muted', hollow: true });
   });
 
-  it('shows prices in the transacted or posted tone, and the em dash without one', () => {
-    assert.equal(html(<Price value={2_455_000n} kind="transacted" />), '<span class="num tone-transacted">$2.455</span>');
-    assert.equal(html(<Price value={2_450_000n} kind="posted" />), '<span class="num tone-posted">$2.450</span>');
-    assert.equal(html(<Price value={null} kind="posted" why="no resting bid" />), '<span class="ghost" title="no resting bid"><span aria-hidden="true">—</span><span class="visually-hidden">no resting bid</span></span>');
+  it('draws the shortfall-type index flags in caution, as the diamond, never in the signal colour', () => {
+    for (const label of ['Low n', 'Few pairs', 'Pair concentration', 'Contributor concentration', 'Buyer concentration', 'Outlier hold', 'Drift hold']) {
+      assert.deepEqual(chipDot('neutral', 'dashed', label), { tone: 'caution', hollow: false }, label);
+    }
+    assert.deepEqual(chipDot('ok', 'outline', 'Sufficient'), { tone: 'ink', hollow: false });
+    const low = html(<StatusChip chip={{ tone: 'neutral', variant: 'dashed', label: 'Low n' }} />);
+    assert.match(low, /rotate-45/);
+    assert.match(low, /text-caution/);
+    assert.doesNotMatch(low, /live|magenta|primary/);
+  });
+
+  it('shows prices in ink whatever their kind, and the em dash without one', () => {
+    assert.equal(html(<Price value={2_455_000n} kind="transacted" />), '<span class="whitespace-nowrap tabular-nums text-fg" data-kind="transacted">$2.455</span>');
+    assert.equal(html(<Price value={2_450_000n} kind="posted" />), '<span class="whitespace-nowrap tabular-nums text-fg" data-kind="posted">$2.450</span>');
+    assert.equal(html(<Price value={null} kind="posted" why="no resting bid" />), '<span class="text-fg-3" title="no resting bid"><span aria-hidden="true">—</span><span class="sr-only">no resting bid</span></span>');
     // The reason is also read out (visually hidden); the dash itself is not.
-    assert.equal(html(<Missing why="known after settlement" />), '<span class="ghost" title="known after settlement"><span aria-hidden="true">—</span><span class="visually-hidden">known after settlement</span></span>');
+    assert.equal(html(<Missing why="known after settlement" />), '<span class="text-fg-3" title="known after settlement"><span aria-hidden="true">—</span><span class="sr-only">known after settlement</span></span>');
   });
 
   it('names accounts when known, else shows the short address, with the full address as title', () => {
@@ -143,7 +163,7 @@ describe('DataTable', () => {
   ];
 
   it('says it is reading while rows are unknown, and shows an error or the empty state in the body', () => {
-    assert.match(html(<DataTable columns={columns} rows={undefined} rowKey={(r) => r.id} />), /<td colSpan="4"><span class="caption">Reading the chain…<\/span><\/td>/);
+    assert.match(html(<DataTable columns={columns} rows={undefined} rowKey={(r) => r.id} />), /<td colSpan="4"><span class="text-caption text-fg-3">Reading the chain…<\/span><\/td>/);
     assert.match(html(<DataTable columns={columns} rows={[]} rowKey={(r) => r.id} error={<b>bad</b>} />), /<td colSpan="4"><b>bad<\/b><\/td>/);
     assert.match(html(<DataTable columns={columns} rows={[]} rowKey={(r) => r.id} empty="No series yet" />), /No series yet/);
     assert.match(html(<DataTable columns={columns} rows={[]} rowKey={(r) => r.id} />), /Nothing to show\./);
@@ -151,13 +171,14 @@ describe('DataTable', () => {
 
   it('labels cells for the stacked phone layout and marks primary, block and phone-hidden cells', () => {
     const out = html(<DataTable columns={columns} rows={[{ id: 'DGT.G2', v: 3 }]} rowKey={(r) => r.id} mobile="stack2" caption="chain 31337" label="Series" />);
-    assert.match(out, /<table class="table table--stack table--stack2" aria-label="Series">/);
-    assert.match(out, /<td class="is-mono" data-label="Ticker" data-primary="">DGT\.G2<\/td>/);
-    assert.match(out, /<td class="is-num" data-label="Volume">3<\/td>/);
-    assert.match(out, /<td class="hide-phone" data-label="End \(UTC\)">later<\/td>/);
+    assert.match(out, /<table class="atlas-table" data-mobile="stack2" aria-label="Series">/);
+    assert.match(out, /<td data-mono="" data-label="Ticker" data-primary="">DGT\.G2<\/td>/);
+    assert.match(out, /<td data-align="right" data-label="Volume">3<\/td>/);
+    assert.match(out, /<td data-hide-phone="" data-label="End \(UTC\)">later<\/td>/);
     assert.match(out, /<td data-label="What" data-block="">a long sentence<\/td>/);
-    assert.match(out, /<div class="table-caption caption">chain 31337<\/div>/);
-    assert.match(html(<DataTable columns={columns} rows={[]} rowKey={(r) => r.id} mobile="scroll" dense />), /class="table table--scroll table--dense"/);
+    assert.match(out, /<th data-align="right" scope="col"><abbr title="Volume">Vol<\/abbr><\/th>/);
+    assert.match(out, /<div class="mt-2 text-caption text-fg-3">chain 31337<\/div>/);
+    assert.match(html(<DataTable columns={columns} rows={[]} rowKey={(r) => r.id} mobile="scroll" dense />), /<table class="atlas-table" data-mobile="scroll" data-dense="">/);
   });
 });
 
@@ -180,8 +201,10 @@ describe('Sparkline', () => {
   it('is an image with a text summary', () => {
     const out = html(<Sparkline points={[{ value: 1 }, { value: 2, carried: true }]} summary="2 published points" />);
     assert.match(out, /role="img" aria-label="2 published points"/);
-    assert.match(out, /class="spark__line spark__line--carried"/);
-    assert.match(out, /<circle class="spark__dot"/);
+    // The carried segment is dashed; the latest point is an ink dot, the live mark only for the current period.
+    assert.match(out, /stroke-dasharray="2 3"[^>]*data-carried=""/);
+    assert.match(out, /class="stroke-fg"[^>]*data-last=""/);
+    assert.match(html(<Sparkline points={[{ value: 1 }, { value: 2 }]} summary="x" live />), /class="stroke-live-mark"[^>]*data-last=""/);
   });
 });
 
@@ -386,7 +409,7 @@ describe('OrderBook and Trades', () => {
     const t = text(out);
     assert.ok(t.indexOf('#11') < t.indexOf('#12'), 'the best ask sits next to the spread line');
     assert.match(t, /spread \$0\.060 6 lots offered · 3 lots bid/);
-    assert.match(t, /#13 \$2\.400 3 any Atlas Robotics Sell/);
+    assert.match(t, /#13 \$2\.400 bid 3 any Atlas Robotics Sell/, 'the side is spelled out for screen readers');
     assert.ok((t.match(/Buy/g) ?? []).length >= 2, 'asks offer Buy');
     assert.match(t, /Sell/);
   });
@@ -430,10 +453,11 @@ describe('Ticket', () => {
       ),
     );
     assert.match(t, /Buy .*Sell .*Place ask .*Place bid/);
-    assert.match(t, /Ask #11 · \$2\.450 · 3 lots · primary · Brightwater DC/);
+    assert.match(t, /Ask #11 · \$2\.450 · 3 lots · Brightwater DC/);
     assert.match(t, /Connect a wallet to buy/);
     assert.match(t, /act as a seed account: Indie developer · buyer Brightwater DC · provider/);
-    assert.match(t, /Notional \$1\.47 Buyer fee 6\.00% \$0\.09 Total \(max cost\) \$1\.56 tUSDC/);
+    assert.match(t, /Total \(max cost\) \$1\.56 tUSDC Buy/, 'the total sits right above the button');
+    assert.match(t, /Notional 1 × 600k dTok × \$2\.450 \$1\.47 Buyer fee 6\.00% \$0\.09/);
   });
 
   it("states the account's balance, an infinite approval as unlimited, and the units held", () => {
@@ -458,7 +482,9 @@ describe('Ticket', () => {
         <Ticket protocol={P} detail={trading} names={NAMES} symbol="tUSDC" mode="buy" onMode={() => undefined} selectedId={undefined} onSelect={() => undefined} />,
       ),
     );
-    assert.match(t, /Balance \$1,844\.56 tUSDC · allowance unlimited · you hold 0 lots/);
+    assert.match(t, /Balance \$1,844\.56 tUSDC · after this order \$1,843\.00 · you hold 0 lots/);
+    // an infinite approval is never a neutral fact: it reads in caution, with how to revoke it
+    assert.match(t, /Unlimited approval to CapacityExchange · you can revoke it in your wallet/);
   });
 
   it('explains the primary price band, and how many lots of an ask its maker can cover', () => {

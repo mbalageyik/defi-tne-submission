@@ -1,21 +1,24 @@
 /**
- * Settlement of one series (docs/DESIGN.md §9.3): the book's settlement figures, every seller's
- * position with its delivery report and outcome, a Settle action once CapacityExchange allows it
- * (permissionless: the report is in, or end + reportGrace has passed), the gateway's provisional
- * measurement where one runs, and redemption for the connected holder once the series is finalized.
+ * Settlement of one series (docs/DESIGN.md §4.3): the book's settlement figures, every seller's position
+ * with its delivery report and outcome (delivered below 100% in caution, with how much short), a Settle
+ * action once CapacityExchange allows it (permissionless: the report is in, or end + reportGrace has
+ * passed), the gateway's provisional measurement where one runs, and redemption for the connected holder
+ * once the series is finalized. The page puts it in the sheet named "Settlement".
  */
 import { capacityExchangeAbi, redeemPayout } from '@tne/sdk';
 import { useChainNow } from '../../lib/clock.js';
-import { bpsText, clockText, countText, lotsText, moneyText, provenanceText, timeCell } from '../../lib/format.js';
+import { bpsText, clockText, countText, lotsText, moneyText, timeCell } from '../../lib/format.js';
 import { nameOf, type SellerRecord, type SeriesDetail } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { isDemoChain } from '../../lib/snapshot.js';
 import { useGatewayDelivery, useTokenSymbol } from '../../lib/queries.js';
 import { useGatewayStatus } from '../../lib/services.js';
 import { graceEndsAt, settleAvailability } from '../../lib/seriesState.js';
+import { provenanceText } from '../../lib/format.js';
+import { cx } from '../atlas/classes.js';
+import { StatusDot } from '../atlas/StatusDot.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Stat } from '../Stat.js';
-import { StatusChip } from '../StatusChip.js';
 import { TxButton } from '../TxButton.js';
 import { Account, Missing } from '../Value.js';
 
@@ -31,6 +34,21 @@ export function shortTime(ts: bigint, ref: bigint): string {
   const day = (t: bigint): bigint => t / 86_400n;
   return day(ts) === day(ref) ? clockText(ts) : `${timeCell(ts)} UTC`;
 }
+
+/** "18% short" for 8,200 bps delivered (whole percents in prose, DESIGN §6.8); undefined in full. */
+export function shortText(deliveredBps: number): string | undefined {
+  if (deliveredBps >= 10_000) return undefined;
+  const short = (10_000 - deliveredBps) / 100;
+  return `${Number.isInteger(short) ? short : short.toFixed(2)}% short`;
+}
+
+/**
+ * A row of figures with 1 px rules between the cells (the rule colour shows through a 1 px gap): two
+ * columns on phones, three from 768 px, all in one row from 1280 px. The first cell of each row sits
+ * flush with the column.
+ */
+export const FIGURE_GRID = 'grid gap-px border-y border-rule bg-rule grid-cols-2 md:grid-cols-3';
+export const FIGURE_CELL = 'min-w-0 bg-ground px-4 py-4 max-md:odd:pl-0 md:max-xl:nth-[3n+1]:pl-0 xl:first:pl-0';
 
 export function Settlement({ protocol, detail, names, account }: SettlementProps) {
   const clock = useChainNow(protocol.chainId, 5_000);
@@ -63,10 +81,10 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
           const at = detail.reportTimes.get(s.seller.toLowerCase());
           return <span title={`evidence ${s.report.evidenceHash}`}>signed{at ? ` ${shortTime(at, series.end)}` : ''}</span>;
         }
-        if (s.settled) return <span className="mut">none · settled as full delivery</span>;
-        if (now < series.end) return <span className="faint">after {shortTime(series.end, series.end)}</span>;
-        if (now < graceEnd) return <span>grace to {shortTime(graceEnd, series.end)}</span>;
-        return <span className="mut">none · grace over</span>;
+        if (s.settled) return <span className="text-fg-2">none · settled as full delivery</span>;
+        if (now < series.end) return <span className="text-fg-3">after {shortTime(series.end, series.end)}</span>;
+        if (now < graceEnd) return <span className="text-caution">grace to {shortTime(graceEnd, series.end)}</span>;
+        return <span className="text-fg-2">none · grace over</span>;
       },
     },
     {
@@ -76,9 +94,11 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
       render: (s) => {
         const bps = s.settled ? s.deliveredBps : s.report?.deliveredBps;
         if (bps === undefined) return <Missing why={now < series.end ? 'the window has not ended' : 'no report yet'} />;
+        const short = shortText(bps);
         return (
-          <span className={bps === 10_000 ? 'tone-ok' : 'tone-critical'} title={s.settled ? 'settled' : 'reported, not settled yet'}>
+          <span className={cx('whitespace-nowrap', short ? 'text-caution' : 'text-fg')} title={s.settled ? 'settled' : 'reported, not settled yet'}>
             {bpsText(bps)}
+            {short ? <span className="block text-caption">{short}</span> : null}
           </span>
         );
       },
@@ -95,11 +115,9 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
       render: (s) => {
         if (s.settled) {
           return (
-            <span className="chips">
-              <StatusChip tone="ok" variant="solid" label="Settled" />
-              {s.defaulted ? (
-                <StatusChip tone="neutral" variant="outline" label="No report" title="settled after the grace period without a delivery report: counted as delivered in full" />
-              ) : null}
+            <span className="inline-flex flex-wrap gap-x-3 gap-y-1">
+              <StatusDot tone="ink" label="Settled" />
+              {s.defaulted ? <StatusDot tone="muted" hollow label="No report" title="settled after the grace period without a delivery report: counted as delivered in full" /> : null}
             </span>
           );
         }
@@ -113,7 +131,7 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
         });
         if (!a.can) {
           return (
-            <span className="reason" title={a.reason}>
+            <span className="text-caution" title={a.reason}>
               {a.until !== undefined ? `waiting · ${shortTime(a.until, series.end)}` : a.reason}
             </span>
           );
@@ -141,13 +159,13 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
 
   const provisional = gateway.data?.observed ? gateway.data.sellers.filter((s) => s.provisional) : [];
   return (
-    <div className="stack">
-      <div className="stats stats--compact">
-        <Stat size="m" label="Primary lots" value={countText(book.primaryLots)} />
-        <Stat size="m" label="Sellers settled" value={`${book.settledSellers} of ${book.sellerCount}`} />
-        <Stat size="m" label={`Escrow · ${symbol}`} value={moneyText(book.escrow)} />
-        <Stat size="m" label={`Buyer pool · ${symbol}`} value={moneyText(book.buyerPool)} note="refunds, slashed collateral and cover for holders" />
-        <Stat size="m" label="Redeemed" value={lotsText(book.redeemedLots)} note={book.redeemedLots > 0n ? moneyText(book.redeemedAmount) : undefined} />
+    <div className="flex min-w-0 flex-col gap-6">
+      <div role="group" aria-label="Settlement figures" className={cx(FIGURE_GRID, 'xl:grid-cols-5')}>
+        <Stat size="m" className={FIGURE_CELL} label="Primary lots" value={countText(book.primaryLots)} />
+        <Stat size="m" className={FIGURE_CELL} label="Sellers settled" value={`${book.settledSellers} of ${book.sellerCount}`} />
+        <Stat size="m" className={FIGURE_CELL} label={`Escrow · ${symbol}`} value={moneyText(book.escrow)} />
+        <Stat size="m" className={FIGURE_CELL} label={`Buyer pool · ${symbol}`} value={moneyText(book.buyerPool)} note="refunds, slashed collateral and cover for holders" />
+        <Stat size="m" className={FIGURE_CELL} label="Redeemed" value={lotsText(book.redeemedLots)} note={book.redeemedLots > 0n ? moneyText(book.redeemedAmount) : undefined} />
       </div>
       <DataTable
         label="Sellers"
@@ -156,7 +174,7 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
         rows={detail.sellers}
         rowKey={(s) => s.seller}
         empty={
-          <span className="caption">
+          <span className="text-caption text-fg-3">
             {now >= series.end
               ? 'Nothing to settle: no primary fills in this series.'
               : 'No primary fills yet. Each seller appears here once one of its asks, or a bid it sold into, is filled.'}
@@ -171,10 +189,10 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
         })}
       />
       {provisional.length > 0 ? (
-        <div className="caption">
+        <p className="text-caption text-fg-2">
           Gateway measurement on the local devnet, provisional until a report is signed:{' '}
           {provisional.map((p) => `${name(p.seller)} ${bpsText(p.deliveredBps)} · availability ${bpsText(p.availabilityBps)}`).join('; ')}
-        </div>
+        </p>
       ) : null}
       <Holder protocol={protocol} detail={detail} />
     </div>
@@ -184,25 +202,23 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
 function Holder({ protocol, detail }: { readonly protocol: DeployedProtocol; readonly detail: SeriesDetail }) {
   const a = detail.account;
   const { book } = detail;
-  if (!a) return <div className="caption">Connect a wallet to see the units you hold and redeem them after settlement.</div>;
+  if (!a) return <p className="text-caption text-fg-3">Connect a wallet to see the units you hold and redeem them after settlement.</p>;
   if (a.units === 0n) {
     return (
-      <div className="caption">
+      <p className="text-caption text-fg-3">
         You hold no units of this series.{book.finalized ? ' Holders redeem pro rata: buyer pool × lots / primary lots.' : ''}
-      </div>
+      </p>
     );
   }
   const payout = book.primaryLots > 0n ? redeemPayout(book.buyerPool, a.units, book.primaryLots) : 0n;
   return (
-    <div className="row holder">
-      <span>
-        <span className="label">You hold</span> {lotsText(a.units)}
-      </span>
-      <span className="mut">
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-y border-rule py-4">
+      <p className="min-w-0 text-ui text-fg-2">
+        <span className="font-semibold text-fg">You hold {lotsText(a.units)}</span>{' '}
         {book.finalized
           ? `payout ${moneyText(payout)} = buyer pool ${moneyText(book.buyerPool)} × ${countText(a.units)} / ${countText(book.primaryLots)}`
           : `payout at finalization = buyer pool × ${countText(a.units)} / ${countText(book.primaryLots)}; ${moneyText(payout)} with the pool so far`}
-      </span>
+      </p>
       <TxButton
         protocol={protocol}
         variant={book.finalized ? 'primary' : 'secondary'}

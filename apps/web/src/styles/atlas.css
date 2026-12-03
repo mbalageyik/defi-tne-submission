@@ -484,3 +484,194 @@
     }
   }
 }
+
+/*
+ * ── DataTable (docs/DESIGN.md §3.2): the one table look and its phone layouts. ──
+ * Structural rules for the parts of a <table> utilities reach badly: the stacked rows below 640 px and
+ * their labels from `data-label`. Cells say what they hold with data attributes (data-align, data-mono,
+ * data-nowrap, data-primary, data-block, data-hide-phone), so no legacy class name is involved.
+ */
+@layer components {
+  .atlas-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    font-variant-numeric: tabular-nums;
+    color: var(--a-fg);
+  }
+
+  .atlas-table th {
+    height: 32px;
+    padding: 0 12px 8px;
+    border-bottom: 1px solid var(--a-rule);
+    vertical-align: bottom;
+    text-align: left;
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    line-height: var(--text-label--line-height);
+    letter-spacing: var(--tracking-label);
+    font-weight: 500;
+    text-transform: uppercase;
+    color: var(--a-fg-3);
+  }
+
+  .atlas-table td {
+    height: 40px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--a-rule);
+    vertical-align: middle;
+  }
+
+  .atlas-table[data-dense] td {
+    height: 32px;
+    padding-block: 4px;
+  }
+
+  .atlas-table :is(th, td):first-child {
+    padding-left: 0;
+  }
+
+  .atlas-table :is(th, td):last-child {
+    padding-right: 0;
+  }
+
+  .atlas-table :is(th, td)[data-align='right'] {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .atlas-table :is(th, td)[data-align='center'] {
+    text-align: center;
+  }
+
+  .atlas-table td[data-mono] {
+    font-family: var(--font-mono);
+    font-size: var(--text-key);
+    letter-spacing: var(--text-key--letter-spacing);
+  }
+
+  .atlas-table td[data-nowrap] {
+    white-space: nowrap;
+  }
+
+  .atlas-table tbody:not([data-state]) tr:hover > td {
+    background: var(--a-inset);
+  }
+
+  .atlas-table tbody[data-state] td {
+    height: auto;
+    padding: 16px 0;
+    border-bottom: 0;
+  }
+
+  @media (max-width: 639.98px) {
+    .atlas-table td[data-hide-phone],
+    .atlas-table th[data-hide-phone] {
+      display: none;
+    }
+
+    .atlas-table[data-mobile='scroll'] {
+      width: max-content;
+      min-width: 100%;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']),
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) :is(tbody, tr) {
+      display: block;
+      width: 100%;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) tbody:not([data-state]) tr {
+      padding: 10px 0 12px;
+      border-bottom: 1px solid var(--a-rule);
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) tbody:not([data-state]) tr:hover > td {
+      background: transparent;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      height: auto;
+      min-height: 24px;
+      padding: 2px 0;
+      border: 0;
+      text-align: right;
+      white-space: normal;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td > * {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td::before {
+      content: attr(data-label);
+      flex: none;
+      max-width: 50%;
+      font-family: var(--font-mono);
+      font-size: var(--text-label);
+      line-height: var(--text-label--line-height);
+      letter-spacing: var(--tracking-label);
+      font-weight: 500;
+      text-transform: uppercase;
+      color: var(--a-fg-3);
+      text-align: left;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td[data-primary] {
+      display: block;
+      padding-bottom: 4px;
+      text-align: left;
+      font-weight: 600;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td:is([data-primary], [data-state-cell])::before {
+      content: none;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td:empty {
+      display: none;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td[data-block] {
+      display: block;
+      text-align: left;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td[data-block]::before {
+      display: block;
+      max-width: none;
+      margin-bottom: 2px;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) tbody[data-state] td {
+      display: block;
+      padding: 12px 0;
+      text-align: left;
+    }
+
+    .atlas-table[data-mobile='stack2'] tbody:not([data-state]) tr {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 16px;
+    }
+
+    .atlas-table[data-mobile='stack2'] td:is([data-primary], [data-block]) {
+      grid-column: 1 / -1;
+    }
+  }
+}

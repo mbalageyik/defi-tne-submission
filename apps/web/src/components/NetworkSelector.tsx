@@ -11,6 +11,8 @@ import { isDemoConnector } from '../lib/demoAccounts.js';
 import { setSelectedChainId, useSelectedChainId } from '../lib/network.js';
 import { MARKET_CONTRACTS } from '../lib/protocol.js';
 import { appDeployments, isDemoChain, isRecordingBuild, isSnapshotChain, loadSnapshotMeta, snapshotMeta } from '../lib/snapshot.js';
+import { cx, FIELD_LABEL } from './atlas/classes.js';
+import { Chevron } from './atlas/icons.js';
 
 const hasMarket = (chainId: number): boolean => {
   const d = appDeployments().find((x) => x.chainId === chainId);
@@ -41,22 +43,40 @@ export function useSelectNetwork(): (chainId: number) => void {
   };
 }
 
-export function NetworkSelector() {
+/**
+ * The compact select of the chain strip (and, full width, of the phone menu), labelled "Network" in the
+ * label face. A native select: its options are the networks, its values their chain ids.
+ */
+export function NetworkSelector({ block = false }: { readonly block?: boolean } = {}) {
   const id = useId();
   const chainId = useSelectedChainId();
   const select = useSelectNetwork();
+  const current = CHAINS.find((c) => c.id === chainId);
+  const currentText = current ? networkOptionText(current.id, current.name, hasMarket(current.id)) : undefined;
   return (
-    <span className="row">
-      <label className="visually-hidden" htmlFor={id}>
+    <span className={cx('inline-flex min-w-0 items-center gap-2', block && 'flex w-full flex-col items-stretch gap-1.5')}>
+      <label className={block ? FIELD_LABEL : 'type-label shrink-0 text-fg-3'} htmlFor={id}>
         Network
       </label>
-      <select id={id} className="select select--network" value={chainId} onChange={(e) => select(Number(e.target.value))}>
-        {CHAINS.map((c) => (
-          <option key={c.id} value={c.id}>
-            {networkOptionText(c.id, c.name, hasMarket(c.id))}
-          </option>
-        ))}
-      </select>
+      <span className={cx('relative inline-flex min-w-0', block && 'w-full')}>
+        <select
+          id={id}
+          className={cx(
+            'min-w-0 cursor-pointer appearance-none truncate rounded-md border border-edge bg-surface pl-2.5 pr-8 text-ui font-medium text-fg hover:border-fg max-md:h-11 pointer-coarse:h-11',
+            block ? 'h-11 w-full' : 'h-8 max-w-72',
+          )}
+          title={currentText}
+          value={chainId}
+          onChange={(e) => select(Number(e.target.value))}
+        >
+          {CHAINS.map((c) => (
+            <option key={c.id} value={c.id}>
+              {networkOptionText(c.id, c.name, hasMarket(c.id))}
+            </option>
+          ))}
+        </select>
+        <Chevron className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-3" />
+      </span>
     </span>
   );
 }

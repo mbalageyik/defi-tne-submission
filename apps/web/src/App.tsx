@@ -9,6 +9,8 @@ import { Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell, NAV } from './components/AppShell.js';
 import { safeDecode } from './lib/routes.js';
 import { AtlasGalleryPage } from './components/atlas/devRoute.js';
+import { cx } from './components/atlas/classes.js';
+import { PAGE_COLUMN } from './components/Page.js';
 
 /** A page component loaded on first use: `load` imports its module, `name` picks the export. */
 function page<M extends Record<string, unknown>>(load: () => Promise<M>, name: keyof M & string) {
@@ -52,11 +54,14 @@ function RouteEffects() {
   return null;
 }
 
-/** While a page's code loads: the frame stays, a caption says what is happening (no spinner). */
+/**
+ * While a page's code loads: the frame stays, one caption where the page will be (no spinner). The
+ * snapshot recorder and its site test wait for these words and the busy box to go.
+ */
 export function PageLoading() {
   return (
-    <div className="wrap page" aria-busy="true">
-      <span className="caption">Loading the page…</span>
+    <div className={cx(PAGE_COLUMN, 'pb-24 pt-10')} aria-busy="true">
+      <p className="text-caption text-fg-3">Loading the page…</p>
     </div>
   );
 }

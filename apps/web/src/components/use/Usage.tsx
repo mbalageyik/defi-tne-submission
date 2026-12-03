@@ -1,25 +1,29 @@
 /**
- * Quickstart and usage (docs/DESIGN.md §9.5): curl and OpenAI SDK snippets for the gateway's
- * OpenAI-compatible endpoint (the key read from $TNE_API_KEY), and what the gateway metered for the
- * key's wallet (GET /v1/usage): entitlements with their rate buckets, usage per series, recent receipts.
+ * Quickstart and usage (docs/DESIGN.md §4.7, §6.7): curl and OpenAI SDK snippets for the gateway's
+ * OpenAI-compatible endpoint (the key read from $TNE_API_KEY) in a night code card, against the gateway
+ * people can call on this network or a placeholder (never a local address on a public network or the
+ * Demo snapshot); and what the gateway metered for the key's wallet (GET /v1/usage): entitlements with
+ * their rate buckets, usage per series, recent receipts.
  */
-import { useState } from 'react';
+import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { formatDecimal } from '@tne/sdk';
 import { countText, provenanceText, timeCell } from '../../lib/format.js';
 import type { GatewayReceipt, GatewayUsage } from '../../lib/gateway.js';
 import { nameOf } from '../../lib/market.js';
-import { DEFAULT_GATEWAY_URL } from '../../lib/env.js';
 import { gatewayBase, useGatewayUsage } from '../../lib/pageQueries.js';
 import { useGatewayStatus } from '../../lib/services.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
-import { liveGatewayBase } from '../../lib/snapshot.js';
-import { quickstart } from '../../lib/use.js';
+import { isSnapshotChain, liveGatewayBase } from '../../lib/snapshot.js';
+import { placeholderNote, quickstart, sampleGateway } from '../../lib/use.js';
+import { cx, LABEL, NIGHT_PANEL, TAB_ITEM, TAB_LIST } from '../atlas/classes.js';
+import { KeyText } from '../atlas/KeyDecoder.js';
+import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
 import { CodeBlock } from '../CodeBlock.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { ServiceNotice } from '../ServiceNotice.js';
 import { Empty, ErrorState } from '../States.js';
-import { StatusChip } from '../StatusChip.js';
 import { Account, Missing } from '../Value.js';
+import { PanelHead } from './parts.js';
 
 type Lang = 'curl' | 'javascript' | 'python';
 const LANGS: readonly { readonly id: Lang; readonly label: string; readonly title: string }[] = [
@@ -28,31 +32,67 @@ const LANGS: readonly { readonly id: Lang; readonly label: string; readonly titl
   { id: 'python', label: 'OpenAI SDK · Python', title: 'pip install openai' },
 ];
 
-/** The line above the snippets when this build has no gateway for the network. */
-export const LOCAL_GATEWAY_NOTE = 'These point at the local gateway that pnpm dev starts; this public build hosts no gateway.';
+/** The line above the snippets when this build names no gateway for the network (kept for callers; see placeholderNote). */
+export const LOCAL_GATEWAY_NOTE = placeholderNote(false);
+
+/** The index of the tab an arrow key, Home or End moves to in a row of `n` tabs (null for other keys). */
+export function nextTab(key: string, at: number, n: number): number | null {
+  if (key === 'ArrowRight') return (at + 1) % n;
+  if (key === 'ArrowLeft') return (at - 1 + n) % n;
+  if (key === 'Home') return 0;
+  if (key === 'End') return n - 1;
+  return null;
+}
 
 export function Quickstart({ chainId, seriesId }: { readonly chainId: number; readonly seriesId: bigint | undefined }) {
   const [lang, setLang] = useState<Lang>('curl');
-  const configured = liveGatewayBase(chainId);
-  // Without a gateway for this network, the snippets still show the API: against the local stack's.
-  const base = configured ?? DEFAULT_GATEWAY_URL;
-  const q = quickstart(base, seriesId);
+  const id = useId();
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const live = liveGatewayBase(chainId);
+  const q = quickstart(sampleGateway(live), seriesId);
   const info = LANGS.find((l) => l.id === lang);
+  const at = LANGS.findIndex((l) => l.id === lang);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
+    const next = nextTab(e.key, at, LANGS.length);
+    if (next === null) return;
+    e.preventDefault();
+    const l = LANGS[next];
+    if (!l) return;
+    setLang(l.id);
+    tabs.current[next]?.focus();
+  };
   return (
-    <div className="stack">
-      {configured === null ? <p className="caption">{LOCAL_GATEWAY_NOTE}</p> : null}
-      <span className="seg" role="tablist" aria-label="Language">
-        {LANGS.map((l) => (
-          <button key={l.id} type="button" role="tab" aria-selected={lang === l.id} title={l.title} onClick={() => setLang(l.id)}>
+    <div className={cx(NIGHT_PANEL, 'flex min-w-0 flex-col gap-4 p-4 md:p-6')}>
+      <PanelHead label="Quickstart" caption="OpenAI-compatible: change the base URL and the key" />
+      {live === null ? <p className="max-w-none text-caption text-fg-2">{placeholderNote(isSnapshotChain(chainId))}</p> : null}
+      <div role="tablist" aria-label="Language" className={cx(TAB_LIST, 'flex-wrap gap-y-1 max-md:gap-x-4')} onKeyDown={onKeyDown}>
+        {LANGS.map((l, i) => (
+          <button
+            key={l.id}
+            ref={(el) => {
+              tabs.current[i] = el;
+            }}
+            type="button"
+            role="tab"
+            id={`${id}-${l.id}`}
+            aria-selected={lang === l.id}
+            aria-controls={`${id}-panel`}
+            tabIndex={lang === l.id ? 0 : -1}
+            title={l.title}
+            className={TAB_ITEM}
+            onClick={() => setLang(l.id)}
+          >
             {l.label}
           </button>
         ))}
-      </span>
-      <CodeBlock
-        label={info?.title ?? lang}
-        code={q[lang]}
-        note={`export TNE_API_KEY=<the key you signed> · model "auto" serves whatever your series' sellers run${seriesId !== undefined ? ` · X-TNE-Series pins series #${seriesId}` : ''}`}
-      />
+      </div>
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${lang}`} className="min-w-0">
+        <CodeBlock
+          label={info?.title ?? lang}
+          code={q[lang]}
+          note={`export TNE_API_KEY=<the key you signed> · model "auto" serves whatever your series' sellers run${seriesId !== undefined ? ` · X-TNE-Series pins series #${seriesId}` : ''}`}
+        />
+      </div>
     </div>
   );
 }
@@ -64,7 +104,8 @@ export function dTokText(decimal: string): string {
   return formatDecimal(scaled, { decimals: 2, dp: frac === '' || /^0*$/.test(frac) ? 0 : 2 });
 }
 
-const STATUS_TONES: Readonly<Record<GatewayReceipt['status'], 'ok' | 'critical' | 'neutral'>> = { ok: 'ok', failed: 'critical', cancelled: 'neutral' };
+const STATUS_TONES: Readonly<Record<GatewayReceipt['status'], StatusTone>> = { ok: 'ink', failed: 'down', cancelled: 'muted' };
+const STATUS_WORDS: Readonly<Record<GatewayReceipt['status'], string>> = { ok: 'ok', failed: 'failed', cancelled: 'cancelled' };
 const isoSeconds = (iso: string): bigint => BigInt(Math.floor(Date.parse(iso) / 1000));
 
 export function UsagePanel({
@@ -88,15 +129,16 @@ export function UsagePanel({
   if (apiKey === undefined) {
     return <Empty label="No key yet">Sign an API key above: the gateway answers usage questions for the key's wallet only.</Empty>;
   }
-  if (q.error) return <ErrorState label={`The gateway at ${base} did not answer`} error={q.error} onRetry={() => void q.refetch()} />;
+  const shown = liveGatewayBase(protocol.chainId);
+  if (q.error) return <ErrorState label={shown ? `The gateway at ${shown} did not answer` : 'The recorded gateway did not answer'} error={q.error} onRetry={() => void q.refetch()} />;
   const u: GatewayUsage | undefined = q.data;
   const ticker = (id: bigint): string => tickers.get(id) ?? u?.entitlements.find((e) => e.seriesId === id)?.ticker ?? `#${id}`;
   const caption = (n: number, what: string) =>
-    u ? provenanceText({ chainId: protocol.chainId, at: u.chainTime, n: [n, what], extra: [`gateway ${base}`, 'dTok = normalized tokens'] }) : undefined;
+    u ? provenanceText({ chainId: protocol.chainId, at: u.chainTime, n: [n, what], extra: [shown ? `gateway ${shown}` : 'recorded gateway', 'dTok = normalized tokens'] }) : undefined;
 
   type Entitlement = GatewayUsage['entitlements'][number];
   const entitlementColumns: Column<Entitlement>[] = [
-    { key: 'series', header: 'Series', mono: true, nowrap: true, primary: true, render: (e) => e.ticker },
+    { key: 'series', header: 'Series', primary: true, render: (e) => <KeyText text={e.ticker} /> },
     { key: 'lots', header: 'Units', align: 'right', render: (e) => countText(e.lots) },
     { key: 'rate', header: 'Rate dTok/min', label: 'Rate', align: 'right', render: (e) => dTokText(e.ratePerMinuteDTok) },
     {
@@ -109,58 +151,76 @@ export function UsagePanel({
         return b ? dTokText(b.levelDTok) : <Missing why="no request drawn on this series yet: the bucket is full" />;
       },
     },
-    { key: 'end', header: 'Window ends (UTC)', label: 'Ends', align: 'right', render: (e) => timeCell(e.end) },
+    { key: 'end', header: 'Window ends (UTC)', label: 'Ends', align: 'right', nowrap: true, render: (e) => timeCell(e.end) },
   ];
 
   type SeriesUsage = GatewayUsage['series'][number];
   const usageColumns: Column<SeriesUsage>[] = [
-    { key: 'series', header: 'Series', mono: true, nowrap: true, primary: true, render: (s) => ticker(s.seriesId) },
+    { key: 'series', header: 'Series', primary: true, render: (s) => <KeyText text={ticker(s.seriesId)} /> },
     { key: 'requests', header: 'Requests', align: 'right', render: (s) => countText(s.requests) },
-    { key: 'failed', header: 'Failed', align: 'right', render: (s) => <span className={s.failed > 0 ? 'tone-critical' : undefined}>{countText(s.failed)}</span> },
+    { key: 'failed', header: 'Failed', align: 'right', render: (s) => <span className={s.failed > 0 ? 'text-down' : undefined}>{countText(s.failed)}</span> },
     { key: 'dtok', header: 'Metered dTok', label: 'Metered', align: 'right', render: (s) => dTokText(s.dTok) },
   ];
 
   const receiptColumns: Column<GatewayReceipt>[] = [
     { key: 'at', header: 'Time (UTC)', label: 'Time', nowrap: true, primary: true, render: (r) => timeCell(isoSeconds(r.at)) },
-    { key: 'series', header: 'Series', mono: true, nowrap: true, render: (r) => ticker(r.seriesId) },
+    { key: 'series', header: 'Series', render: (r) => <KeyText text={ticker(r.seriesId)} /> },
     { key: 'seller', header: 'Served by', render: (r) => <Account address={r.seller} name={nameOf(names, protocol.chainId, r.seller)} /> },
-    { key: 'model', header: 'Model', mono: true, hidePhone: true, render: (r) => r.model },
-    { key: 'status', header: 'Status', render: (r) => <StatusChip tone={STATUS_TONES[r.status]} label={r.status} title={r.error ?? undefined} /> },
+    { key: 'model', header: 'Model', mono: true, hidePhone: true, render: (r) => <span className="break-code">{r.model}</span> },
+    { key: 'status', header: 'Status', render: (r) => <StatusDot tone={STATUS_TONES[r.status]} label={STATUS_WORDS[r.status]} title={r.error ?? undefined} /> },
     { key: 'dtok', header: 'dTok', align: 'right', render: (r) => dTokText(r.dTok) },
     { key: 'speed', header: 'tok/s', align: 'right', hidePhone: true, render: (r) => (r.tokPerSec === null ? <Missing why="not measured" /> : r.tokPerSec.toFixed(1)) },
   ];
 
   return (
-    <div className="stack">
-      <DataTable
-        label="Entitlements"
-        mobile="stack2"
-        columns={entitlementColumns}
-        rows={u?.entitlements}
-        loading={q.isLoading}
-        rowKey={(e) => String(e.seriesId)}
-        empty={<Empty label="Nothing to draw now">The key's wallet holds no units of a series inside its delivery window.</Empty>}
-        caption={caption(u?.entitlements.length ?? 0, 'series in delivery')}
-      />
-      <DataTable
-        label="Usage per series"
-        mobile="stack2"
-        columns={usageColumns}
-        rows={u?.series}
-        loading={q.isLoading}
-        rowKey={(s) => String(s.seriesId)}
-        empty={<Empty label="No requests yet">Send one with the quickstart or the box below.</Empty>}
-        caption={caption(u?.series.length ?? 0, 'series used since the gateway started')}
-      />
-      <DataTable
-        label="Recent requests"
-        columns={receiptColumns}
-        rows={u ? [...u.recent].reverse() : undefined}
-        loading={q.isLoading}
-        rowKey={(r) => r.id}
-        empty={<Empty label="No receipts yet" />}
-        caption={caption(u?.recent.length ?? 0, 'receipts, newest first')}
-      />
+    <div className="flex min-w-0 flex-col gap-10">
+      <div className="grid min-w-0 gap-10 xl:grid-cols-2 xl:gap-x-6">
+        <div className="min-w-0">
+          <h3 className={LABEL}>Entitlements</h3>
+          <div className="mt-2 min-w-0">
+            <DataTable
+              label="Entitlements"
+              mobile="stack2"
+              columns={entitlementColumns}
+              rows={u?.entitlements}
+              loading={q.isLoading}
+              rowKey={(e) => String(e.seriesId)}
+              empty={<Empty label="Nothing to draw now">The key's wallet holds no units of a series inside its delivery window.</Empty>}
+              caption={caption(u?.entitlements.length ?? 0, 'series in delivery')}
+            />
+          </div>
+        </div>
+        <div className="min-w-0">
+          <h3 className={LABEL}>Usage per series</h3>
+          <div className="mt-2 min-w-0">
+            <DataTable
+              label="Usage per series"
+              mobile="stack2"
+              columns={usageColumns}
+              rows={u?.series}
+              loading={q.isLoading}
+              rowKey={(s) => String(s.seriesId)}
+              empty={<Empty label="No requests yet">Send one with the quickstart or the console above.</Empty>}
+              caption={caption(u?.series.length ?? 0, 'series used since the gateway started')}
+            />
+          </div>
+        </div>
+      </div>
+      <div className="min-w-0">
+        <h3 className={LABEL}>Recent requests</h3>
+        <div className="mt-2 min-w-0">
+          <DataTable
+            label="Recent requests"
+            mobile="stack2"
+            columns={receiptColumns}
+            rows={u ? [...u.recent].reverse() : undefined}
+            loading={q.isLoading}
+            rowKey={(r) => r.id}
+            empty={<Empty label="No receipts yet">Each request through the gateway leaves a receipt here: who served it and what it metered.</Empty>}
+            caption={caption(u?.recent.length ?? 0, 'receipts, newest first')}
+          />
+        </div>
+      </div>
     </div>
   );
 }

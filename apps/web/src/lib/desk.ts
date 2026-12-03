@@ -26,6 +26,7 @@ import {
   sliceIndexKey,
   STOLEN_INVENTORY_FLOOR_BPS,
   type Corridor,
+  type Deployment,
 } from '@tne/sdk';
 import { bytes32Text } from './bytes.js';
 import { optionalRead } from './chainReads.js';
@@ -470,6 +471,8 @@ export interface TimelineStep {
   readonly actor?: Address;
   readonly note?: Hex;
   readonly transactionHash?: Hex;
+  /** For an exit: the state the slice left (Consent requested, for a refusal). */
+  readonly from?: number;
 }
 
 export interface SliceTimeline {
@@ -499,7 +502,7 @@ export function sliceTimeline(state: number, transitions: readonly SliceTransiti
   });
   const exits = transitions
     .filter((t) => !(SLICE_MAIN_PATH as readonly number[]).includes(t.to))
-    .map((t) => withEntry(t.to, t.to === state ? 'current' : 'done'));
+    .map((t): TimelineStep => ({ ...withEntry(t.to, t.to === state ? 'current' : 'done'), from: t.from }));
   const possibleExits = Object.entries(SLICE_EXITS)
     .filter(([, from]) => (from as readonly number[]).includes(state))
     .map(([to]) => Number(to));
@@ -911,3 +914,54 @@ export function sliceCash(slice: Pick<SliceRecord, 'askPrice' | 'mode'>): Return
 
 /** Modes in display order. */
 export const SALE_MODES: readonly number[] = [SaleMode.Desk, SaleMode.RFQ, SaleMode.Posted];
+
+// ── Page helpers ──────────────────────────────────────────────────────────────────────────
+
+/** A slice id from the route ("3"); undefined for anything but a positive whole number. */
+export function parseSliceId(raw: string | undefined): bigint | undefined {
+  if (raw === undefined || !/^\d{1,30}$/.test(raw)) return undefined;
+  const id = BigInt(raw);
+  return id > 0n ? id : undefined;
+}
+
+/** The chains among `deployments`, other than `chainId`, whose deployment has a CommitmentDesk. */
+export function chainsWithDesk(chainId: number, deployments: readonly Pick<Deployment, 'chainId' | 'contracts'>[]): number[] {
+  return deployments.filter((d) => d.chainId !== chainId && !!d.contracts.CommitmentDesk).map((d) => d.chainId);
+}
+
+/** What a slice in each state is doing, in a few words (one group per phrase, in lifecycle order). */
+const STAGE_WORDS: Readonly<Record<number, string>> = {
+  [SliceState.Intake]: 'in review',
+  [SliceState.Attested]: 'in review',
+  [SliceState.KybCleared]: 'in review',
+  [SliceState.ConsentPrecheck]: 'in review',
+  [SliceState.Listed]: 'listed',
+  [SliceState.Matched]: 'matched',
+  [SliceState.ConsentRequested]: 'waiting for consent',
+  [SliceState.Consented]: 'consented',
+  [SliceState.Executed]: 'executed',
+  [SliceState.Settled]: 'settled',
+  [SliceState.Printed]: 'printed',
+  [SliceState.Rejected]: 'rejected',
+  [SliceState.Withdrawn]: 'withdrawn',
+  [SliceState.Expired]: 'expired',
+  [SliceState.Refused]: 'refused',
+  [SliceState.FailedExecution]: 'failed in execution',
+  [SliceState.Refunded]: 'refunded',
+};
+
+/**
+ * How many slices stand where, in lifecycle order: "1 listed, 1 waiting for consent, 5 printed and 1
+ * refused". Null for no slices.
+ */
+export function stageCounts(slices: readonly Pick<SliceRecord, 'state'>[]): string | null {
+  const counts = new Map<string, number>();
+  const order = [...slices].map((s) => s.state).sort((a, b) => a - b);
+  for (const state of order) {
+    const word = STAGE_WORDS[state] ?? `in state ${state}`;
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  const parts = [...counts.entries()].map(([word, n]) => `${n} ${word}`);
+  if (parts.length === 0) return null;
+  return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]!}`;
+}

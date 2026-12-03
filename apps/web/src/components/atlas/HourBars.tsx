@@ -69,9 +69,15 @@ export function HourBars({ bars, now, valueText, unit, height = 200, timeText = 
     const max = Math.max(1e-9, ...sorted.map((b) => b.value));
     const y = linearScale([0, max], [height - PAD.bottom, PAD.top]);
     const ticks = timeTicks(t0, t1, plotW, 48, [6, 12, 24]);
-    const labels = ticks.map((t) => ({ t, text: hourTickText(t), at: PAD.left + ((t - t0) / HOUR) * slot }));
+    // each label starts at its tick, moved left where it would run past the plot's right edge
+    const labels = ticks.map((t) => {
+      const text = hourTickText(t);
+      const w = textWidth(text, TICK_STYLE);
+      const tick = PAD.left + ((t - t0) / HOUR) * slot;
+      return { t, text, w, tick, at: Math.max(0, Math.min(tick, width - PAD.right - w)) };
+    });
     const keep = thinLabels(
-      labels.map((l) => ({ at: l.at, width: textWidth(l.text, TICK_STYLE), anchor: 'start' as const })),
+      labels.map((l) => ({ at: l.at, width: l.w, anchor: 'start' as const })),
       8,
     ).map((i) => labels[i]!);
     return { slot, barW, x, y, keep };
@@ -102,7 +108,7 @@ export function HourBars({ bars, now, valueText, unit, height = 200, timeText = 
             <g className="font-mono" fontSize={11} fill="var(--a-fg-3)">
               {geo.keep.map((l) => (
                 <g key={l.t}>
-                  <line x1={crisp(l.at)} x2={crisp(l.at)} y1={height - PAD.bottom} y2={height - PAD.bottom + 4} stroke="var(--a-edge)" />
+                  <line x1={crisp(l.tick)} x2={crisp(l.tick)} y1={height - PAD.bottom} y2={height - PAD.bottom + 4} stroke="var(--a-edge)" />
                   <text x={l.at} y={height - 8}>
                     {l.text}
                   </text>

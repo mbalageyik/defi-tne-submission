@@ -313,6 +313,42 @@ export function exitText(status: ExitStatus, rules: ExitRules | null, now: bigin
   }
 }
 
+/** A station of an exit on chain time (unix seconds), for the exit's time rail. */
+export interface ExitStation {
+  readonly key: 'requested' | 'opens' | 'closes';
+  readonly label: string;
+  readonly at: bigint;
+  /** The window is open and about to close: drawn in caution. */
+  readonly caution: boolean;
+}
+
+/**
+ * The stations of an account's exit: when it was requested, when its window opens and when it closes.
+ * With no request they show what a request made now would give. The request
+ * time is not stored on chain: it is the window's opening less the cooldown (never later than now). The
+ * closing station turns to caution in the last quarter of an open window (at least the last hour). Null
+ * on a fund without two-step exits.
+ */
+export function exitStations(rules: ExitRules | null, status: ExitStatus, now: bigint): ExitStation[] | null {
+  if (!rules || status.phase === 'free') return null;
+  if (status.phase === 'none' || status.opensAt === null || status.closesAt === null) {
+    const opens = now + rules.cooldown;
+    return [
+      { key: 'requested', label: 'Request now', at: now, caution: false },
+      { key: 'opens', label: 'Window opens', at: opens, caution: false },
+      { key: 'closes', label: 'Window closes', at: opens + rules.window, caution: false },
+    ];
+  }
+  const requested = status.opensAt - rules.cooldown < now ? status.opensAt - rules.cooldown : now;
+  const lastStretch = rules.window / 4n > 3_600n ? rules.window / 4n : 3_600n;
+  const closing = status.phase === 'open' && status.closesAt - now <= lastStretch;
+  return [
+    { key: 'requested', label: 'Requested', at: requested, caution: false },
+    { key: 'opens', label: 'Window opens', at: status.opensAt, caution: false },
+    { key: 'closes', label: 'Window closes', at: status.closesAt, caution: closing },
+  ];
+}
+
 /** Why the account cannot withdraw now, by its exit phase; undefined when the window is open with shares in it. */
 function exitBlocker(status: ExitStatus): string | undefined {
   switch (status.phase) {
@@ -426,7 +462,7 @@ export function planVaultRedeemAll(
     plan: {
       steps: [
         {
-          label: `Redeem ${shares === account.shares ? 'all shares' : 'the covered shares'} (≈ ${moneyText(worth)} ${symbol})`,
+          label: `Redeem ${shares === account.shares ? 'all shares' : 'the covered shares'} (about ${moneyText(worth)} ${symbol})`,
           request: { address: protocol.addresses.vault, abi: assuranceVaultAbi, functionName: 'redeem', args: [shares, account.address, account.address] },
         },
       ],

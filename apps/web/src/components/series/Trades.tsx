@@ -1,15 +1,16 @@
 /**
- * Recent trades of one series (docs/DESIGN.md §9.3): every fill from CapacityExchange's Trade events, newest
- * first, with the price in the transacted tone, both counterparties and the transaction.
+ * Recent trades of one series (docs/DESIGN.md §4.3, DataTable "Recent trades"): every fill from
+ * CapacityExchange's Trade events, newest first, with the price in ink, both counterparties and the
+ * transaction (an explorer link where the network has one, else the hash as text with the full value
+ * as its title).
  */
-import { explorerUrl, shortAddress } from '@tne/sdk';
-import { sourceChip } from '../../lib/chips.js';
-import { countText, moneyText, provenanceText, timeCell } from '../../lib/format.js';
+import { explorerUrl, shortAddress, Source } from '@tne/sdk';
+import { countText, moneyText, priceText, provenanceText, timeCell } from '../../lib/format.js';
 import { nameOf, type SeriesDetail, type TradeRow } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { ExternalMark } from '../atlas/icons.js';
 import { DataTable, type Column } from '../DataTable.js';
-import { StatusChip } from '../StatusChip.js';
-import { Account, Price } from '../Value.js';
+import { Account } from '../Value.js';
 
 export interface TradesProps {
   readonly protocol: DeployedProtocol;
@@ -22,10 +23,10 @@ export function Trades({ protocol, detail, names, account }: TradesProps) {
   const isYou = (a: string): boolean => account !== undefined && a.toLowerCase() === account.toLowerCase();
   const columns: Column<TradeRow>[] = [
     { key: 'time', header: 'Time (UTC)', label: 'Time', nowrap: true, primary: true, render: (t) => (t.timestamp > 0n ? timeCell(t.timestamp) : `block ${t.blockNumber}`) },
-    { key: 'price', header: 'Price', align: 'right', render: (t) => <Price value={t.price} kind="transacted" /> },
+    { key: 'price', header: 'Price', align: 'right', render: (t) => <span className="text-fg tabular-nums">{priceText(t.price)}</span> },
     { key: 'lots', header: 'Lots', align: 'right', render: (t) => countText(t.lots) },
     { key: 'notional', header: 'Notional', align: 'right', render: (t) => moneyText(t.notional) },
-    { key: 'source', header: 'Source', render: (t) => <StatusChip chip={sourceChip(t.source)} /> },
+    { key: 'source', header: 'Source', render: (t) => <span className="text-fg-2">{t.source === Source.Resale ? 'Resale' : 'Primary'}</span> },
     { key: 'buyer', header: 'Buyer', render: (t) => <Account address={t.buyer} name={nameOf(names, protocol.chainId, t.buyer)} you={isYou(t.buyer)} /> },
     { key: 'seller', header: 'Seller', render: (t) => <Account address={t.seller} name={nameOf(names, protocol.chainId, t.seller)} you={isYou(t.seller)} /> },
     {
@@ -37,11 +38,12 @@ export function Trades({ protocol, detail, names, account }: TradesProps) {
         const href = explorerUrl(protocol.chainId, 'tx', t.transactionHash, protocol.explorer);
         const text = shortAddress(t.transactionHash, 6, 4);
         return href ? (
-          <a href={href} target="_blank" rel="noreferrer" title={t.transactionHash}>
-            {text} ↗
+          <a href={href} target="_blank" rel="noreferrer" title={t.transactionHash} className="inline-flex items-center gap-1 text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+            {text}
+            <ExternalMark className="text-fg-3" />
           </a>
         ) : (
-          <span className="addr" title={`${t.transactionHash} (no block explorer on this network)`}>
+          <span className="font-mono text-fg-2" title={`${t.transactionHash} (no block explorer on this network)`}>
             {text}
           </span>
         );
@@ -53,20 +55,17 @@ export function Trades({ protocol, detail, names, account }: TradesProps) {
     <DataTable
       label="Recent trades"
       mobile="stack2"
+      dense
       columns={columns}
       rows={detail.trades}
       rowKey={(t) => `${t.transactionHash}:${t.logIndex}`}
-      empty={<span className="caption">No trades in this series yet. The first fill prints here and feeds the index.</span>}
+      empty={<span className="text-caption text-fg-3">No trades in this series yet. The first primary fill prints here and feeds the index.</span>}
       caption={provenanceText({
         chainId: protocol.chainId,
         block: detail.head.number,
         at: detail.now,
         n: [detail.tradeCount, detail.tradeCount === 1 ? 'trade' : 'trades'],
-        extra: [
-          ...(shown < detail.tradeCount ? [`latest ${shown} shown`] : []),
-          'prices $/M dTok',
-          `notional ${protocol.network.tokenSymbol}`,
-        ],
+        extra: [...(shown < detail.tradeCount ? [`latest ${shown} shown`] : []), 'prices $/M dTok', `notional ${protocol.network.tokenSymbol}`],
       })}
     />
   );

@@ -1,0 +1,132 @@
+/**
+ * Sheet 3 · Start here (docs/DESIGN.md §4.1): who does what, as a table (the role with its map symbol,
+ * what you do, the page, and on the demo chains the demo account to act or view as), beside a night code
+ * card that calls the gateway the way one calls OpenAI. A table and a code card, not a grid of role cards.
+ * The code names the configured gateway, else a placeholder: never 127.0.0.1 off the local devnet.
+ */
+import { Link } from 'react-router-dom';
+import { isLocalChain } from '@tne/sdk';
+import { demoAccountAt, shortDemoName } from '../../lib/demoAccounts.js';
+import { useSelectedChainId } from '../../lib/network.js';
+import { isDemoChain, isSnapshotChain, liveGatewayBase } from '../../lib/snapshot.js';
+import { useActAs } from '../../lib/useActAs.js';
+import { quickstart } from '../../lib/use.js';
+import { buttonClass, cx, NIGHT_PANEL } from '../atlas/classes.js';
+import { LinkArrow, Symbol, type SymbolKind } from '../atlas/icons.js';
+import { SheetHeader } from '../atlas/SheetHeader.js';
+import { CopyButton } from '../CopyButton.js';
+import { DataTable, type Column } from '../DataTable.js';
+import { Missing } from '../Value.js';
+
+interface RoleRow {
+  readonly role: string;
+  readonly symbol: SymbolKind;
+  readonly what: string;
+  readonly to: string;
+  readonly page: string;
+  readonly demo: number | null;
+}
+
+const ROLES: readonly RoleRow[] = [
+  { role: 'Provider, local hardware', symbol: 'local', what: 'Register, post $25 or more, sell hourly lots', to: '/provide', page: 'Provide', demo: 9 },
+  { role: 'Provider, data center', symbol: 'dc', what: 'Qualify at G1 to G2, post 10%, sell day, week and month lots', to: '/provide', page: 'Provide', demo: 5 },
+  { role: 'Buyer', symbol: 'buyer', what: 'Buy lots, sign an API key, call the endpoint', to: '/markets', page: 'Markets', demo: 13 },
+  { role: 'Holder of a commitment', symbol: 'desk', what: "Assign a slice with the provider's consent", to: '/desk', page: 'Desk', demo: 17 },
+  { role: 'Assurance Fund depositor', symbol: 'lp', what: 'Deposit into the Delivery Assurance Fund', to: '/assurance', page: 'Assurance', demo: 16 },
+  { role: 'Protocol or risk team', symbol: 'feed', what: 'Read the index and its feeds', to: '/index', page: 'Index', demo: null },
+];
+
+/** The base URL a code sample may show on `chainId`: the configured gateway, else a placeholder. */
+export function sampleBase(chainId: number): string {
+  return liveGatewayBase(chainId) ?? 'https://<your-gateway>';
+}
+
+export function StartHere() {
+  const chainId = useSelectedChainId();
+  const demo = isDemoChain(chainId);
+  const snapshot = isSnapshotChain(chainId);
+  const actAs = useActAs();
+  const base = sampleBase(chainId);
+  const code = quickstart(base).python;
+  const columns: Column<RoleRow>[] = [
+    {
+      key: 'role',
+      header: 'Role',
+      primary: true,
+      render: (r) => (
+        <span className="inline-flex items-center gap-2.5 font-medium text-fg">
+          <Symbol kind={r.symbol} className="text-fg" />
+          {r.role}
+        </span>
+      ),
+    },
+    { key: 'what', header: 'What you do here', block: true, render: (r) => <span className="text-fg-2">{r.what}</span> },
+    {
+      key: 'page',
+      header: 'Page',
+      nowrap: true,
+      render: (r) => (
+        <Link to={r.to} className="font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+          <LinkArrow>{r.page}</LinkArrow>
+        </Link>
+      ),
+    },
+  ];
+  if (demo) {
+    columns.push({
+      key: 'demo',
+      header: snapshot ? 'View as (read-only)' : 'Act as (local devnet)',
+      nowrap: true,
+      render: (r) =>
+        r.demo === null ? (
+          <Missing why="no wallet needed to read" />
+        ) : (
+          <button type="button" className={buttonClass('secondary', 'sm')} onClick={() => void actAs(r.demo!)}>
+            {shortDemoName(demoAccountAt(r.demo).name)}
+          </button>
+        ),
+    });
+  }
+  return (
+    <section aria-labelledby="start-head">
+      <SheetHeader
+        sheet={3}
+        label="Start here"
+        id="start-head"
+        title="Where to start, by what you do"
+        dek={
+          demo
+            ? snapshot
+              ? "Demo accounts are the seed's fictional participants; the recording shows what each one held, read-only."
+              : "Demo accounts are the seed's fictional participants; the local node holds their keys, so no wallet is needed."
+            : 'Connect a browser wallet on the page of your role; every balance on this network is a test token with no value.'
+        }
+      />
+      <div className="mt-8 grid min-w-0 grid-cols-1 gap-x-10 gap-y-10 xl:grid-cols-12">
+        <div className="min-w-0 xl:col-span-7">
+          <DataTable columns={columns} rows={ROLES} rowKey={(r) => r.role} label="Where to start" mobile="stack" />
+        </div>
+        <div className={cx(NIGHT_PANEL, 'min-w-0 self-start p-5 xl:col-span-5')}>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0">
+              <h3 className="type-label text-fg">Call it like OpenAI</h3>
+              <p className="mt-1 text-caption text-fg-3">Python, the OpenAI SDK, the key in TNE_API_KEY</p>
+            </div>
+            <CopyButton text={code} what="the Python example" />
+          </div>
+          <pre tabIndex={0} className="mt-4 max-w-full overflow-x-auto rounded-sm bg-inset p-4 font-mono text-code text-fg">
+            <code>{code}</code>
+          </pre>
+          <p className="mt-3 text-caption text-fg-3">
+            {isLocalChain(chainId)
+              ? 'The local gateway of this devnet; sign a key on Use and draw on the units you hold.'
+              : 'Point base_url at a gateway that serves this deployment; sign a key on Use and draw on the units you hold.'}
+          </p>
+          <Link to="/use" className="mt-3 inline-flex text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+            <LinkArrow>Sign an API key on Use</LinkArrow>
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}

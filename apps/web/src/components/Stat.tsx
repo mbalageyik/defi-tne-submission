@@ -1,12 +1,16 @@
 /**
- * A figure with its provenance (docs/DESIGN.md §4): label, value + unit, then a caption with the
- * timestamp and sample count. `value: null` renders the em dash with `missing` as its title.
+ * A figure with its provenance (docs/DESIGN.md §3.2): the label in the label face, the value in the
+ * figure face (never wrapped, never cut: the unit moves under it when the cell is narrow), the unit,
+ * a note and the provenance caption. No border of its own: StatStrip draws the rules between cells.
+ * `value: null` renders the em dash with `missing` as its reason.
  */
 import type { ReactNode } from 'react';
 import { annotate, type IntLike } from '@tne/sdk';
+import { cx } from './atlas/classes.js';
 import { Missing } from './Value.js';
 
-export type StatTone = 'transacted' | 'posted' | 'neutral' | 'ok' | 'critical';
+/** `transacted`, `posted`, `neutral` and `ok` are ink (a price says what it is in its label); `critical` down, `caution` shortfall, `live` now. */
+export type StatTone = 'transacted' | 'posted' | 'neutral' | 'ok' | 'critical' | 'caution' | 'live';
 
 export interface StatProps {
   readonly label: string;
@@ -21,26 +25,46 @@ export interface StatProps {
   readonly note?: ReactNode;
   /** Why the value is missing (title of the em dash). */
   readonly missing?: string;
-  readonly size?: 'l' | 'm';
+  /** xl: the lead figure of a page or strip; l: settlement totals; m: compact cells. */
+  readonly size?: 'xl' | 'l' | 'm';
+  readonly className?: string | undefined;
 }
 
-export function Stat({ label, value, unit, at, n, tone = 'neutral', note, missing = 'no observations yet', size = 'l' }: StatProps) {
+const TONE: Readonly<Record<StatTone, string>> = {
+  transacted: 'text-fg',
+  posted: 'text-fg',
+  neutral: 'text-fg',
+  ok: 'text-fg',
+  critical: 'text-down',
+  caution: 'text-caution',
+  live: 'text-live',
+};
+
+const SIZE: Readonly<Record<NonNullable<StatProps['size']>, string>> = {
+  xl: 'text-fig-xl',
+  l: 'text-fig-l',
+  m: 'text-fig-m',
+};
+
+export function Stat({ label, value, unit, at, n, tone = 'neutral', note, missing = 'no observations yet', size = 'l', className }: StatProps) {
   const caption = at !== undefined || n !== undefined ? statCaption(at, n) : undefined;
   return (
-    <div className={`stat${size === 'm' ? ' stat--m' : ''}`}>
-      <div className="stat__label">{label}</div>
-      <div className="stat__value">
+    <div className={className}>
+      <div className="type-label text-fg-3">{label}</div>
+      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
         {value === null ? (
-          <Missing why={missing} />
+          <span className={cx('type-figure text-fg-3', SIZE[size])}>
+            <Missing why={missing} />
+          </span>
         ) : (
           <>
-            <span className={`tone-${tone}`}>{value}</span>
-            {unit ? <span className="stat__unit">{unit}</span> : null}
+            <span className={cx('type-figure', SIZE[size], TONE[tone])}>{value}</span>
+            {unit ? <span className="whitespace-nowrap text-ui text-fg-3">{unit}</span> : null}
           </>
         )}
       </div>
-      {note ? <div className="stat__note">{note}</div> : null}
-      {caption ? <div className="stat__caption caption">{caption}</div> : null}
+      {note ? <div className="mt-1 text-caption text-fg-2">{note}</div> : null}
+      {caption ? <div className="mt-1 text-caption text-fg-3">{caption}</div> : null}
     </div>
   );
 }

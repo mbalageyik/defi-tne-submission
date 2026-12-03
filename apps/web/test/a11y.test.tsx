@@ -36,7 +36,7 @@ const order = (id: bigint, side: number, price: bigint): BookOrder => ({
 describe('accessible names', () => {
   it('reads a missing value as its reason, not as a dash', () => {
     const out = renderToStaticMarkup(<Stat label="Best bid" value={null} missing="no resting bid" />);
-    assert.ok(out.includes('<span aria-hidden="true">—</span><span class="visually-hidden">no resting bid</span>'));
+    assert.ok(out.includes('<span aria-hidden="true">—</span><span class="sr-only">no resting bid</span>'), out);
   });
 
   it('heads the order book action column and names each take button after its order', () => {
@@ -57,7 +57,7 @@ describe('accessible names', () => {
         </QueryClientProvider>
       </WagmiProvider>,
     );
-    assert.equal(out.split('<span class="visually-hidden">Action</span>').length - 1, 2, 'asks and bids');
+    assert.equal(out.split('<span class="sr-only">Action</span>').length - 1, 2, 'asks and bids');
     assert.ok(out.includes('aria-label="Buy into ask #41 at $2.455"'));
     assert.ok(out.includes('aria-label="Sell into bid #42 at $2.430"'));
   });
@@ -79,9 +79,11 @@ describe('announcements', () => {
         onDismiss={() => undefined}
       />,
     );
-    assert.ok(out.startsWith('<div class="toasts" role="status" aria-live="polite">'));
-    assert.ok(out.includes('<div class="toast toast--pending">'));
-    assert.ok(out.includes('<div class="toast toast--error" role="alert">'));
+    assert.match(out, /^<div class="[^"]*" role="status" aria-live="polite">/);
+    // Both toasts sit inside the one polite region; only the failure is an alert.
+    assert.equal(out.match(/role="alert"/g)?.length, 1);
+    assert.ok(out.indexOf('role="alert"') > out.indexOf('Buy 2 lots'), 'the pending toast is not an alert');
+    assert.match(out, /role="alert">.*Trading in this series has closed/);
   });
 });
 

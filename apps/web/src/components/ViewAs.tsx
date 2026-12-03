@@ -4,12 +4,14 @@
  * header control and the in-page prompt. The header control also disconnects a browser wallet while
  * the snapshot is shown: nothing was recorded for its address, and nothing can be sent here.
  */
-import { useEffect, type KeyboardEvent } from 'react';
+import { useEffect, useRef } from 'react';
 import { useAccount, useDisconnect } from 'wagmi';
 import { DEMO_ACCOUNTS, DEMO_GROUPS, demoAccountAt, demoAccountOf, isDemoConnector, shortDemoName } from '../lib/demoAccounts.js';
 import { explainError } from '../lib/errors.js';
 import { useActAs } from '../lib/useActAs.js';
 import { useDisclosure } from '../lib/useDisclosure.js';
+import { AccountButton, focusFirstItem, MENU_GROUP, MENU_ITEM, MENU_PANEL, MENU_RULE, MENU_TEXT, MenuMeta, menuKeyDown } from './AccountMenu.js';
+import { buttonClass, cx, INSET } from './atlas/classes.js';
 import { useToasts } from './Toast.js';
 
 const ROLE_WORD: Readonly<Record<string, string>> = {
@@ -22,8 +24,6 @@ const ROLE_WORD: Readonly<Record<string, string>> = {
   liquidityProvider: 'fund LP',
   corporateSeller: 'desk seller',
 };
-
-const ITEMS = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
 
 /** Opens the snapshot as the demo account at `index`; says so in a toast when it cannot. */
 function useViewAs(): (index: number) => Promise<boolean> {
@@ -47,6 +47,7 @@ export function ViewAsControl() {
   const { disconnect } = useDisconnect();
   const viewAs = useViewAs();
   const menu = useDisclosure<HTMLDivElement>();
+  const button = useRef<HTMLButtonElement>(null);
   const viewing = isDemoConnector(connector) ? demoAccountOf(address) : undefined;
 
   // A browser wallet has nothing recorded here and nothing to send to: the snapshot shows demo accounts only.
@@ -55,47 +56,31 @@ export function ViewAsControl() {
   }, [isConnected, connector, disconnect]);
 
   // Focus the account being viewed (or the first one) when the menu opens, as a menu button does.
-  const { open, ref } = menu;
+  const { open, ref, close } = menu;
   useEffect(() => {
-    if (!open) return;
-    const panel = ref.current?.querySelector<HTMLElement>('[role="menu"]');
-    (panel?.querySelector<HTMLElement>('[aria-checked="true"]') ?? panel?.querySelector<HTMLElement>(ITEMS))?.focus();
+    if (open) focusFirstItem(ref.current);
   }, [open, ref]);
 
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
-    const items = [...e.currentTarget.querySelectorAll<HTMLElement>(ITEMS)];
-    if (items.length === 0) return;
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next =
-      e.key === 'ArrowDown' ? (at + 1) % items.length : e.key === 'ArrowUp' ? (at <= 0 ? items.length - 1 : at - 1) : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : -1;
-    if (next < 0) return;
-    e.preventDefault();
-    items[next]?.focus();
-  };
-
   return (
-    <div className="menu" ref={menu.ref}>
-      <button
-        type="button"
-        className={`btn account-button${viewing ? '' : ' btn--primary'}`}
-        data-testid="account-menu"
-        aria-haspopup="menu"
-        aria-expanded={menu.open}
-        title="The demo snapshot is read-only: view it as one of the seed's demo accounts"
-        onClick={menu.toggle}
-      >
-        {viewing ? <span className="faint">VIEW ·</span> : null}
-        <span className="account-button__name">{viewing ? viewing.name : 'View as…'}</span>
-      </button>
-      {menu.open ? (
-        <div className="menu__panel" role="menu" aria-label="View as" onKeyDown={onKeyDown}>
-          <div className="menu__text" role="presentation">
+    <div className="relative min-w-0" ref={menu.ref}>
+      <AccountButton
+        buttonRef={button}
+        open={open}
+        onToggle={menu.toggle}
+        name={viewing ? viewing.name : 'View as…'}
+        prefix={viewing ? 'View' : undefined}
+        connected={viewing !== undefined}
+        title={viewing ? `Viewing the recording as ${viewing.name} (read-only)` : "The demo snapshot is read-only: view it as one of the seed's demo accounts"}
+      />
+      {open ? (
+        <div className={MENU_PANEL} role="menu" aria-label="View as" onKeyDown={(e) => menuKeyDown(e, close, button)}>
+          <div className={MENU_TEXT} role="presentation">
             See the recording as a seed account: its holdings, positions and slices. Read-only: nothing is signed or sent. Names are
             fictional.
           </div>
           {DEMO_GROUPS.map((g) => (
             <div key={g.label} role="group" aria-label={g.label}>
-              <div className="menu__group" role="presentation">
+              <div className={MENU_GROUP} role="presentation">
                 {g.label}
               </div>
               {DEMO_ACCOUNTS.filter((a) => g.roles.includes(a.role)).map((a) => (
@@ -104,28 +89,29 @@ export function ViewAsControl() {
                   type="button"
                   role="menuitemradio"
                   aria-checked={viewing?.index === a.index}
-                  className="menu__item"
-                  onClick={() => void viewAs(a.index).then((ok) => (ok ? menu.close() : undefined))}
+                  className={MENU_ITEM}
+                  onClick={() => void viewAs(a.index).then((ok) => (ok ? close() : undefined))}
                 >
-                  <span>{a.name}</span>
-                  <span className="menu__meta">
+                  <span className="min-w-0">{a.name}</span>
+                  <MenuMeta>
                     #{a.index} · {ROLE_WORD[a.role] ?? a.role}
-                  </span>
+                  </MenuMeta>
                 </button>
               ))}
             </div>
           ))}
           {viewing && connector ? (
             <>
-              <div className="menu__rule" role="separator" />
-              <div className="menu__actions" role="presentation">
+              <div className={MENU_RULE} role="separator" />
+              <div className="px-2.5 py-1.5" role="presentation">
                 <button
                   type="button"
                   role="menuitem"
-                  className="btn btn--small"
+                  className={buttonClass('secondary', 'sm')}
                   onClick={() => {
                     disconnect({ connector });
-                    menu.close();
+                    close();
+                    button.current?.focus();
                   }}
                 >
                   Stop viewing as {shortDemoName(viewing.name)}
@@ -143,18 +129,18 @@ export function ViewAsControl() {
 export function ViewAsPrompt({ accounts }: { readonly accounts: readonly number[] }) {
   const viewAs = useViewAs();
   return (
-    <div className="empty">
-      <div className="label">Read-only recording</div>
-      <div className="empty__text">
+    <div className={cx(INSET, 'p-5')}>
+      <p className="type-label text-fg-3">Read-only recording</p>
+      <p className="mt-2 max-w-prose text-ui text-fg-2">
         Nothing can be signed or sent on the demo snapshot.{' '}
         {accounts.length > 0 ? 'View it as a seed account to see what that account holds and does here:' : 'Pick a seed account with View as in the header to see its part.'}
-      </div>
+      </p>
       {accounts.length > 0 ? (
-        <div className="row connect-prompt__accounts">
+        <div className="mt-4 flex flex-wrap gap-2">
           {accounts.map((index) => {
             const a = demoAccountAt(index);
             return (
-              <button key={index} type="button" className="btn btn--small" onClick={() => void viewAs(index)}>
+              <button key={index} type="button" className={buttonClass('secondary', 'sm')} onClick={() => void viewAs(index)}>
                 View as {shortDemoName(a.name)} · {ROLE_WORD[a.role] ?? a.role}
               </button>
             );

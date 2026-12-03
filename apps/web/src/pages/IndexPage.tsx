@@ -1,99 +1,152 @@
 /**
- * Index (docs/DESIGN.md §9.7): the Compute Price Index. Every key with its latest published point and
- * the running period, the methodology the contract enforces, and the IndexFeed adapters; one key's
- * history (sparkline and table), provisional figures, excluded prints and its feed with a snippet.
+ * Index (docs/DESIGN.md §4.4): the Compute Price Index. Sheet 1 the keys on a night instrument (official
+ * value, the change against the value before it, period, age, n, pairs, volume, the latest flags, the
+ * last 24 periods); Sheet 2 the running period, provisional; Sheet 3 the methodology the contract
+ * enforces (thresholds, rules, the flag legend); Sheet 4 the IndexFeed adapters and a Solidity reader.
+ * One key's page: the key decoded as its title, its figures, its history as a step line and the published
+ * points, the running period, the prints the related-entity rule kept out, and its feed.
  */
+import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { IndexFlag, periodBounds } from '@tne/sdk';
+import { explorerUrl, IndexFlag, periodBounds } from '@tne/sdk';
+import { FlagDots } from '../components/cpi/Flags.js';
 import { FeedSnippet, FeedsTable, Methodology } from '../components/cpi/Methodology.js';
-import { KeysTable, ProvisionalTable } from '../components/cpi/KeysTable.js';
+import { KeysTable, printsSoFar, ProvisionalTable } from '../components/cpi/KeysTable.js';
+import { useKeyHistories } from '../components/cpi/queries.js';
+import { AddressValue, Code, EditionText, Kv } from '../components/network/Kv.js';
+import { Figure, Provenance } from '../components/atlas/Figure.js';
+import { LinkArrow } from '../components/atlas/icons.js';
+import { KeyDecoder } from '../components/atlas/KeyDecoder.js';
+import { SheetHeader } from '../components/atlas/SheetHeader.js';
+import { StatStrip } from '../components/atlas/StatStrip.js';
+import { StepLine } from '../components/atlas/StepLine.js';
+import { CopyButton } from '../components/CopyButton.js';
 import { DataTable, type Column } from '../components/DataTable.js';
+import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
-import { Glossary } from '../components/Glossary.js';
-import { Sparkline } from '../components/Sparkline.js';
 import { Stat } from '../components/Stat.js';
 import { Empty, ErrorState } from '../components/States.js';
-import { ChipList } from '../components/StatusChip.js';
 import { Account, Missing } from '../components/Value.js';
-import { indexFlagChips } from '../lib/chips.js';
+import { useHead } from '../lib/chainQueries.js';
 import { useDeployed } from '../lib/deployedContext.js';
-import { countText, noun, plural, provenanceText, timeCell, timeText } from '../lib/format.js';
+import { countText, durationText, noun, plural, provenanceText, timeCell, timeText } from '../lib/format.js';
 import { historyRows, indexHeadline, periodRef, type HistoryRow } from '../lib/headline.js';
-import { IndexKeyNotFoundError, indexValueText, indexVolumeText, snippetRow, valueSuffixOf, valueUnitOf, type ExcludedPrint, type KeyDetail } from '../lib/indexData.js';
+import {
+  historySteps,
+  IndexKeyNotFoundError,
+  indexValueText,
+  indexVolumeText,
+  keyName,
+  methodologyRules,
+  snippetRow,
+  valueSuffixOf,
+  valueUnitOf,
+  type ExcludedPrint,
+  type KeyDetail,
+} from '../lib/indexData.js';
 import { nameOf, type IndexPointData } from '../lib/market.js';
 import { useIndexKeys, useKeyDetail } from '../lib/pageQueries.js';
-import { safeDecode } from '../lib/routes.js';
+import { useProtocol } from '../lib/protocol.js';
 import { useNames } from '../lib/queries.js';
+import { safeDecode } from '../lib/routes.js';
 
 const LEDE =
   'A reference price for graded AI compute built only from prints on chain: one value per key and period, published with its sample size, distinct pairs, volume and flags so every reader can judge the data behind it.';
 
+/** The page's edition line: the chain and block the figures were read at, in corner brackets (from 1024 px on the right of the title). */
+function EditionLine() {
+  const { chainId } = useProtocol();
+  const head = useHead(chainId).data;
+  if (!head) return null;
+  return (
+    <Provenance className="text-left">
+      <span className="block">
+        <EditionText parts={[`chain ${chainId}`, `block ${countText(head.number)}`]} />
+      </span>
+      <span className="block">chain time {timeText(head.now)}</span>
+    </Provenance>
+  );
+}
+
+const Reading = ({ chainId }: { readonly chainId: number }) => <p className="text-caption text-fg-3">Reading chain {chainId}…</p>;
+
 export function IndexPage() {
   return (
-    <div className="wrap page">
-      <div className="page-kicker">Index</div>
-      <h1 className="page-title">Compute Price Index</h1>
-      <p className="lede">{LEDE}</p>
-      <Glossary terms={['print', 'vwap', 'sample', 'carried']} />
+    <Page>
+      <PageHeader kicker="Index" title="Compute Price Index" lede={LEDE} glossary={['print', 'vwap', 'sample', 'carried']} aside={<EditionLine />} />
       <ProtocolGate inline>
         <IndexView />
       </ProtocolGate>
-    </div>
+    </Page>
   );
 }
 
 function IndexView() {
   const protocol = useDeployed();
   const query = useIndexKeys(protocol);
+  const histories = useKeyHistories(protocol, query.data?.rows);
   if (query.isError) return <ErrorState label="Could not read the index" error={query.error} onRetry={() => void query.refetch()} />;
   const v = query.data;
-  if (!v) return <p className="caption">Reading chain {protocol.chainId}…</p>;
+  if (!v) return <Reading chainId={protocol.chainId} />;
   const snippet = snippetRow(v.rows);
+  const withValue = v.rows.filter((r) => r.official !== null).length;
+  const prints = printsSoFar(v);
+  const current = periodRef(v.currentPeriod, v.periodLength);
+  const rules = methodologyRules(v.thresholds, v.periodLength);
+  const feeds = Object.keys(protocol.deployment.feeds).length;
   return (
     <>
-      <section className="section" aria-labelledby="keys-head">
-        <div className="section__head">
-          <h2 className="label" id="keys-head">
-            Keys
-          </h2>
-          <span className="section__note">official published points; open a key for its history</span>
+      <section aria-labelledby="keys-head">
+        <SheetHeader
+          sheet={1}
+          label="Keys"
+          id="keys-head"
+          title={withValue === v.rows.length ? `Official values of ${plural(v.rows.length, 'key')}` : `Official values: ${countText(withValue)} of ${plural(v.rows.length, 'key')}`}
+          dek="A key's official value is the VWAP of its last period that passed every sufficiency test, carried forward until the next one. Open a key for its history and its feed."
+        />
+        <div className="mt-8">
+          <KeysTable protocol={protocol} view={v} histories={histories.data} historyError={histories.isError && !histories.data ? histories.error : undefined} />
         </div>
-        <KeysTable protocol={protocol} view={v} />
       </section>
 
-      <section className="section" aria-labelledby="prov-head">
-        <div className="section__head">
-          <h2 className="label" id="prov-head">
-            Current period
-          </h2>
-          <span className="section__note">provisional: what would publish if the period ended now</span>
+      <section aria-labelledby="prov-head">
+        <SheetHeader
+          sheet={2}
+          label="Current period"
+          id="prov-head"
+          title={`${plural(prints, 'print')} so far this period`}
+          dek={`${current.text}, period ${String(v.currentPeriod)}: what each key would publish if the period ended now. Provisional: nothing here is published until the period has ended.`}
+        />
+        <div className="mt-8">
+          <ProvisionalTable protocol={protocol} view={v} />
         </div>
-        <ProvisionalTable protocol={protocol} view={v} />
       </section>
 
-      <section className="section" aria-labelledby="method-head">
-        <div className="section__head">
-          <h2 className="label" id="method-head">
-            Methodology
-          </h2>
-          <span className="section__note">thresholds read from the contract · IOSCO Principle 7 data-sufficiency disclosure</span>
+      <section aria-labelledby="method-head">
+        <SheetHeader
+          sheet={3}
+          label="Methodology"
+          id="method-head"
+          title={`${plural(rules.length, 'rule')} the contract enforces`}
+          dek="IOSCO Principle 7 asks a benchmark to disclose how much data stands behind each value. Every threshold here is read from ComputePriceIndex, and every published point carries its n, pairs, volume and flags."
+        />
+        <div className="mt-8">
+          <Methodology thresholds={v.thresholds} periodLength={v.periodLength} />
         </div>
-        <Methodology thresholds={v.thresholds} periodLength={v.periodLength} />
       </section>
 
-      <section className="section" aria-labelledby="feeds-head">
-        <div className="section__head">
-          <h2 className="label" id="feeds-head">
-            Feeds
-          </h2>
-          <span className="section__note">Chainlink AggregatorV3Interface adapters for contracts</span>
+      <section aria-labelledby="feeds-head">
+        <SheetHeader
+          sheet={4}
+          label="Feeds"
+          id="feeds-head"
+          title={`${plural(feeds, 'feed')} other contracts can read`}
+          dek="Each IndexFeed answers Chainlink's AggregatorV3Interface with 6 decimals, roundId = index period. latestRoundData reverts NoData() until its key has an official value."
+        />
+        <div className="mt-8 flex min-w-0 flex-col gap-10">
+          <FeedsTable protocol={protocol} />
+          {snippet ? <FeedSnippet feed={snippet.feed} label={snippet.label} periodLength={v.periodLength} /> : null}
         </div>
-        <FeedsTable protocol={protocol} />
-        {snippet ? (
-          <div className="cpi-snippet">
-            <FeedSnippet feed={snippet.feed} label={snippet.label} periodLength={v.periodLength} />
-          </div>
-        ) : null}
       </section>
     </>
   );
@@ -102,21 +155,26 @@ function IndexView() {
 export function IndexKeyPage() {
   const { label } = useParams();
   const decoded = label === undefined ? undefined : safeDecode(label);
-  return (
-    <div className="wrap page">
-      <nav className="back-link" aria-label="Breadcrumb">
-        <Link to="/index">Index</Link> <span className="faint">/</span> <span className="mut mono">{decoded ?? ''}</span>
-      </nav>
-      <ProtocolGate inline>
-        {decoded === undefined || decoded.trim() === '' ? (
+  if (decoded === undefined || decoded.trim() === '') {
+    return (
+      <Page>
+        <div className="flex min-w-0 flex-col gap-10">
+          <PageHeader crumbs={[{ to: '/index', label: 'Index' }]} kicker={label ?? ''} title="No such key" />
           <Empty label="No such key">
-            <Link to="/index">All keys →</Link>
+            <Link to="/index">
+              <LinkArrow>All keys</LinkArrow>
+            </Link>
           </Empty>
-        ) : (
-          <KeyView label={decoded} />
-        )}
+        </div>
+      </Page>
+    );
+  }
+  return (
+    <Page>
+      <ProtocolGate inline>
+        <KeyView label={decoded} />
       </ProtocolGate>
-    </div>
+    </Page>
   );
 }
 
@@ -127,6 +185,20 @@ export function sparkPoints(history: readonly IndexPointData[]) {
   return history.map((h) => (h.value > 0n ? { value: Number(h.value), carried: (h.flags & IndexFlag.CARRIED) !== 0 } : null));
 }
 
+/** The key page's header: the breadcrumb, the key decoded as the h1, a lede and, on the right, the edition line. */
+function KeyHeader({ label, lede, aside }: { readonly label: string; readonly lede?: ReactNode; readonly aside?: ReactNode }) {
+  return (
+    <PageHeader
+      crumbs={[{ to: '/index', label: 'Index' }]}
+      kicker={label}
+      ownHeading
+      title={<KeyDecoder ticker={label} as="h1" size="xl" />}
+      lede={lede}
+      aside={aside}
+    />
+  );
+}
+
 function KeyView({ label }: { readonly label: string }) {
   const protocol = useDeployed();
   const names = useNames(protocol);
@@ -134,20 +206,31 @@ function KeyView({ label }: { readonly label: string }) {
   if (query.isError) {
     if (query.error instanceof IndexKeyNotFoundError) {
       return (
-        <Empty label="No such key">
-          The index on chain {protocol.chainId} has no key {label}. <Link to="/index">All keys →</Link>
-        </Empty>
+        <div className="flex min-w-0 flex-col gap-10">
+          <KeyHeader label={label} />
+          <Empty label="No such key">
+            The index on chain {protocol.chainId} has no key {label}.{' '}
+            <Link to="/index">
+              <LinkArrow>All keys</LinkArrow>
+            </Link>
+          </Empty>
+        </div>
       );
     }
-    return <ErrorState label="Could not read the key" error={query.error} onRetry={() => void query.refetch()} />;
+    return (
+      <div className="flex min-w-0 flex-col gap-10">
+        <KeyHeader label={label} />
+        <ErrorState label="Could not read the key" error={query.error} onRetry={() => void query.refetch()} />
+      </div>
+    );
   }
   const d = query.data;
   if (!d) {
     return (
-      <>
-        <h1 className="page-title page-title--s mono-title">{label}</h1>
-        <p className="caption">Reading chain {protocol.chainId}…</p>
-      </>
+      <div className="flex min-w-0 flex-col gap-10">
+        <KeyHeader label={label} />
+        <Reading chainId={protocol.chainId} />
+      </div>
     );
   }
   return <KeyDetailView detail={d} names={names} />;
@@ -160,12 +243,18 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
   const suffix = valueSuffixOf(d.kind);
   const fmt = (v: bigint) => indexValueText(d.kind, v);
   const withValue = d.history.filter((h) => h.value > 0n);
+  const carried = withValue.filter((h) => (h.flags & IndexFlag.CARRIED) !== 0).length;
   const first = withValue[0];
   const last = withValue[withValue.length - 1];
   const rows = historyRows([...d.history].reverse());
   const bounds = (p: bigint) => periodBounds(p, d.periodLength);
   const span = (p: IndexPointData) => periodRef(p.period, d.periodLength).text.replace(/ UTC$/, '');
   const h = indexHeadline({ official: d.official, latest: latest ?? null, publishedCount: d.publishedCount, periodLength: d.periodLength, now: d.head.timestamp });
+  // the chart starts at the key's first value: the periods before it only say there was none yet
+  const allSteps = historySteps(d.history, d.periodLength);
+  const steps = allSteps.slice(Math.max(0, allSteps.findIndex((x) => x.value !== null)));
+  const current = bounds(d.provisional.period);
+  const edition = provenanceText({ chainId: protocol.chainId, block: d.head.number, at: d.head.timestamp });
 
   const pointOf = (r: HistoryRow): IndexPointData => (r.kind === 'point' ? r.point : r.last);
   const historyColumns: Column<HistoryRow>[] = [
@@ -181,184 +270,246 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
         ) : (
           <span>
             {timeCell(bounds(r.first.period).start)} – {timeCell(bounds(r.last.period).end)}
-            <span className="table__sub">{plural(r.count, 'period')} without trades</span>
+            <span className="block text-caption text-fg-3">{plural(r.count, 'period')} without trades</span>
           </span>
         ),
     },
-    { key: 'value', header: 'Value', align: 'right', render: (r) => (pointOf(r).value > 0n ? <span className="num tone-transacted">{fmt(pointOf(r).value)}</span> : <Missing why="no official value yet" />) },
-    { key: 'vwap', header: 'VWAP', align: 'right', render: (r) => (pointOf(r).vwap > 0n ? <span className="num">{fmt(pointOf(r).vwap)}</span> : <Missing why="no arm's-length print" />) },
+    {
+      key: 'value',
+      header: 'Value',
+      align: 'right',
+      render: (r) => (pointOf(r).value > 0n ? <span className="font-semibold text-fg">{fmt(pointOf(r).value)}</span> : <Missing why="no official value yet" />),
+    },
+    { key: 'vwap', header: 'VWAP', align: 'right', render: (r) => (pointOf(r).vwap > 0n ? fmt(pointOf(r).vwap) : <Missing why="no arm's-length print" />) },
     { key: 'n', header: 'n', align: 'right', render: (r) => countText(pointOf(r).n) },
     { key: 'pairs', header: 'Pairs', align: 'right', render: (r) => countText(pointOf(r).pairs) },
-    { key: 'volume', header: 'Volume', align: 'right', hidePhone: true, render: (r) => indexVolumeText(d.kind, pointOf(r).volume) },
-    { key: 'flags', header: 'Flags', block: true, render: (r) => <ChipList chips={indexFlagChips(pointOf(r).flags, pointOf(r))} /> },
-    { key: 'published', header: 'Published (UTC)', label: 'Published', align: 'right', hidePhone: true, render: (r) => timeCell(pointOf(r).publishedAt) },
+    { key: 'volume', header: 'Volume', align: 'right', hidePhone: true, render: (r) => <span className="whitespace-nowrap">{indexVolumeText(d.kind, pointOf(r).volume)}</span> },
+    { key: 'flags', header: 'Flags', block: true, render: (r) => <FlagDots flags={pointOf(r).flags} point={pointOf(r)} className="text-caption" /> },
+    { key: 'published', header: 'Published (UTC)', label: 'Published', align: 'right', hidePhone: true, render: (r) => <span className="whitespace-nowrap">{timeCell(pointOf(r).publishedAt)}</span> },
   ];
 
   const excludedColumns: Column<ExcludedPrint>[] = [
     { key: 'time', header: 'Time (UTC)', label: 'Time', nowrap: true, primary: true, render: (e) => timeCell(e.timestamp) },
-    { key: 'price', header: 'Price', align: 'right', render: (e) => <span className="num">{fmt(e.price)}</span> },
+    { key: 'price', header: `Price · ${unit}`, label: 'Price', align: 'right', render: (e) => fmt(e.price) },
     { key: 'buyer', header: 'Buyer', render: (e) => <Account address={e.buyer} name={nameOf(names, protocol.chainId, e.buyer)} /> },
     { key: 'seller', header: 'Seller', render: (e) => <Account address={e.seller} name={nameOf(names, protocol.chainId, e.seller)} /> },
-    { key: 'reason', header: 'Reason', mono: true, render: (e) => e.reason },
+    { key: 'reason', header: 'Reason', mono: true, render: (e) => <Code>{e.reason}</Code> },
   ];
 
-  const current = bounds(d.provisional.period);
+  const lede =
+    d.kind === 'slice'
+      ? `One value per ${durationText(d.periodLength)} period, per $1 of face, from the settled desk slices of its instrument. ${plural(d.publishedCount, 'published point')} so far.`
+      : d.kind === 'dgt'
+        ? `${keyName(d.label)}: one value per ${durationText(d.periodLength)} period, in $/M dTok, from the primary trades of every series under this key. ${plural(d.publishedCount, 'published point')} so far.`
+        : `One value per ${durationText(d.periodLength)} period. ${plural(d.publishedCount, 'published point')} so far.`;
+
   return (
     <>
-      <div className="title-row">
-        <h1 className="page-title page-title--s mono-title">{d.label}</h1>
+      <div className="flex min-w-0 flex-col gap-10">
+        <KeyHeader
+          label={d.label}
+          lede={lede}
+          aside={
+            <div className="flex flex-col gap-2 lg:items-end">
+              <Provenance className="text-left">
+                <span className="block">
+                  <EditionText parts={[`chain ${protocol.chainId}`, `block ${countText(d.head.number)}`]} />
+                </span>
+                <span className="block">chain time {timeText(d.head.timestamp)}</span>
+              </Provenance>
+              <span className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 lg:justify-end">
+                <span className="text-caption text-fg-3">key</span>
+                <Code title={d.key}>{`${d.key.slice(0, 10)}…${d.key.slice(-6)}`}</Code>
+                <CopyButton text={d.key} what={`${d.label} key`} />
+              </span>
+            </div>
+          }
+        />
+        <StatStrip lead label="Key figures">
+          <Stat
+            label="Official value"
+            size="xl"
+            value={h.official ? fmt(h.official.value) : null}
+            unit={suffix}
+            tone="transacted"
+            at={h.official?.publishedAt}
+            n={h.official ? [h.official.n, h.official.n === 1 ? 'print' : 'prints'] : undefined}
+            missing="no official value yet"
+            note={h.official ? `period ${h.official.period.text} · ${h.official.age}` : `${h.none?.title ?? 'No official value yet'}: ${h.none?.detail ?? ''}`}
+          />
+          <Stat
+            label="Latest period"
+            size="m"
+            value={h.latest && h.latest.value > 0n ? fmt(h.latest.value) : null}
+            unit={suffix}
+            tone="transacted"
+            missing={h.latest ? 'the latest period published no value' : 'no period published yet'}
+            at={latest?.publishedAt}
+            n={latest ? [latest.n, latest.n === 1 ? 'print' : 'prints'] : undefined}
+            note={
+              h.latest ? (
+                <span className="flex flex-col gap-1">
+                  <span>{h.latest.period.text}</span>
+                  <FlagDots flags={h.latest.flags} point={h.latest} className="text-caption" />
+                </span>
+              ) : undefined
+            }
+          />
+          <Stat
+            label="This period so far"
+            size="m"
+            value={d.provisional.vwap > 0n ? fmt(d.provisional.vwap) : null}
+            unit={suffix}
+            tone="transacted"
+            n={[d.provisional.n, d.provisional.n === 1 ? 'print' : 'prints']}
+            missing="no print this period"
+            note={`${plural(d.provisional.pairs, 'pair')} · ends ${timeCell(current.end)} UTC`}
+          />
+        </StatStrip>
       </div>
-      <p className="terms">
-        <span>{d.kind === 'slice' ? 'commitment slices, value per $1 of face' : 'graded throughput, $/M dTok'}</span>
-        <span>period {countText(d.periodLength)} s</span>
-        <span>{plural(d.publishedCount, 'published point')}</span>
-        <span className="mono" title={d.key}>
-          key {d.key.slice(0, 10)}…
-        </span>
-      </p>
 
-      <div className="stats section">
-        <Stat
-          label="Official value"
-          value={h.official ? fmt(h.official.value) : null}
-          unit={suffix}
-          tone="transacted"
-          at={h.official?.publishedAt}
-          n={h.official ? [h.official.n, h.official.n === 1 ? 'print' : 'prints'] : undefined}
-          missing="no official value yet"
-          note={h.official ? `period ${h.official.period.text} · ${h.official.age}` : `${h.none?.title ?? 'No official value yet'}: ${h.none?.detail ?? ''}`}
+      <section aria-labelledby="hist-head">
+        <SheetHeader
+          sheet={1}
+          label="Published"
+          id="hist-head"
+          title="History"
+          dek={
+            withValue.length > 0
+              ? `${plural(d.history.length, 'published point')} shown: ${countText(withValue.length - carried)} sufficient, ${countText(carried)} carried, ${countText(d.history.length - withValue.length)} without a value. Runs of empty periods fold into one row.`
+              : 'No published point has a value yet. The keeper publishes each period once it has ended.'
+          }
         />
-        <Stat
-          label="Latest period · UTC"
-          size="m"
-          value={h.latest ? h.latest.period.text.replace(/ UTC$/, '') : null}
-          missing="no period published yet"
-          at={latest?.publishedAt}
-          n={latest ? [latest.n, latest.n === 1 ? 'print' : 'prints'] : undefined}
-          note={h.latest ? <ChipList chips={indexFlagChips(h.latest.flags, h.latest)} /> : undefined}
-        />
-        <Stat
-          label="This period so far"
-          value={d.provisional.vwap > 0n ? fmt(d.provisional.vwap) : null}
-          unit={suffix}
-          tone="transacted"
-          n={[d.provisional.n, d.provisional.n === 1 ? 'print' : 'prints']}
-          missing="no print this period"
-          note={`${plural(d.provisional.pairs, 'pair')} · ends ${timeCell(current.end)} UTC`}
-        />
-      </div>
-
-      <section className="section" aria-labelledby="hist-head">
-        <div className="section__head">
-          <h2 className="label" id="hist-head">
-            History
-          </h2>
-          <span className="section__note">dashed: carried forward · gaps: no official value · runs of empty periods fold into one row</span>
+        <div className="mt-8 flex min-w-0 flex-col gap-10">
+          {withValue.length > 1 ? (
+            <Figure
+              label="Index history"
+              title={first && last ? `${fmt(last.value)} ${suffix} now, from ${fmt(first.value)} on ${timeCell(periodBounds(first.period, d.periodLength).start)}` : 'Published values'}
+              caption="One step per period: each published value holds until the next period. Dashed steps were carried forward from an insufficient period; gaps had no official value yet. The dot is the latest point."
+              provenance={`${edition} · ${plural(withValue.length, 'value')} · ${unit}`}
+            >
+              <StepLine
+                points={steps}
+                unit={suffix}
+                valueText={(v) => fmt(BigInt(Math.round(v)))}
+                timeText={(t) => timeText(BigInt(t))}
+                height={220}
+                label={`${d.label} history`}
+              />
+            </Figure>
+          ) : null}
+          <DataTable
+            label="Published points"
+            mobile="scroll"
+            columns={historyColumns}
+            rows={rows}
+            rowKey={(r) => (r.kind === 'point' ? String(r.point.period) : `${r.first.period}-${r.last.period}`)}
+            empty={<Empty label="No published point yet">The keeper publishes each period once it has ended.</Empty>}
+            caption={provenanceText({
+              chainId: protocol.chainId,
+              block: d.head.number,
+              at: d.head.timestamp,
+              n: [d.history.length, `of ${countText(d.publishedCount)} points, newest first`],
+              extra: [`values ${unit}`],
+            })}
+          />
         </div>
-        {withValue.length > 1 ? (
-          <div className="cpi-spark">
-            <Sparkline
-              points={sparkPoints(d.history)}
-              width={720}
-              height={64}
-              summary={`${plural(withValue.length, 'published value')}${first && last ? `, from ${fmt(first.value)} to ${fmt(last.value)} ${suffix}` : ''}`}
-            />
-          </div>
-        ) : null}
-        <DataTable
-          label="Published points"
-          mobile="scroll"
-          columns={historyColumns}
-          rows={rows}
-          rowKey={(r) => (r.kind === 'point' ? String(r.point.period) : `${r.first.period}-${r.last.period}`)}
-          empty={<Empty label="No published point yet">The keeper publishes each period once it has ended.</Empty>}
-          caption={provenanceText({
-            chainId: protocol.chainId,
-            block: d.head.number,
-            at: d.head.timestamp,
-            n: [d.history.length, `of ${countText(d.publishedCount)} points, newest first`],
-            extra: [`values ${unit}`],
-          })}
-        />
       </section>
 
-      <section className="section" aria-labelledby="prov-key-head">
-        <div className="section__head">
-          <h2 className="label" id="prov-key-head">
-            Current period · provisional
-          </h2>
-          <span className="section__note">
-            period {String(d.provisional.period)}: {timeText(current.start)} to {timeText(current.end)}
-          </span>
-        </div>
-        <dl className="kv kv--wrap">
-          <dt>n · pairs</dt>
-          <dd>
-            {countText(d.provisional.n)} · {countText(d.provisional.pairs)}
-          </dd>
-          <dt>Volume</dt>
-          <dd>{indexVolumeText(d.kind, d.provisional.volume)}</dd>
-          <dt>VWAP so far</dt>
-          <dd>{d.provisional.vwap > 0n ? `${fmt(d.provisional.vwap)} ${suffix}` : <Missing why="no arm's-length print this period" />}</dd>
-          <dt>Flags if published now</dt>
-          <dd>
-            <ChipList chips={indexFlagChips(d.provisional.flags, d.official ? { value: d.official.value, vwap: d.provisional.vwap } : undefined)} />
-          </dd>
-        </dl>
-      </section>
-
-      <section className="section" aria-labelledby="excl-head">
-        <div className="section__head">
-          <h2 className="label" id="excl-head">
-            Excluded prints
-          </h2>
-          <span className="section__note">related entities: same entity id on both sides</span>
-        </div>
-        <DataTable
-          label="Excluded prints"
-          columns={excludedColumns}
-          rows={d.excluded}
-          rowKey={(e) => `${e.transactionHash}-${e.price}-${e.buyer}`}
-          empty={<Empty label="None excluded">Every print under this key so far was between unrelated entities.</Empty>}
-          caption={provenanceText({ chainId: protocol.chainId, block: d.head.number, n: [d.excluded.length, noun(d.excluded.length, 'excluded print')], extra: [`values ${unit}`] })}
+      <section aria-labelledby="prov-key-head">
+        <SheetHeader
+          sheet={2}
+          label="Running"
+          id="prov-key-head"
+          title="Current period · provisional"
+          dek={`Period ${String(d.provisional.period)}, ${timeText(current.start)} to ${timeText(current.end)}: what this key would publish if the period ended now.`}
         />
+        <div className="mt-8 grid min-w-0 grid-cols-1 lg:grid-cols-12">
+          <Kv
+            className="lg:col-span-8"
+            label="Current period"
+            rows={[
+              { term: 'n · pairs', value: `${countText(d.provisional.n)} · ${countText(d.provisional.pairs)}` },
+              { term: 'Volume', value: indexVolumeText(d.kind, d.provisional.volume) },
+              {
+                term: 'VWAP so far',
+                value: d.provisional.vwap > 0n ? `${fmt(d.provisional.vwap)} ${suffix}` : <Missing why="no arm's-length print this period" />,
+              },
+              {
+                term: 'Flags if published now',
+                value: <FlagDots flags={d.provisional.flags} point={d.official ? { value: d.official.value, vwap: d.provisional.vwap } : undefined} />,
+              },
+            ]}
+          />
+        </div>
       </section>
 
-      <section className="section" aria-labelledby="feed-head">
-        <div className="section__head">
-          <h2 className="label" id="feed-head">
-            Feed
-          </h2>
-          <span className="section__note">IndexFeed · AggregatorV3Interface</span>
+      <section aria-labelledby="excl-head">
+        <SheetHeader
+          sheet={3}
+          label="Exclusions"
+          id="excl-head"
+          title="Excluded prints"
+          dek="Related entities: a print between two wallets of the same entity id is logged as PrintExcluded and counts toward nothing."
+        />
+        <div className="mt-8">
+          <DataTable
+            label="Excluded prints"
+            columns={excludedColumns}
+            rows={d.excluded}
+            rowKey={(e) => `${e.transactionHash}-${e.price}-${e.buyer}`}
+            empty={<Empty label="None excluded">Every print under this key so far was between unrelated entities.</Empty>}
+            caption={provenanceText({ chainId: protocol.chainId, block: d.head.number, n: [d.excluded.length, noun(d.excluded.length, 'excluded print')], extra: [`values ${unit}`] })}
+          />
         </div>
-        {d.feed ? (
-          <div className="stack">
-            <dl className="kv kv--wrap">
-              <dt>Address</dt>
-              <dd className="addr">{d.feed.address}</dd>
-              <dt>description()</dt>
-              <dd className="mono">{d.feed.description}</dd>
-              <dt>decimals()</dt>
-              <dd>{d.feed.decimals}</dd>
-              <dt>latestRoundData()</dt>
-              <dd>
-                {d.feed.latest ? (
-                  <span className="mono">
-                    round {String(d.feed.latest.roundId)} · answer <span className="tone-transacted">{fmt(d.feed.latest.answer)}</span> · updated{' '}
-                    {timeText(d.feed.latest.updatedAt)}
-                  </span>
-                ) : (
-                  <span className="mut">reverts NoData(): no official value yet</span>
-                )}
-              </dd>
-            </dl>
-            <FeedSnippet feed={d.feed.address} label={d.label} periodLength={d.periodLength} />
-          </div>
-        ) : (
-          <Empty label="No feed for this key">
-            The deployment has no IndexFeed for {d.label}. <Link to="/index">All feeds →</Link>
-          </Empty>
-        )}
+      </section>
+
+      <section aria-labelledby="feed-head">
+        <SheetHeader
+          sheet={4}
+          label="IndexFeed"
+          id="feed-head"
+          title="Feed"
+          dek="The key's IndexFeed answers Chainlink's AggregatorV3Interface, so a contract reads the official value the way it reads any price feed."
+        />
+        <div className="mt-8">
+          {d.feed ? (
+            <div className="grid min-w-0 grid-cols-1 gap-10 lg:grid-cols-12">
+              <Kv
+                className="lg:col-span-9 2xl:col-span-8"
+                label="Feed"
+                rows={[
+                  {
+                    term: 'Address',
+                    value: <AddressValue value={d.feed.address} what={`${d.label} feed address`} href={explorerUrl(protocol.chainId, 'address', d.feed.address, protocol.explorer)} />,
+                  },
+                  { term: 'description()', value: <Code>{d.feed.description}</Code> },
+                  { term: 'decimals()', value: d.feed.decimals },
+                  {
+                    term: 'latestRoundData()',
+                    value: d.feed.latest ? (
+                      <span>
+                        round <Code>{String(d.feed.latest.roundId)}</Code> · answer <span className="font-semibold">{fmt(d.feed.latest.answer)}</span> · updated {timeText(d.feed.latest.updatedAt)}
+                      </span>
+                    ) : (
+                      <span className="text-fg-2">reverts NoData(): no official value yet</span>
+                    ),
+                  },
+                ]}
+              />
+              <div className="min-w-0 lg:col-span-12">
+                <FeedSnippet feed={d.feed.address} label={d.label} periodLength={d.periodLength} />
+              </div>
+            </div>
+          ) : (
+            <Empty label="No feed for this key">
+              The deployment has no IndexFeed for {d.label}.{' '}
+              <Link to="/index">
+                <LinkArrow>All feeds</LinkArrow>
+              </Link>
+            </Empty>
+          )}
+        </div>
       </section>
     </>
   );

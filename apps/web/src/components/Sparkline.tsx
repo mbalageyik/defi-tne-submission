@@ -1,7 +1,9 @@
 /**
- * Inline SVG sparkline of published index values (docs/DESIGN.md §5): `null` is a gap, segments
- * into a carried point are dashed, the latest point has a dot. role="img" with a text summary.
+ * Inline SVG sparkline of published index values (docs/DESIGN.md §3.2): a 1.25 px line in the label
+ * colour (fg-2 in a night panel), `null` a gap, segments into a carried point dashed, the latest point a
+ * dot (the live mark when it is the current period, else ink). role="img" with a text summary.
  */
+import { cx } from './atlas/classes.js';
 export interface SparkPoint {
   readonly value: number;
   /** Carried forward from the last official value (flag CARRIED): drawn dashed. */
@@ -15,6 +17,9 @@ export interface SparklineProps {
   readonly width?: number;
   readonly height?: number;
   readonly tone?: 'transacted' | 'posted';
+  /** The last point is the current (provisional) period: its dot takes the live mark. */
+  readonly live?: boolean | undefined;
+  readonly className?: string | undefined;
 }
 
 interface Segment {
@@ -54,15 +59,44 @@ export function sparkSegments(points: readonly (SparkPoint | null)[], width: num
   return { segments, last };
 }
 
-export function Sparkline({ points, summary, width = 160, height = 36, tone = 'transacted' }: SparklineProps) {
+export function Sparkline({ points, summary, width = 160, height = 36, tone = 'transacted', live = false, className }: SparklineProps) {
   const { segments, last } = sparkSegments(points, width, height);
   return (
-    <svg className={`spark tone-${tone}`} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={summary}>
-      <line className="spark__base" x1="0" x2={width} y1={height - 0.5} y2={height - 0.5} />
-      {segments.map((s, i) => (
-        <path key={i} className={`spark__line${s.carried ? ' spark__line--carried' : ''}`} d={s.d} />
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      width={width}
+      height={height}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={summary}
+      data-tone={tone}
+      className={cx('block max-w-full overflow-visible', className)}
+    >
+      <line x1="0" x2={width} y1={height - 0.5} y2={height - 0.5} className="stroke-rule" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+      {segments.map((seg, i) => (
+        <path
+          key={i}
+          d={seg.d}
+          fill="none"
+          className="stroke-fg-3 night:stroke-fg-2"
+          strokeWidth={1.25}
+          strokeLinecap="round"
+          strokeDasharray={seg.carried ? '2 3' : undefined}
+          vectorEffect="non-scaling-stroke"
+          data-carried={seg.carried ? '' : undefined}
+        />
       ))}
-      {last ? <circle className="spark__dot" cx={last.x} cy={last.y} r="2" /> : null}
+      {/* The latest point: a round dot that stays round however the line is stretched (a zero-length round-capped stroke). */}
+      {last ? (
+        <path
+          d={`M${last.x.toFixed(1)} ${last.y.toFixed(1)}h0`}
+          className={live ? 'stroke-live-mark' : 'stroke-fg'}
+          strokeWidth={4.5}
+          strokeLinecap="round"
+          vectorEffect="non-scaling-stroke"
+          data-last=""
+        />
+      ) : null}
     </svg>
   );
 }
