@@ -54,6 +54,7 @@ import {
   termsSummary,
   toSliceRecord,
   type DeskAccount,
+  type DeskActionId,
   type DeskContext,
   type IntakeForm,
   type SliceRecord,
@@ -214,7 +215,7 @@ describe('codes and hashes', () => {
     assert.equal(bytes32Text(stringToHex('PRIMARY_BUYER_FEE', { size: 32 })), 'PRIMARY_BUYER_FEE');
     assert.equal(bytes32Text(stringToHex('A'.repeat(32))), 'A'.repeat(32));
     assert.equal(bytes32Text(zeroHash), null);
-    assert.equal(bytes32Text(sha256('x')), null);
+    assert.equal(bytes32Text(sha256(stringToHex('x'))), null);
     assert.equal(bytes32Text('0xzz' as Hex), null);
   });
 });
@@ -255,7 +256,7 @@ describe('corridor', () => {
 });
 
 describe('sliceActions', () => {
-  const account = (patch: Partial<DeskAccount> & { readonly roles?: Partial<DeskAccount['roles']> } = {}): DeskAccount => ({
+  const account = (patch: Omit<Partial<DeskAccount>, 'roles'> & { readonly roles?: Partial<DeskAccount['roles']> } = {}): DeskAccount => ({
     address: BUYER,
     kybCleared: true,
     balance: 0n,
@@ -272,7 +273,7 @@ describe('sliceActions', () => {
     ...patch,
   });
   /** id → reason ('ok' when the account can take it). */
-  const open = (state: number, c: DeskContext, patch: Record<string, unknown> = {}) =>
+  const open = (state: number, c: DeskContext, patch: Record<string, unknown> = {}): Partial<Record<DeskActionId, string>> =>
     Object.fromEntries(sliceActions(slice({ state, ...patch }), c).map((a) => [a.id, a.reason ?? 'ok']));
 
   it('asks for a wallet first, except for the actions anyone can take', () => {

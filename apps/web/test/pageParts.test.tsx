@@ -52,7 +52,7 @@ import type { CoverEntry, VaultView } from '../src/lib/assurance.js';
 import { CHAINS } from '../src/lib/chains.js';
 import { demoAccountAt, demoAccountOf } from '../src/lib/demoAccounts.js';
 import { consentDeadline, corridorView, sliceTimeline, toSliceRecord, type DeskAccount, type DeskSnapshot, type SliceDetail, type SliceRecord, type SliceTransitionEvent } from '../src/lib/desk.js';
-import { durationText, lotsText, moneyText, timeCell, timeText, windowText } from '../src/lib/format.js';
+import { durationText, lotsText, timeCell, timeText, windowText } from '../src/lib/format.js';
 import { keyOfLabel, SDK_THRESHOLDS, type IndexKeyRow, type IndexKeysView } from '../src/lib/indexData.js';
 import type { IndexPointData, SeriesBookData } from '../src/lib/market.js';
 import { L1_FACTS, PRECOMPILES, type IcmView, type NetworkLive } from '../src/lib/networkInfo.js';
