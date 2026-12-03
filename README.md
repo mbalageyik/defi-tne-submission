@@ -14,7 +14,7 @@ and settled by contract; every trade becomes a print in an on-chain reference pr
 | Live demo | https://cagancaliskan.github.io/defi-tne/ |
 | Video (2:30) | see `docs/DEMO-SCRIPT.md` · recording: `pnpm demo:video` |
 | Contracts | [Deployments](#deployments) · `docs/DEPLOYMENTS.md` |
-| Docs | [Spec](docs/SPEC.md) · [Pitch](docs/PITCH.md) · [Business plan](docs/BUSINESS.md) · [Design](docs/DESIGN.md) · [L1](l1/README.md) · [Threat model](docs/THREAT-MODEL.md) · [Submission](docs/SUBMISSION.md) |
+| Docs | [Spec](docs/SPEC.md) · [Pitch](docs/PITCH.md) · [Business plan](docs/BUSINESS.md) · [Design](docs/DESIGN.md) · [L1 on Fuji](docs/L1.md) · [L1 design](l1/README.md) · [Threat model](docs/THREAT-MODEL.md) · [Submission](docs/SUBMISSION.md) |
 
 ## The problem
 - AI capacity is bought in advance, by contract — but the same H100 80GB hour is published at **$2.19 to
@@ -102,7 +102,9 @@ curl http://127.0.0.1:8787/v1/chat/completions -H "Authorization: Bearer $TNE_KE
   **Deploy to Fuji** action. Addresses are committed to `packages/sdk/deployments/43113.json`,
   `docs/DEPLOYMENTS.md` and the table below; the **Pages** action publishes the live demo.
 - **From a terminal:** `RPC_URL=https://api.avax-test.network/ext/bc/C/rpc DEPLOYER_KEY=… pnpm --filter @tne/contracts run deploy`
-- **Avalanche L1:** `l1/README.md` (Builder Console or avalanche-cli), then `DEPLOY_MODE=l1`.
+- **Avalanche L1 (Fuji):** create it with `docs/L1.md`, then run the **Deploy to our Avalanche L1** action
+  (every contract on the L1, single-chain mode). The two-chain design over ICM (`DEPLOY_MODE=l1`) is in
+  `l1/README.md`; `pnpm dev:multichain` runs it locally.
 
 ## Deployments
 <!-- deployments:start -->

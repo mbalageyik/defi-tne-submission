@@ -125,7 +125,8 @@ export function renderBlock(records) {
     }
     lines.push("");
   }
-  return `${lines.join("\n")}`;
+  // a blank line before the end marker, as the README has always had
+  return `${lines.join("\n")}\n`;
 }
 
 /** `text` with the block between the markers replaced by `block`; null when it has no markers. */

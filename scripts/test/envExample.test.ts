@@ -53,7 +53,9 @@ describe('.env.example', () => {
     }
     // the stack's port overrides are names in a table (scripts/lib/ports.ts)
     for (const m of readFileSync(join(REPO_ROOT, 'scripts/lib/ports.ts'), 'utf8').matchAll(/'(TNE_[A-Z0-9_]+)'/g)) read.set(m[1]!, 'scripts/lib/ports.ts');
-    const missing = [...read].filter(([name]) => !documented.has(name) && !NOT_PROJECT_SETTINGS.has(name)).map(([name, file]) => `${name} (${file})`);
+    // a family read by its prefix (VITE_RPC_URL_<chainId>) is documented by an example of the family
+    const isDocumented = (name: string): boolean => documented.has(name) || (name.endsWith('_') && [...documented].some((d) => d.startsWith(name)));
+    const missing = [...read].filter(([name]) => !isDocumented(name) && !NOT_PROJECT_SETTINGS.has(name)).map(([name, file]) => `${name} (${file})`);
     assert.deepEqual(missing, []);
     assert.ok(read.size > 60, `found only ${read.size} variables: the patterns no longer match the code`);
   });

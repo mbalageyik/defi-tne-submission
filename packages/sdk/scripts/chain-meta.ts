@@ -9,18 +9,22 @@
  *       --rpc https://…/ext/bc/<blockchainId>/rpc [--currency-name "T&E Gas"] [--explorer <url> | --explorer ""] \
  *       [--subnet-id <CB58>] [--blockchain-id <CB58>] [--network fuji|mainnet] \
  *       [--multicall3 <address> | --detect-multicall3] [--dir <records>] [--contracts-dir <records by network>]
+ *   tsx scripts/chain-meta.ts check <the options of set> [--force]   sends nothing: checks the options, that the
+ *                                                                    RPC serves the chain id, and whether a deploy
+ *                                                                    is due (writes deploy=true|false to GITHUB_OUTPUT)
  *   tsx scripts/chain-meta.ts list [--dir <records>]                 one JSON line per described chain
  *   tsx scripts/chain-meta.ts rpc --chain-id <id> [--dir <records>]  the chain's first http(s) RPC URL
  *
  * `set` keeps every other field of the record as it is, refuses chains the SDK defines (31337, 43113,
- * 202612) and validates the result against the SPEC §5 schema before writing. `--explorer` absent keeps
- * the record's explorer, empty clears it. `--detect-multicall3` asks the RPC (which must serve the chain
- * id) whether Multicall3 is at its canonical address, as the Builder Console's genesis can preinstall it.
+ * 202612) and validates the result against the SPEC §5 schema before writing. Optional values left out
+ * (or empty) keep what the record already says; `--explorer ""` clears the explorer. `--detect-multicall3`
+ * asks the RPC (which must serve the chain id) whether Multicall3 is at its canonical address, as the
+ * Builder Console's genesis can preinstall it.
  * The record is also mirrored to contracts/deployments/<network>.json, as the deploy script writes it
  * (only with the default `--dir`, or with `--contracts-dir`). Relative paths are taken from the directory
  * the command was started in (pnpm's INIT_CWD).
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, getAddress, http, isAddress, type Address } from 'viem';
@@ -53,7 +57,8 @@ export interface ChainMetaInput {
   readonly blockchainId?: string;
   /** Default fuji (a test network). */
   readonly network?: 'fuji' | 'mainnet';
-  readonly multicall3?: Address;
+  /** undefined keeps the recorded one, null records none (the chain was asked and has none). */
+  readonly multicall3?: Address | null;
 }
 
 /** Checks the input the way the record's schema will, naming the option at fault. */
@@ -73,7 +78,7 @@ export function checkChainMetaInput(input: ChainMetaInput): void {
   if (input.explorer !== undefined && input.explorer !== null && !/^https?:\/\/[^\s]+$/.test(input.explorer)) fail('--explorer must be an http(s) URL (or empty)');
   if (input.subnetId !== undefined && !CB58_ID_RE.test(input.subnetId)) fail('--subnet-id must be a CB58 ID, as the Builder Console shows it');
   if (input.blockchainId !== undefined && !CB58_ID_RE.test(input.blockchainId)) fail('--blockchain-id must be a CB58 ID, as the Builder Console shows it');
-  if (input.multicall3 !== undefined && !isAddress(input.multicall3, { strict: false })) fail('--multicall3 must be an address');
+  if (input.multicall3 !== undefined && input.multicall3 !== null && !isAddress(input.multicall3, { strict: false })) fail('--multicall3 must be an address');
 }
 
 /** The `chain` section for `input`. */
@@ -85,7 +90,7 @@ export function chainSection(input: ChainMetaInput): DeploymentChain {
     nativeCurrency: { name: (input.currencyName ?? input.symbol).trim(), symbol: input.symbol, decimals: 18 },
     rpcUrls: [...input.rpcUrls],
     testnet: network !== 'mainnet',
-    ...(input.multicall3 !== undefined ? { multicall3: getAddress(input.multicall3) } : {}),
+    ...(input.multicall3 !== undefined && input.multicall3 !== null ? { multicall3: getAddress(input.multicall3) } : {}),
     avalanche: {
       network,
       ...(input.subnetId !== undefined ? { subnetId: input.subnetId } : {}),
@@ -96,12 +101,21 @@ export function chainSection(input: ChainMetaInput): DeploymentChain {
 
 /**
  * `raw` (a parsed record file) with `chain` (and `explorer`, when given) set; every other field keeps its
- * value and place. Throws a ChainMetaError when the record is for another chain or the result is invalid.
+ * value and place. Optional values `input` leaves out (gas token name, subnet and blockchain IDs, Multicall3)
+ * keep what the record already says, so running `set` again with only the required options changes nothing
+ * else. Throws a ChainMetaError when the record is for another chain or the result is invalid.
  */
 export function withChainMeta(raw: unknown, input: ChainMetaInput, source = 'record'): Record<string, unknown> {
   const doc = parseDeployment(raw, source);
   if (doc.chainId !== input.chainId) throw new ChainMetaError(`${source} is for chain ${doc.chainId}, not ${input.chainId}`);
-  const chain = chainSection(input);
+  const was = doc.chain;
+  const keep = {
+    ...(input.currencyName === undefined && was ? { currencyName: was.nativeCurrency.name } : {}),
+    ...(input.subnetId === undefined && was?.avalanche?.subnetId !== undefined ? { subnetId: was.avalanche.subnetId } : {}),
+    ...(input.blockchainId === undefined && was?.avalanche?.blockchainId !== undefined ? { blockchainId: was.avalanche.blockchainId } : {}),
+    ...(input.multicall3 === undefined && was?.multicall3 !== undefined ? { multicall3: was.multicall3 } : {}),
+  };
+  const chain = chainSection({ ...input, ...keep });
   const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
   if (input.explorer !== undefined) next['explorer'] = input.explorer === null ? null : input.explorer.replace(/\/+$/, '');
   delete next['chain'];
@@ -150,6 +164,53 @@ export async function detectMulticall3(rpcUrl: string, chainId: number): Promise
   return code !== undefined && code !== '0x';
 }
 
+export interface ChainCheck {
+  readonly chainId: number;
+  /** Latest block of the chain at the RPC. */
+  readonly blockNumber: bigint;
+  readonly multicall3: boolean;
+  /** A deploy is due: no record of the chain yet, or `force`. */
+  readonly deploy: boolean;
+  /** The existing record (its exchange has code on the chain), when there is one and no deploy is due. */
+  readonly record?: string;
+}
+
+/**
+ * Before a deploy, sending nothing: the RPC answers and serves `input.chainId`, and either no record of the
+ * chain exists (or `force`), so a deploy is due, or the recorded CapacityExchange has code there, so the
+ * record is still good. A record whose contracts the chain does not have (the L1 was created again with the
+ * same chain id) is refused: only `force` replaces it.
+ */
+export async function checkChain(input: ChainMetaInput, options: { readonly dir?: string; readonly force?: boolean } = {}): Promise<ChainCheck> {
+  checkChainMetaInput(input);
+  const rpc = input.rpcUrls.find((u) => /^https?:\/\//.test(u))!;
+  const client = createPublicClient({ transport: http(rpc, { retryCount: 2, timeout: 20_000 }) });
+  let served: number;
+  let blockNumber: bigint;
+  try {
+    [served, blockNumber] = await Promise.all([client.getChainId(), client.getBlockNumber()]);
+  } catch (error) {
+    throw new ChainMetaError(`cannot reach the RPC at ${rpc} (${(error as Error).message.split('\n')[0]}): check the URL, and that the L1's node is running`);
+  }
+  if (served !== input.chainId) throw new ChainMetaError(`the RPC at ${rpc} serves chain ${served}, not ${input.chainId}: check the RPC URL and the chain id`);
+  const hasCode = async (address: Address): Promise<boolean> => {
+    const code = await client.getCode({ address });
+    return code !== undefined && code !== '0x';
+  };
+  const multicall3 = await hasCode(MULTICALL3_ADDRESS);
+  const file = join(options.dir ?? DEFAULT_DEPLOYMENTS_DIR, `${input.chainId}.json`);
+  if (options.force || !existsSync(file)) return { chainId: input.chainId, blockNumber, multicall3, deploy: true };
+  const doc = parseDeployment(JSON.parse(readFileSync(file, 'utf8')) as unknown, `${input.chainId}.json`);
+  const exchange = doc.contracts.CapacityExchange;
+  if (!exchange || !(await hasCode(exchange))) {
+    throw new ChainMetaError(
+      `${relative(process.cwd(), file) || file} records a deployment whose CapacityExchange (${exchange ?? 'none'}) has no code on chain ${input.chainId}: ` +
+        'was the L1 created again with the same chain id? Run with force to deploy anew and replace the record',
+    );
+  }
+  return { chainId: input.chainId, blockNumber, multicall3, deploy: false, record: file };
+}
+
 export interface DescribedChain {
   readonly chainId: number;
   readonly name: string;
@@ -184,7 +245,7 @@ const VALUE_OPTIONS = [
   'dir',
   'contracts-dir',
 ] as const;
-const FLAG_OPTIONS = ['detect-multicall3'] as const;
+const FLAG_OPTIONS = ['detect-multicall3', 'force'] as const;
 
 type ValueOption = (typeof VALUE_OPTIONS)[number];
 
@@ -222,6 +283,11 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
 }
 
 const base = (): string => process.env['INIT_CWD'] ?? process.cwd();
+/** A path as the caller sees it: relative to where the command started, unless that climbs out of it. */
+const shown = (file: string): string => {
+  const r = relative(base(), file);
+  return r === '' || r.startsWith('..') ? file : r;
+};
 const one = (p: ParsedArgs, name: ValueOption): string | undefined => p.values[name]?.at(-1);
 const nonEmpty = (p: ParsedArgs, name: ValueOption): string | undefined => {
   const v = one(p, name)?.trim();
@@ -271,8 +337,9 @@ async function main(argv: readonly string[]): Promise<void> {
       if (p.flags.has('detect-multicall3') && input.multicall3 === undefined) {
         const rpc = input.rpcUrls.find((u) => /^https?:\/\//.test(u))!;
         try {
-          if (await detectMulticall3(rpc, input.chainId)) input = { ...input, multicall3: MULTICALL3_ADDRESS };
-          console.log(`Multicall3 at ${MULTICALL3_ADDRESS}: ${input.multicall3 ? 'yes' : 'no'}`);
+          const found = await detectMulticall3(rpc, input.chainId);
+          input = { ...input, multicall3: found ? MULTICALL3_ADDRESS : null };
+          console.log(`Multicall3 at ${MULTICALL3_ADDRESS}: ${found ? 'yes' : 'no'}`);
         } catch (error) {
           if (error instanceof ChainMetaError) throw error;
           console.warn(`could not ask ${rpc} for Multicall3 (${(error as Error).message.split('\n')[0]}); recording the chain without it`);
@@ -283,7 +350,20 @@ async function main(argv: readonly string[]): Promise<void> {
         ...(dir !== undefined ? { dir } : {}),
         ...(contractsDirArg !== undefined ? { contractsDir: resolve(base(), contractsDirArg) } : {}),
       });
-      console.log(`chain ${input.chainId} (${input.name.trim()}, gas ${input.symbol}) recorded in ${files.map((f) => relative(process.cwd(), f) || f).join(', ')}`);
+      console.log(`chain ${input.chainId} (${input.name.trim()}, gas ${input.symbol}) recorded in ${files.map(shown).join(', ')}`);
+      return;
+    }
+    case 'check': {
+      const input = inputFromArgs(p);
+      const r = await checkChain(input, { ...(dir !== undefined ? { dir } : {}), force: p.flags.has('force') });
+      console.log(`chain ${r.chainId} answers at ${input.rpcUrls[0]}: block ${r.blockNumber}, Multicall3 ${r.multicall3 ? 'yes' : 'no'}`);
+      console.log(
+        r.deploy
+          ? `deploy: yes (${p.flags.has('force') ? 'force' : 'no record of this chain yet'})`
+          : `deploy: no, ${shown(r.record!)} records it and its contracts are on the chain (force deploys anew)`,
+      );
+      const output = process.env['GITHUB_OUTPUT'];
+      if (output) appendFileSync(output, `deploy=${r.deploy}\nmulticall3=${r.multicall3}\n`);
       return;
     }
     case 'list':
@@ -297,7 +377,7 @@ async function main(argv: readonly string[]): Promise<void> {
       return;
     }
     default:
-      throw new ChainMetaError('usage: chain-meta.ts set|list|rpc [options] (see the header of scripts/chain-meta.ts)');
+      throw new ChainMetaError('usage: chain-meta.ts set|check|list|rpc [options] (see the header of scripts/chain-meta.ts)');
   }
 }
 

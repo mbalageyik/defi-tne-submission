@@ -8,7 +8,7 @@ onto it.
 | | |
 |---|---|
 | VM | subnet-evm (EVM-equivalent; Solidity contracts deploy unchanged) |
-| Chain ID | `202612` |
+| Chain ID | `202612` (local, and the genesis script's default); our L1 on Fuji: `20261205` (`docs/L1.md`) |
 | Gas token | `TNEG` — gas only, allocated to participants with the NativeMinter precompile; it is not traded and has no market role |
 | Settlement asset | USDC, bridged from C-Chain over ICM (`SettlementTokenHome` on C-Chain ⇄ `SettlementTokenRemote` on the L1) |
 | Validators | Proof-of-Authority set: T&E plus qualified data-center providers (ACP-77 validator manager) |
@@ -50,24 +50,16 @@ T&E Compute L1 (202612)                         Avalanche C-Chain (43113 Fuji / 
 
 ## Path A — Fuji, no infrastructure (Avalanche Builder Console)
 
-1. Create a deployer wallet in Core, fund it on Fuji C-Chain (faucet: https://core.app/tools/testnet-faucet/),
-   and move ~2 AVAX to the P-Chain (Core → "Cross-Chain transfer").
-2. Generate the genesis with your address as admin:
-   `node l1/scripts/make-genesis.mjs --admin 0xYOUR_ADDRESS --out l1/genesis.fuji.json`
-   (add `--participants` for every wallet that must transact; add the ICM relayer address too, or use
-   `--open` for a public demo network).
-3. Open the Builder Console (https://build.avax.network/console) → **Create L1**: create the Subnet, create
-   the chain with the **custom genesis** from step 2 (VM: subnet-evm), and **convert it to an L1** with the
-   managed testnet node offered by the console; deploy and initialise the **PoA validator manager**.
-4. In the console's **ICM** tools, deploy the TeleporterMessenger on the L1 (C-Chain already has it) and
-   start a relayer between Fuji C-Chain and the L1. Note the L1 RPC URL and both blockchain IDs (hex).
-5. Deploy the protocol (from the repository root):
-   ```bash
-   DEPLOY_MODE=l1 CCHAIN_RPC_URL=https://api.avax-test.network/ext/bc/C/rpc L1_RPC_URL=<L1 RPC URL> \
-   CCHAIN_BLOCKCHAIN_ID=<0x…> L1_BLOCKCHAIN_ID=<0x…> DEPLOYER_KEY=<key> pnpm --filter @tne/contracts run deploy
-   ```
-6. Add the L1 to Core / MetaMask (chain ID 202612, symbol TNEG, the RPC URL) and open the web app
-   → Network page; the L1 appears with its contracts and the ICM bridge.
+Follow [`docs/L1.md`](../docs/L1.md): it creates our L1 on Fuji in the Builder Console (EVM chain id
+`20261205`, gas token TNEG, one managed validator node) and deploys every contract onto it in single-chain
+mode with the **Deploy to our Avalanche L1** action. The two-chain mode of this folder (`DEPLOY_MODE=l1`)
+also needs a TeleporterMessenger on the L1 and an ICM relayer between Fuji C-Chain and the L1; with those in
+place, deploy across both chains from the repository root:
+
+```bash
+DEPLOY_MODE=l1 CCHAIN_RPC_URL=https://api.avax-test.network/ext/bc/C/rpc L1_RPC_URL=<L1 RPC URL> \
+CCHAIN_BLOCKCHAIN_ID=<0x…> L1_BLOCKCHAIN_ID=<0x…> DEPLOYER_KEY=<key> pnpm --filter @tne/contracts run deploy
+```
 
 ## Path B — avalanche-cli (local or Fuji)
 
@@ -76,12 +68,15 @@ Requires avalanche-cli ≥ 1.8 (`curl -sSfL https://raw.githubusercontent.com/av
 ```bash
 # local network with the public test genesis
 bash l1/scripts/local-l1.sh
-# Fuji: create a key, fund it (C-Chain → P-Chain), then
+# Fuji: create a key, fund it (C-Chain → P-Chain), write a genesis with your address as admin
+# (--participants for every wallet that transacts, the ICM relayer included, or --open), then
+node l1/scripts/make-genesis.mjs --admin 0xYOUR_ADDRESS --out l1/genesis.fuji.json
 avalanche blockchain create tne --evm --genesis l1/genesis.fuji.json --proof-of-authority
 avalanche blockchain deploy tne --fuji
 ```
 
-The CLI prints the RPC URL, the blockchain ID and the validator manager address; continue at step 5 above.
+The CLI prints the RPC URL, the blockchain ID and the validator manager address; then deploy with the
+command of Path A.
 
 ## Local development without avalanche-cli
 

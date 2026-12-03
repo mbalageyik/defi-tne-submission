@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
   workflow_run:
-    workflows: ["Deploy to Fuji"]
+    workflows: ["Deploy to Fuji", "Deploy to our Avalanche L1"]
     types: [completed]
   workflow_dispatch:
 

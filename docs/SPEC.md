@@ -52,7 +52,8 @@ feed and broadcast from the T&E L1 to C-Chain over Avalanche Interchain Messagin
 ```
 
 **Deployment modes** (one codebase, `contracts/scripts/deploy.ts --mode`):
-- `single`: everything on one chain (local Hardhat node 31337, or Fuji C-Chain 43113). Settlement token =
+- `single`: everything on one chain (local Hardhat node 31337, Fuji C-Chain 43113, or our own Avalanche L1 on
+  Fuji, chain id 20261205, deployed by `.github/workflows/deploy-l1.yml`: `docs/L1.md`). Settlement token =
   `MockUSDC` ("Test USDC", symbol `tUSDC`, 6 dp, public faucet) on test networks, or an existing USDC.
 - `l1`: core on the T&E L1 (chainId **202612**), settlement token = `SettlementTokenRemote` (USDC bridged
   from C-Chain over ICM); on C-Chain: USDC, `SettlementTokenHome`, `IndexMirror`, `IndexFeed`s.
@@ -328,6 +329,14 @@ tneL1Local 202612), `dgt.ts` (constants, ticker/labels, lot math mirroring DGT.s
   "accounts": { "treasury": "0x…", "attestors": ["0x…"], "consentAuthority": "0x…", "ops": "0x…" },
   "params": { "indexPeriod": 3600, "reportGrace": 3600 } }
 ```
+
+A chain the SDK does not define (our Avalanche L1 on Fuji) is described in the same file by an optional
+`chain` section, which the deploy-l1 workflow writes with `pnpm --filter @tne/sdk chain set`:
+`{ "name", "nativeCurrency": { "name", "symbol", "decimals" }, "rpcUrls": ["https://…"], "testnet": true,
+"multicall3"?: "0x…", "avalanche"?: { "network": "fuji" | "mainnet", "subnetId"?, "blockchainId"? } }` (CB58
+IDs, as the P-Chain shows them; the record's `explorer` is the chain's explorer). `deploymentChain(deployment)`
+turns it into a viem chain and `listDeploymentChains()` lists the chains only records describe, so the web app
+offers such a network without a code change.
 
 ### 5.1 Gateway (`services/gateway`, default `:8787`)
 - `GET /health` · `GET /v1/models` (OpenAI list format, models served by connected nodes, with `tne` metadata)

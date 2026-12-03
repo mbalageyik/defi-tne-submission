@@ -53,7 +53,7 @@ ve dengesizlik ödemesi alıcıya. Her işlem, zincir üzerindeki işlem gücü 
 | UI/UX and branding | `apps/web`, `docs/DESIGN.md`, `docs/screenshots/` |
 | Pitching and presentation | `docs/PITCH.md`, `docs/DEMO-SCRIPT.md` |
 | Innovation and originality | Graded-throughput contract with imbalance settlement; IOSCO-flagged on-chain compute index; consent-gated commitment transfers |
-| L1 deployment | `l1/README.md` (Builder Console or avalanche-cli), `DEPLOY_MODE=l1` |
+| L1 deployment | `docs/L1.md`: our Avalanche L1 on Fuji from the Builder Console, the protocol deployed onto it in single-chain mode by the **Deploy to our Avalanche L1** action; the two-chain design over ICM (`DEPLOY_MODE=l1`, `l1/README.md`) runs locally with `pnpm dev:multichain` |
 | Commitment after the hackathon | `docs/BUSINESS.md` §6 and §8 |
 
 ## Owner checklist (in order)
@@ -61,5 +61,5 @@ ve dengesizlik ödemesi alıcıya. Her işlem, zincir üzerindeki işlem gücü 
 2. ☐ Repository → Settings → Secrets and variables → Actions → add secret `FUJI_DEPLOYER_KEY`.
 3. ☐ Actions → **Deploy to Fuji** → Run workflow (seed: on). Addresses land in `docs/DEPLOYMENTS.md` and the README.
 4. ☐ Settings → Pages → Source: **GitHub Actions**; Actions → **Pages (live demo)** → Run workflow.
-5. ☐ Optional: L1 on Fuji via the Builder Console (`l1/README.md`, ~20 min). The Fuji keeper starts by itself once the Fuji record is on main (`FUJI_KEEPER_ENABLED=false` switches it off).
+5. ☐ Our Avalanche L1 on Fuji: create it with `docs/L1.md` (Builder Console, about 30 min), run **Deploy to our Avalanche L1** with the values that page lists, then **Pages (live demo)** again. The Fuji keeper starts by itself once the Fuji record is on main (`FUJI_KEEPER_ENABLED=false` switches it off).
 6. ☐ Record or upload the video; make the repository public; paste the fields above into the form.

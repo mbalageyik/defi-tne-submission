@@ -19,6 +19,7 @@ import {
   ChainMetaError,
   MULTICALL3_ADDRESS,
   chainSection,
+  checkChain,
   detectMulticall3,
   inputFromArgs,
   listDescribedChains,
@@ -206,6 +207,18 @@ describe('scripts/chain-meta.ts', () => {
     assert.throws(() => withChainMeta({ ...record(), mode: 'x' }, input), DeploymentError);
   });
 
+  it('running set again with only the required options keeps the recorded optional values', () => {
+    const first = withChainMeta(record(), { ...input, multicall3: MULTICALL3_ADDRESS });
+    const again = withChainMeta(first, { chainId: L1, name: 'T&E Compute L1 (Fuji)', symbol: 'TNEG', rpcUrls: ['https://new-node.example/rpc'] });
+    const c = parseDeployment(again).chain;
+    assert.deepEqual(c?.rpcUrls, ['https://new-node.example/rpc'], 'the RPC follows the input');
+    assert.equal(c?.nativeCurrency.name, 'T&E Gas');
+    assert.deepEqual(c?.avalanche, { network: 'fuji', subnetId: SUBNET, blockchainId: BLOCKCHAIN });
+    assert.equal(c?.multicall3, MULTICALL3_ADDRESS);
+    assert.equal(again['explorer'], 'https://explorer.example');
+    assert.equal(parseDeployment(withChainMeta(first, { ...input, multicall3: null })).chain?.multicall3, undefined, 'null: asked, none');
+  });
+
   it('writes the record and its contracts/deployments copy; refuses a chain without a record', () => {
     const dir = join(root, 'set', 'sdk');
     const contractsDir = join(root, 'set', 'contracts');
@@ -280,21 +293,21 @@ describe('scripts/chain-meta.ts', () => {
   });
 });
 
-describe('detectMulticall3', () => {
+describe('talking to the L1 RPC (a stub node)', () => {
   let server: Server;
   let url = '';
-  let code = '0x6080';
+  /** Code by lower-case address. */
+  const code = new Map<string, string>([[MULTICALL3_ADDRESS.toLowerCase(), '0x6080']]);
   before(async () => {
     server = createServer((req, res) => {
       let body = '';
       req.on('data', (chunk: Buffer) => (body += chunk.toString()));
       req.on('end', () => {
-        const calls = JSON.parse(body) as { id: number; method: string; params: unknown[] } | { id: number; method: string; params: unknown[] }[];
-        const answer = (c: { id: number; method: string; params: unknown[] }) => ({
-          jsonrpc: '2.0',
-          id: c.id,
-          result: c.method === 'eth_chainId' ? `0x${L1.toString(16)}` : c.method === 'eth_getCode' ? (String(c.params[0]).toLowerCase() === MULTICALL3_ADDRESS.toLowerCase() ? code : '0x') : null,
-        });
+        type Call = { id: number; method: string; params: unknown[] };
+        const calls = JSON.parse(body) as Call | Call[];
+        const result = (c: Call): unknown =>
+          c.method === 'eth_chainId' ? `0x${L1.toString(16)}` : c.method === 'eth_blockNumber' ? '0x10' : c.method === 'eth_getCode' ? (code.get(String(c.params[0]).toLowerCase()) ?? '0x') : null;
+        const answer = (c: Call) => ({ jsonrpc: '2.0', id: c.id, result: result(c) });
         res.setHeader('content-type', 'application/json');
         res.end(JSON.stringify(Array.isArray(calls) ? calls.map(answer) : answer(calls)));
       });
@@ -303,11 +316,30 @@ describe('detectMulticall3', () => {
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
   after(() => new Promise<void>((done) => server.close(() => done())));
+  const root = mkdtempSync(join(tmpdir(), 'tne-chain-check-'));
+  after(() => rmSync(root, { recursive: true, force: true }));
 
-  it('finds Multicall3 at its canonical address, and refuses an RPC of another chain', async () => {
+  it('detectMulticall3 finds Multicall3 at its canonical address, and refuses an RPC of another chain', async () => {
     assert.equal(await detectMulticall3(url, L1), true);
-    code = '0x';
+    code.delete(MULTICALL3_ADDRESS.toLowerCase());
     assert.equal(await detectMulticall3(url, L1), false);
     await assert.rejects(detectMulticall3(url, L1 + 1), /serves chain 20261205, not 20261206/);
+    code.set(MULTICALL3_ADDRESS.toLowerCase(), '0x6080');
+  });
+
+  it('checkChain: a deploy is due without a record, or with force; a good record skips it', async () => {
+    const dir = join(root, 'records');
+    mkdirSync(dir, { recursive: true });
+    const at = { ...input, rpcUrls: [url] };
+    assert.deepEqual(await checkChain(at, { dir }), { chainId: L1, blockNumber: 16n, multicall3: true, deploy: true });
+    writeFileSync(join(dir, `${L1}.json`), JSON.stringify(record()));
+    await assert.rejects(checkChain(at, { dir }), /records a deployment whose CapacityExchange \(0x0000000000000000000000000000000000000002\) has no code on chain 20261205: .*force/);
+    assert.equal((await checkChain(at, { dir, force: true })).deploy, true);
+    code.set(addr(2), '0x6080');
+    const kept = await checkChain(at, { dir });
+    assert.equal(kept.deploy, false);
+    assert.equal(kept.record, join(dir, `${L1}.json`));
+    await assert.rejects(checkChain({ ...at, chainId: L1 + 1 }, { dir }), /serves chain 20261205, not 20261206: check the RPC URL and the chain id/);
+    await assert.rejects(checkChain({ ...at, rpcUrls: ['http://127.0.0.1:9/rpc'] }, { dir }), /cannot reach the RPC at http:\/\/127\.0\.0\.1:9\/rpc/);
   });
 });
