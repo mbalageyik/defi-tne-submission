@@ -32,7 +32,7 @@ import {
   type PrintVolume,
   type Trader,
 } from '../../../contracts/scripts/lib/activity.js';
-import { ACCOUNT_COUNT, DEMO_ACCOUNT_INFO, EXTRA_DEMO_ACCOUNTS, IDX, childKey, demoAccounts } from '../../../contracts/scripts/lib/accounts.js';
+import { ACCOUNT_COUNT, DEMO_ACCOUNT_INFO, IDX, childKey, demoAccounts } from '../../../contracts/scripts/lib/accounts.js';
 import { BUYERS, PROVIDERS } from '../../../contracts/scripts/lib/seedPlan.js';
 import { DEFAULT_EXCHANGE_PARAMS, DEV_ACCOUNTS, IndexFlag, ProviderKind } from '@tne/sdk';
 
@@ -287,8 +287,9 @@ describe('top-ups', () => {
 });
 
 describe('participants', () => {
-  it('extends the SDK demo accounts with ten fictional participants, indices dense from 0', () => {
-    assert.equal(ACCOUNT_COUNT, DEV_ACCOUNTS.length + EXTRA_DEMO_ACCOUNTS.length);
+  it('are the SDK demo accounts #0–#27, indices dense from 0', () => {
+    assert.equal(ACCOUNT_COUNT, 28);
+    assert.equal(ACCOUNT_COUNT, DEV_ACCOUNTS.length);
     assert.deepEqual(DEMO_ACCOUNT_INFO.map((a) => a.index), Array.from({ length: ACCOUNT_COUNT }, (_, i) => i));
     const mnemonic = demoAccounts({ kind: 'mnemonic' });
     assert.equal(mnemonic[IDX.tamsin]!.name, 'Tamsin Media');

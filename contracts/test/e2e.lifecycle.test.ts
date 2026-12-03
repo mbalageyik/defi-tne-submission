@@ -659,7 +659,8 @@ function assertSeedEndState(report: SeedReport): void {
   assert.deepEqual(report.series, { total: 49, finalized: 33, upcoming: 16, activeOrders: 45 });
   assert.deepEqual(report.desk, { Printed: 5, Listed: 1, 'Consent requested': 1, Refused: 1, Intake: 1 });
   assert.ok(report.vault.totalLevies > 0n);
-  assert.ok(report.vault.totalCovered > 0n);
+  // every seeded imbalance is priced at or below the reference price of its fill, so collateral pays it (SPEC §3)
+  assert.equal(report.vault.totalCovered, 0n);
   assert.ok(report.vault.lpShares > 0n);
   // every key, the commitment-slice key included, ends the seed with an official value
   assert.equal(report.index.length, INDEX_KEYS.length);
@@ -722,7 +723,7 @@ describe('seed (SPEC §9) on a fresh deployment', async () => {
     }
   });
 
-  it('settles the completed D series at 100% / 82% / 40%, the vault covering what collateral cannot', async () => {
+  it('settles the completed D series at 100% / 82% / 40%, collateral paying both imbalances', async () => {
     const token = p.read('CapacityToken');
     const exchange = p.read('CapacityExchange');
     let completed: bigint | undefined;
@@ -737,15 +738,18 @@ describe('seed (SPEC §9) on a fresh deployment', async () => {
       assert.equal(position.settled, true);
       assert.equal(position.deliveredBps, sale.deliveredBps);
       if (sale.deliveredBps === 10_000) assert.equal(position.imbalance, 0n);
-      else assert.ok(position.imbalance > 0n);
+      else {
+        // the key had no index value yet, so the shortfall is priced at the seller's VWAP, below the reference
+        // price of the fill: the default exposure the fill added to the requirement pays it, the Fund nothing
+        assert.ok(position.imbalance > 0n);
+        assert.equal(position.collateralSlashed, position.imbalance);
+        assert.equal(position.vaultCovered, 0n);
+      }
     }
+    // Lisbon's 40%: 0.6 × 33 lots × 14.4M dTok × A_floor $0.25/M dTok = $71.28 of its $150 collateral
     const lisbon = await exchange.read.positionOf([completed, devAccount(IDX.lisbon).address]);
-    assert.equal(lisbon.collateralSlashed, PROVIDERS.find((x) => x.index === IDX.lisbon)!.collateral);
-    assert.equal(lisbon.collateralSlashed + lisbon.vaultCovered, lisbon.imbalance);
-    assert.ok(lisbon.vaultCovered > 0n);
-    const kestrel = await exchange.read.positionOf([completed, devAccount(IDX.kestrel).address]);
-    assert.equal(kestrel.vaultCovered, 0n);
-    assert.equal(kestrel.collateralSlashed, kestrel.imbalance);
+    assert.equal(lisbon.imbalance, 71_280_000n);
+    assert.ok(lisbon.collateralSlashed < PROVIDERS.find((x) => x.index === IDX.lisbon)!.collateral);
     for (const r of COMPLETED_SERIES.redeemers) assert.equal(await token.read.balanceOf([devAccount(r).address, completed]), 0n, `#${r} redeemed`);
   });
 

@@ -104,7 +104,8 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     grade: Grade.G4,
     dataClass: DataClass.D0,
     track: VerificationTrack.Attested,
-    collateral: usd(60),
+    // the step-2 sale of 33 D lots adds $119.28 of default exposure (SPEC §3): its collateral holds it
+    collateral: usd(150),
     model: 'demo-open-8b-instruct-q4',
     metadata: { name: 'Lisbon Homelab (RTX 4090)', models: ['demo-open-8b-instruct-q4'], hardware: 'RTX 4090, Lisbon', backend: 'ollama' },
   },
@@ -365,7 +366,8 @@ export const COMPLETED_SERIES: CompletedSeriesPlan = {
     { seller: IDX.ostrava, buyer: IDX.atlas, price: 621_000n, lots: 15n, deliveredBps: 10_000 },
     // 82%: the imbalance payment comes out of Kestrel's collateral
     { seller: IDX.kestrel, buyer: IDX.meridian, price: 620_000n, lots: 20n, deliveredBps: 8_200 },
-    // 40%: the imbalance exceeds Lisbon's $60 collateral, the AssuranceVault covers the rest
+    // 40%: the imbalance is paid from Lisbon's collateral as well, which holds the default exposure of the
+    // sale at the key's reference price; the AssuranceVault pays nothing at a spot of the reference or below
     { seller: IDX.lisbon, buyer: IDX.kuzey, price: 619_000n, lots: 33n, deliveredBps: 4_000 },
   ],
   redeemers: [IDX.atlas, IDX.kuzey],

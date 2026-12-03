@@ -2,39 +2,23 @@
  * The demo accounts of SPEC §9 (indices 0–27) as signing accounts. All names are fictional.
  *
  * - Local devnets (31337, 202612) without DEPLOYER_KEY: the public Hardhat test mnemonic, index i
- *   (`devAccount(i)`). These keys are public and only ever used on local chains.
+ *   (`devAccount(i)`). These keys are public and only ever used on local chains (`npx hardhat node`
+ *   unlocks 30 of them).
  * - Any chain with DEPLOYER_KEY: index 0 is the deployer key itself and index i ≥ 1 is the child key
  *   `keccak256(abi.encodePacked(bytes32 deployerKey, uint256 i))`, so one secret recreates every
  *   demo account (the Fuji workflows hold only FUJI_DEPLOYER_KEY).
  *
- * Indices 0–17 are the SDK's DEV_ACCOUNTS (the web app's demo-account switcher); 18–27 are the extra
+ * The list is the SDK's DEV_ACCOUNTS (also the web app's demo-account switcher). #18–#27 are the
  * participants the index rules need: four more US East G1 data centers (DGT.G1.USE.D2 had a single
- * eligible seller), two more buyers (so no buyer has to hold exactly 20% of a period's volume) and
- * four more holders of unused commitments (a SUFFICIENT commitment-slice point needs five sellers).
+ * eligible seller), two more buyers (so no buyer has to hold exactly 20% of a period's volume) and four
+ * more holders of unused commitments (a SUFFICIENT commitment-slice point needs five sellers).
  */
 import { concat, isHex, keccak256, numberToHex, size, type Address, type Hex, type LocalAccount } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { DEV_ACCOUNTS, devAccount, type DevAccountInfo, type DevAccountRole } from './sdk.js';
 
-/** The demo participants beyond the SDK's DEV_ACCOUNTS (SPEC §9 #18–#27). */
-export const EXTRA_DEMO_ACCOUNTS: readonly DevAccountInfo[] = [
-  { index: 18, role: 'provider', name: 'Ashgrove Compute' },
-  { index: 19, role: 'provider', name: 'Tidewater GPU Cloud' },
-  { index: 20, role: 'provider', name: 'Cobalt Ridge AI' },
-  { index: 21, role: 'provider', name: 'Harborline Inference' },
-  { index: 22, role: 'buyer', name: 'Pinecrest Legal Tech' },
-  { index: 23, role: 'buyer', name: 'Orbita Games' },
-  { index: 24, role: 'corporateSeller', name: 'Brackenridge Insurance' },
-  { index: 25, role: 'corporateSeller', name: 'Solenne Retail Group' },
-  { index: 26, role: 'corporateSeller', name: 'Quarry Lane Logistics' },
-  { index: 27, role: 'corporateSeller', name: 'Tamsin Media' },
-];
-
-/** Every demo account in index order: DEV_ACCOUNTS, then the extra ones (an index the SDK defines wins). */
-export const DEMO_ACCOUNT_INFO: readonly DevAccountInfo[] = [
-  ...DEV_ACCOUNTS,
-  ...EXTRA_DEMO_ACCOUNTS.filter((e) => !DEV_ACCOUNTS.some((d) => d.index === e.index)),
-].sort((a, b) => a.index - b.index);
+/** Every demo account in index order (SPEC §9 #0–#27). */
+export const DEMO_ACCOUNT_INFO: readonly DevAccountInfo[] = [...DEV_ACCOUNTS].sort((a, b) => a.index - b.index);
 
 export const ACCOUNT_COUNT = DEMO_ACCOUNT_INFO.length;
 

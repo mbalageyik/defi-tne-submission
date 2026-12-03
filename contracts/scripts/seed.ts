@@ -11,8 +11,9 @@
  * Steps (in this order; history comes after the completed series so it ends where the demo starts):
  *  1. † fund every account with the settlement token (bridged over ICM in l1 modes), LP deposits into the
  *     AssuranceVault, providers register, the attestor qualifies them, providers post collateral.
- *  2. a completed D series with mixed delivery: 100%, 82% (imbalance from collateral) and 40% (collateral
- *     exhausted, AssuranceVault cover); two buyers redeem.
+ *  2. a completed D series with mixed delivery: 100%, 82% and 40%; both imbalances are paid from the sellers'
+ *     collateral, which holds each sale's default exposure at the key's reference price (the AssuranceVault
+ *     only covers a spot above it); two buyers redeem.
  *  3. † commitment desk: five slices printed in one index period (five sellers, five buyers: a SUFFICIENT
  *     SLICE.PTU.AZURE-OPENAI point), and one slice each in Listed, ConsentRequested, Refused and Intake.
  *  4. history: 8 hourly index periods of trading in all four DGT keys; one thin period (CARRIED), one 35%
@@ -515,7 +516,7 @@ class Seeder {
     await this.lpDeposit();
     await this.registerProviders();
     const n = await this.topUpCollateral();
-    this.log(`  collateral: ${n} providers posted (DataCenter $6,000–$10,000, Local $60–$100)`);
+    this.log(`  collateral: ${n} providers posted (DataCenter $6,000–$10,000, Local $100–$150)`);
     this.ran.push('1 participants');
   }
 
@@ -599,7 +600,10 @@ class Seeder {
 
   // ── delivery reports and settlement ──
 
-  /** Signs (demo attestor) and submits a simulated delivery report for one seller of one series. */
+  /**
+   * Signs (demo attestor) and submits a simulated delivery report for one seller of one series. The spot
+   * follows the gateway attestor's rule (SPEC §5.1): the key's index value, else the seller's own VWAP.
+   */
   async report(seriesId: bigint, seller: Address, deliveredBps: number): Promise<boolean> {
     const oracle = this.core.read('DeliveryOracle');
     const [exists] = await oracle.read.getReport([seriesId, seller]);
@@ -613,10 +617,8 @@ class Seeder {
     const position = await this.core.read('CapacityExchange').read.positionOf([seriesId, seller]);
     const contracted = BigInt(position.lots) * series.lotDTok;
     const served = (contracted * BigInt(deliveredBps)) / 10_000n;
-    const index = this.core.read('ComputePriceIndex');
-    const official = (await index.read.latest([series.indexKey])).value;
-    const [lastPrint] = await index.read.lastPrint([series.indexKey]);
-    const spot = official > 0n ? official : lastPrint > 0n ? lastPrint : vwap(position.notional, position.lots, series.lotDTok);
+    const official = (await this.core.read('ComputePriceIndex').read.latest([series.indexKey])).value;
+    const spot = official > 0n ? official : vwap(position.notional, position.lots, series.lotDTok);
     const oracleAddress = this.core.address('DeliveryOracle');
     const evidence = {
       kind: 'tne.seed-evidence',
@@ -630,7 +632,7 @@ class Seeder {
       contractedDTok: contracted,
       deliveredBps,
       servedDTok: served,
-      spot: { price: spot, source: official > 0n ? 'index' : lastPrint > 0n ? 'lastPrint' : 'sellerVwap' },
+      spot: { price: spot, source: official > 0n ? 'index' : 'sellerVwap' },
     };
     const report = { seriesId, seller, deliveredBps, spotPrice: spot, servedDTok: served, evidenceHash: evidenceHash(evidence) };
     const signature = await signDeliveryReport(attestor.account, deliveryOracleDomain(this.core.chainId, oracleAddress), report);
@@ -651,7 +653,11 @@ class Seeder {
 
   // ── step 2 ──
 
-  /** A completed D series with mixed delivery (100 / 82 / 40%), settled and partly redeemed. */
+  /**
+   * A completed D series with mixed delivery (100 / 82 / 40%), settled and partly redeemed. The key has no
+   * index value yet, so the reports price the shortfall at each seller's VWAP and the sellers' collateral
+   * (sized at the fill for a total default at the reference price) pays every imbalance.
+   */
   async stepCompletedSeries(): Promise<void> {
     const plan = COMPLETED_SERIES;
     const m = plan.market;
