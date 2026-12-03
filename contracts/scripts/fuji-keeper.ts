@@ -12,25 +12,35 @@
  *     grace is over (as full delivery, recorded as settled without a report).
  *  4. listing: the next KEEPER_HOURS_AHEAD hourly series and tomorrow's daily series of every DGT key the
  *     deployment publishes, where missing.
+ *  5. activity (`--activity` or KEEPER_ACTIVITY=1): simulated trades between the SPEC §9 demo accounts
+ *     (derived from DEPLOYER_KEY) so the current index period of every KEEPER_ACTIVITY_KEYS key ends
+ *     SUFFICIENT; the same engine as the market simulator (lib/activityRunner.ts), with the fewest
+ *     transactions that do it. Skipped with a warning while Ops holds less native gas than
+ *     KEEPER_ACTIVITY_MIN_AVAX (and than five runs at the current gas price); prints the gas it used.
  *
  * Env: RPC_URL; DEPLOYER_KEY (Ops: lists series; pays gas unless KEEPER_KEY is set; on local devnets dev
  * account #0 stands in); optional KEEPER_KEY, ATTESTOR_KEY, GATEWAY_URL (gateway HTTP base URL),
- * KEEPER_HOURS_AHEAD (2), KEEPER_MAX_PUBLISH (120), KEEPER_SETTLE_BATCH (20). `--dry-run` reports what
- * is due without sending transactions. Exits with code 1 when any action failed.
+ * KEEPER_HOURS_AHEAD (2), KEEPER_MAX_PUBLISH (120), KEEPER_SETTLE_BATCH (20), KEEPER_ACTIVITY (off),
+ * KEEPER_ACTIVITY_KEYS (the four DGT keys), KEEPER_ACTIVITY_LOTS (1), KEEPER_ACTIVITY_MIN_AVAX (0.5),
+ * KEEPER_ACTIVITY_SEED (tne-fuji), DEPLOYMENTS_FILE (default packages/sdk/deployments/<chainId>.json).
+ * `--dry-run` reports what is due without sending transactions. Exits with code 1 when any action failed.
  */
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatEther, getAddress, isAddress, keccak256, parseEther, type Address, type Hex, type LocalAccount } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { parsePrivateKey } from './lib/accounts.js';
+import { accountSource, demoAccounts, parsePrivateKey, type DemoAccount } from './lib/accounts.js';
+import { selectMarkets } from './lib/activity.js';
+import { FUJI_ACTIVITY_DEFAULTS, MarketActivity, formatActivityPass, formatNative, type ActivityConfig } from './lib/activityRunner.js';
 import { chainNow, connect, errorSummary, type ChainContext } from './lib/chain.js';
 import { INDEX_KEYS } from './lib/deployAll.js';
 import { readDeployment } from './lib/deployments.js';
-import { envString, envUrl, hasFlag, loadDotEnv } from './lib/env.js';
+import { envBool, envString, envUrl, hasFlag, loadDotEnv } from './lib/env.js';
 import { Protocol } from './lib/protocol.js';
 import { broadcastLatest, keyLabelOf, publishPending, settleDue } from './lib/upkeep.js';
 import {
   DeliveryWindow,
+  IndexFlag,
   Roles,
   devAccount,
   deliveryOracleDomain,
@@ -55,6 +65,17 @@ const SCAN_CHUNK = 100n;
 const FETCH_TIMEOUT_MS = 15_000;
 /** Below this native balance the keeper warns that it needs a top-up. */
 const LOW_BALANCE = parseEther('0.2');
+/** Gas one activity run uses at most with the defaults (four keys, measured on a local chain, with headroom). */
+export const ACTIVITY_GAS_PER_RUN = 16_000_000n;
+
+/** The activity step (5): simulated trades between the demo accounts. */
+export interface KeeperActivityOptions {
+  /** The SPEC §9 demo accounts (from DEPLOYER_KEY; Ops, #0, sends their gas). */
+  readonly accounts: readonly DemoAccount[];
+  readonly config: ActivityConfig;
+  /** Skip the step while Ops holds less native gas than this (and than five runs at the current gas price). */
+  readonly minNative: bigint;
+}
 
 export interface KeeperOptions {
   readonly ctx: ChainContext;
@@ -71,8 +92,24 @@ export interface KeeperOptions {
   readonly hoursAhead?: number;
   readonly maxPublish?: number;
   readonly settleBatch?: number;
+  /** Step 5, off when omitted. */
+  readonly activity?: KeeperActivityOptions;
   readonly dryRun?: boolean;
   readonly log?: (line: string) => void;
+}
+
+/** What the activity step did (undefined when it is off). */
+export interface KeeperActivityResult {
+  /** Trades sent (planned, on a dry run) over all keys. */
+  readonly trades: number;
+  /** Keys whose current period is (or, on a dry run, would be) SUFFICIENT after the step. */
+  readonly sufficient: readonly string[];
+  readonly txs: number;
+  readonly gasUsed: bigint;
+  /** Native fees paid, wei. */
+  readonly fees: bigint;
+  /** Why the step did not run. */
+  readonly skipped?: string;
 }
 
 export interface KeeperResult {
@@ -86,6 +123,7 @@ export interface KeeperResult {
   readonly settleDue: number;
   /** Tickers listed (dry run: that would be listed). */
   readonly listed: readonly string[];
+  readonly activity?: KeeperActivityResult;
   readonly failures: readonly string[];
 }
 
@@ -370,9 +408,57 @@ export async function runKeeper(o: KeeperOptions): Promise<KeeperResult> {
     failures.push(`listing: ${errorSummary(error)}`);
   }
 
+  // 5. activity
+  let activity: KeeperActivityResult | undefined;
+  if (o.activity) {
+    try {
+      activity = await runActivity(p, o.activity, dry, log, failures);
+    } catch (error) {
+      failures.push(`activity: ${errorSummary(error)}`);
+    }
+  }
+
   for (const f of failures) log(`  FAILED ${f}`);
-  log(`  ${o.ctx.stats.txs} transactions, ${o.ctx.stats.gasUsed.toLocaleString('en-US')} gas`);
-  return { published, publishBacklog, broadcast, reports, settled, settleDue: due, listed, failures };
+  log(`  ${o.ctx.stats.txs} transactions, ${o.ctx.stats.gasUsed.toLocaleString('en-US')} gas, ${formatNative(o.ctx.stats.fees)} ${symbol}`);
+  return { published, publishBacklog, broadcast, reports, settled, settleDue: due, listed, ...(activity ? { activity } : {}), failures };
+}
+
+/**
+ * Step 5: one pass of the demo market activity, unless Ops is low on gas. Action failures are added to
+ * `failures`; a key whose period cannot be made SUFFICIENT (others' prints too large) is only reported.
+ */
+async function runActivity(
+  p: Protocol,
+  a: KeeperActivityOptions,
+  dry: boolean,
+  log: (line: string) => void,
+  failures: string[],
+): Promise<KeeperActivityResult> {
+  const client = p.ctx.publicClient;
+  const symbol = p.ctx.chain.nativeCurrency.symbol;
+  const ops = a.accounts[0];
+  if (!ops) throw new Error('no demo accounts');
+  const fees = await client.estimateFeesPerGas().catch(async () => ({ maxFeePerGas: await client.getGasPrice() }));
+  const unit = fees.maxFeePerGas ?? (await client.getGasPrice());
+  const needed = ACTIVITY_GAS_PER_RUN * unit * 5n > a.minNative ? ACTIVITY_GAS_PER_RUN * unit * 5n : a.minNative;
+  const balance = await client.getBalance({ address: ops.address });
+  if (balance < needed) {
+    const skipped = `Ops ${ops.address} holds ${formatNative(balance)} ${symbol}, below the ${formatNative(needed)} ${symbol} the activity step keeps in reserve`;
+    log(`  activity: WARNING skipped: ${skipped}; top it up to keep the index publishing SUFFICIENT points`);
+    return { trades: 0, sufficient: [], txs: 0, gasUsed: 0n, fees: 0n, skipped };
+  }
+  const engine = new MarketActivity(p, a.accounts, { ...a.config, dryRun: dry }, (line) => log(`  activity: ${line}`));
+  const pass = await engine.pass();
+  log(`  activity: ${formatActivityPass(pass)}`);
+  for (const e of pass.errors) failures.push(`activity: ${e}`);
+  const sufficient = pass.keys.filter((k) => k.after !== undefined && (k.after.flags & IndexFlag.SUFFICIENT) !== 0).map((k) => k.label);
+  if (!dry && pass.txs > 0) {
+    log(
+      `  activity: ${pass.txs} transactions, ${pass.gasUsed.toLocaleString('en-US')} gas, ${formatNative(pass.fees)} ${symbol} ` +
+        `(about ${formatNative(pass.fees * 24n)} ${symbol} a day at one such run per hourly index period)`,
+    );
+  }
+  return { trades: pass.keys.reduce((s, k) => s + k.trades, 0), sufficient, txs: pass.txs, gasUsed: pass.gasUsed, fees: pass.fees };
 }
 
 function accountFromEnv(name: string): LocalAccount | undefined {
@@ -388,19 +474,43 @@ function positiveInt(name: string, fallback: number): number {
   return n;
 }
 
+/** The activity step's options from the environment (KEEPER_ACTIVITY_*), undefined when it is off. */
+export function activityFromEnv(argv: readonly string[], local: boolean): KeeperActivityOptions | undefined {
+  if (!hasFlag(argv, 'activity') && !envBool('KEEPER_ACTIVITY', false)) return undefined;
+  const keys = (envString('KEEPER_ACTIVITY_KEYS') ?? '')
+    .split(',')
+    .map((k) => k.trim())
+    .filter((k) => k !== '');
+  const minAvax = envString('KEEPER_ACTIVITY_MIN_AVAX') ?? '0.5';
+  if (!/^\d+(\.\d+)?$/.test(minAvax)) throw new Error(`KEEPER_ACTIVITY_MIN_AVAX must be an amount like 0.5, got ${JSON.stringify(minAvax)}`);
+  return {
+    accounts: demoAccounts(accountSource(local, envString('DEPLOYER_KEY'))),
+    config: {
+      ...FUJI_ACTIVITY_DEFAULTS,
+      markets: selectMarkets(keys),
+      lots: BigInt(positiveInt('KEEPER_ACTIVITY_LOTS', 1)),
+      seed: envString('KEEPER_ACTIVITY_SEED') ?? FUJI_ACTIVITY_DEFAULTS.seed,
+    },
+    minNative: parseEther(minAvax),
+  };
+}
+
 async function main(): Promise<void> {
   loadDotEnv();
   const argv = process.argv.slice(2).filter((a) => a !== '--');
-  const unknown = argv.filter((a) => a !== '--dry-run');
-  if (unknown.length > 0) throw new Error(`unknown argument ${unknown[0]} (the only option is --dry-run)`);
+  const unknown = argv.filter((a) => a !== '--dry-run' && a !== '--activity');
+  if (unknown.length > 0) throw new Error(`unknown argument ${unknown[0]} (the options are --dry-run and --activity)`);
   const ctx = await connect(envUrl('RPC_URL', 'http://127.0.0.1:8545')!);
   const ops = accountFromEnv('DEPLOYER_KEY') ?? (ctx.local ? devAccount(0) : undefined);
   if (!ops) throw new Error(`set DEPLOYER_KEY: chain ${ctx.chainId} is not a local devnet`);
   const keeper = accountFromEnv('KEEPER_KEY');
   const attestor = accountFromEnv('ATTESTOR_KEY');
   const gatewayUrl = envUrl('GATEWAY_URL');
+  const activity = activityFromEnv(argv, ctx.local);
+  const deploymentsFile = envString('DEPLOYMENTS_FILE');
   const result = await runKeeper({
     ctx,
+    ...(deploymentsFile !== undefined ? { deployment: readDeployment(ctx.chainId, deploymentsFile) } : {}),
     ops,
     ...(keeper ? { keeper } : {}),
     ...(attestor ? { attestor } : {}),
@@ -408,6 +518,7 @@ async function main(): Promise<void> {
     hoursAhead: positiveInt('KEEPER_HOURS_AHEAD', 2),
     maxPublish: positiveInt('KEEPER_MAX_PUBLISH', 120),
     settleBatch: positiveInt('KEEPER_SETTLE_BATCH', 20),
+    ...(activity ? { activity } : {}),
     dryRun: hasFlag(argv, 'dry-run'),
   });
   if (result.failures.length > 0) process.exitCode = 1;

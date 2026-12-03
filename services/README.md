@@ -352,6 +352,104 @@ instead; the keeper relays only between local chains.
 
 ---
 
+## Simulator
+
+```sh
+pnpm --filter @tne/keeper sim             # the loop, beside the keeper (pnpm dev starts it)
+pnpm --filter @tne/keeper sim --once      # one pass, print its summary, exit (1 if an action failed)
+```
+
+The demo deployments stay alive with **simulated market activity** by the fictional demo accounts of SPEC §9:
+without it, a seeded local devnet (whose clock runs about two days ahead of the wall clock) and Fuji (where
+the seed cannot move the clock) would publish NO_TRADES for every index period after the seed. Every trade the
+simulator makes is between demo accounts and is disclosed as simulated wherever it is shown. It runs as its own
+process next to the keeper: the keeper lists the hourly series, publishes and settles; the simulator trades.
+
+In every index period, for each key of `SIM_KEYS`, it:
+
+1. finds the next listed hourly series that starts at least 2 minutes ahead (10 minutes off local devnets);
+2. reads every print already recorded in the period (the `PrintRecorded` logs, anyone's: a judge's trades
+   count), and plans the trades that make the period's point **SUFFICIENT**: at least 5 prints (5–7 on local
+   devnets), at least 3 buyer–seller pairs, no buyer above 20%, no seller above 30% and no pair above 40% of the
+   volume, with the least-loaded demo buyer taking lots from the least-loaded eligible demo provider;
+3. places one ask per chosen provider at its price for the period (a resting ask at that price is reused) and
+   sends the purchases;
+4. keeps two demo asks above and two demo bids below the price on each of the next two hourly series
+   (`SIM_DEPTH`), and once a period cancels the demo accounts' orders that can no longer fill.
+
+Prices follow a seeded random walk per key around $4.80 (G1.USE.D2), $2.45 (G2.EUW.D2), $1.15 (G3.EUW.D1) and
+$0.62 (G4.EUW.D0) per M dTok, anchored on the index's own last value, mean-reverting, within ±25% of those
+levels and at most 20% from the previous official value (so the 30% outlier hold never trips), on the tick;
+each provider prices within two ticks of the period's level. Demo accounts are topped up as they need it: tUSDC
+from the MockUSDC faucet, seller collateral, and gas from Ops (#0).
+
+**Time.** It polls the time the next block will carry (the pending block), so both a fast-forward of the
+keeper's dev server and the wall clock move it into the next period: a pass at every new period, another every
+`SIM_RECHECK_SECONDS` (someone else's print can break a limit), and a retry 15 s after a pass that left work
+undone (for example, the keeper had not listed the series yet). A fast-forward that skips periods leaves those
+without trades (they publish CARRIED).
+
+**Restarts and parallel runs.** What a pass does is decided from the chain alone: a second pass in the same
+period (a restart, a second simulator) finds the period SUFFICIENT and sends nothing. When others' prints in a
+period are too large to dilute (16 trades of up to 64 lots), it leaves that period alone, which then publishes
+with its concentration flags. One line per period:
+
+```
+period 499019 (2026-12-05T11:00Z, simulated demo activity) · G1.USE.D2 +10 trades n 10 SUFFICIENT @ 4.885 · G2.EUW.D2 +10 trades n 10 SUFFICIENT @ 2.45 · G3.EUW.D1 +8 trades n 8 SUFFICIENT @ 1.154 · G4.EUW.D0 +7 trades n 7 SUFFICIENT @ 0.603 · 8 depth orders · 8 stale orders cancelled · 68 tx, 16,960,575 gas, 0.01696 ETH
+```
+
+**Accounts.** On local devnets the public test mnemonic (#0–#27). Elsewhere the demo accounts are derived from
+`SIM_KEY` (else `DEPLOYER_KEY`) exactly as the deploy and seed scripts derive them, so it must be the key the
+deployment was seeded with; with any other key the demo providers are not registered there and their keys are
+skipped (the simulator says so at start).
+
+**Delivery of simulated positions.** The gateway probes every seller of an active series. A demo provider with
+no connected node is measured unavailable, and its simulated sales are reported at 0% delivery when the series
+ends (the imbalance comes out of its collateral, then the Assurance Fund). Connect a mock node for each demo
+provider whose deliveries should be measured (`pnpm --filter @tne/node start serve --backend mock --dev-account <n>`,
+providers #4–#10 and #18–#21); series that a fast-forward skips are never observed and settle by the report grace
+as full delivery.
+
+### Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RPC_URL`, `CHAIN_ID`, `DEPLOYMENTS_FILE`, `PEER_RPC_URL`, `PEER_DEPLOYMENTS_FILE` | as for the keeper | The chain and its deployments document; in `multichain-local` mode it trades on the chain of the exchange (the T&E L1). |
+| `SIM_KEY` | `DEPLOYER_KEY`; the test mnemonic on local devnets | Root key of the demo accounts (required off local devnets). |
+| `SIM_SEED` | `tne-demo` | Seed of the price walk, the lot sizes and the order of the participants. |
+| `SIM_KEYS` | the four DGT keys | Comma-separated index key labels to keep active, e.g. `DGT.G2.EUW.D2,DGT.G4.EUW.D0`. |
+| `SIM_LOTS` | `2` on local devnets, `1` elsewhere | Lots per trade (varied by up to half either way on local devnets). |
+| `SIM_INTERVAL_SECONDS` | `3` on local devnets, `30` elsewhere | How often chain time is polled. |
+| `SIM_RECHECK_SECONDS` | `60` | A full pass at least this often within a period. |
+| `SIM_DEPTH` | `true` on local devnets, `false` elsewhere | Resting demo asks and bids on the next two hourly series. |
+| `LOG_LEVEL` | `info` | `debug` also logs the passes that had nothing to do. |
+
+### Fuji: the keeper's activity step
+
+The hourly Fuji keeper (`.github/workflows/fuji-keeper.yml`, `pnpm --filter @tne/contracts keeper:fuji`) runs the
+same engine once per run when `KEEPER_ACTIVITY=1` (or `--activity`), as the demo accounts derived from
+`FUJI_DEPLOYER_KEY`, with the fewest transactions that keep each key SUFFICIENT: one lot per trade, five trades
+per key (seven for G2.EUW.D2, which has four eligible providers), one ask per provider, no resting orders. The
+workflow runs at :07 and :37, so a delayed or skipped scheduled run still leaves one run in every period; the
+second run of a period finds it SUFFICIENT and sends nothing.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `KEEPER_ACTIVITY` | off | `1` turns the step on (the workflow sets it). |
+| `KEEPER_ACTIVITY_KEYS` | the four DGT keys | Keys to keep active; fewer keys cost proportionally less. |
+| `KEEPER_ACTIVITY_LOTS` | `1` | Lots per trade (gas does not depend on it; tUSDC comes from the faucet). |
+| `KEEPER_ACTIVITY_MIN_AVAX` | `0.5` | Below this (and below five runs at the current gas price), the step is skipped with a warning. |
+| `KEEPER_ACTIVITY_SEED` | `tne-fuji` | Seed of the price walk. |
+
+**Cost.** Each run prints its transactions, gas and AVAX. Measured on a local chain with the defaults: about
+12.5 million gas per index period (22 trades, about 45 transactions with the asks, top-ups and cleanup of
+stale demo orders), and nothing for the second run of a period. That is about 300 million gas a day: **about
+0.3 AVAX a day at 1 nAVAX per gas, 1.5 AVAX at 5 nAVAX, 7.5 AVAX at 25 nAVAX**, plus about 50 million gas a
+day for the keeper's own publishing, settlement and listing. Check the current Fuji base fee on the explorer
+and keep the deployer funded for a few days at that rate (the Fuji faucet: https://core.app/tools/testnet-faucet/).
+
+---
+
 ## Tests and type checks
 
 ```sh

@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/index.ts",
+    "sim": "tsx src/sim.ts",
     "test": "tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit -p ."
   },

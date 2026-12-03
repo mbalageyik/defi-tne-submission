@@ -319,23 +319,57 @@ All names are fictional.
 | 11–15 | Buyers | Atlas Robotics · Meridian Bank AI team · Indie developer · Kuzey Research Lab · Fjord Health | — |
 | 16 | Liquidity provider | Assurance LP | — |
 | 17 | Corporate seller | Corporate holder of an unused commitment | — |
+| 18 | Provider | Ashgrove Compute | DataCenter · USE · G1 · D2 · Attested |
+| 19 | Provider | Tidewater GPU Cloud | DataCenter · USE · G1 · D3 · Surveilled |
+| 20 | Provider | Cobalt Ridge AI | DataCenter · USE · G1 · D2 · Attested |
+| 21 | Provider | Harborline Inference | DataCenter · USE · G1 · D2 · Surveilled |
+| 22–23 | Buyers | Pinecrest Legal Tech · Orbita Games | — |
+| 24–27 | Corporate sellers | Brackenridge Insurance · Solenne Retail Group · Quarry Lane Logistics · Tamsin Media | — |
 
-Seed content (local, using time travel to build history; Fuji: steps marked † only):
+#0–#17 are the SDK's `DEV_ACCOUNTS` (the web app's demo-account switcher). #18–#27 (`contracts/scripts/lib/accounts.ts`)
+exist because the index rules need them: `DGT.G1.USE.D2` had a single eligible seller (four more US East G1 data
+centers give it five), seven buyers keep every buyer under the 20% limit without exact equality, and a SUFFICIENT
+commitment-slice point needs five unrelated sellers. Eligible demo sellers per key: G1.USE.D2 5, G2.EUW.D2 4,
+G3.EUW.D1 5, G4.EUW.D0 6.
+
+Seed content (local, using time travel to build history; Fuji: steps marked † only). Steps run in this order, so
+the history ends where the demo starts:
 1. † Deploy, wire roles, labels for keys `DGT.G1.USE.D2`, `DGT.G2.EUW.D2`, `DGT.G3.EUW.D1`, `DGT.G4.EUW.D0`,
-   `SLICE.PTU.AZURE-OPENAI`; faucet tUSDC to every account; LP deposits 50,000 into the fund; providers register,
-   attestor qualifies them, providers post collateral (DataCenter 6,000–10,000; Local 60–100).
-2. History: 8 consecutive hourly periods. Each period: list H series for G2.EUW.D2 and G4.EUW.D0, 6–8 primary
-   trades spread over ≥5 buyers and ≥4 sellers (so points are SUFFICIENT) on a gentle price path around
-   $2.45 (G2) and $0.62 (G4); one period deliberately thin (2 trades → CARRIED flag); one period with a 35%
-   jump (→ OUTLIER_HOLD, then released by ops). Advance time; publish each period.
-3. A completed series with mixed delivery: sellers at 100%, 82% (imbalance paid from collateral) and a local
-   seller at 40% (collateral exhausted → AssuranceVault cover); reports signed by the attestor; all sellers
+   `SLICE.PTU.AZURE-OPENAI`; faucet tUSDC to every account; LP deposits 50,000 into the fund; the 11 providers
+   register, attestor qualifies them, providers post collateral (DataCenter 6,000–10,000; Local 60–100).
+2. A completed G4.EUW.D0 D series with mixed delivery: sellers at 100%, 82% (imbalance paid from collateral) and a
+   local seller at 40% (collateral exhausted → AssuranceVault cover); reports signed by the attestor; all sellers
    settled; two buyers redeem.
-4. † Open market: H series for the next 3 hours and a D series for tomorrow for each key, resting primary asks
-   from eligible providers, resting bids from buyers, a few fills, one resale ask.
-5. † Desk: slices in states Printed (full path incl. consent + execution signatures), Listed, ConsentRequested,
-   Refused (refunded) and Intake; instrument `PTU.AZURE-OPENAI` (an instrument family label; the consent
-   authority is a simulated demo key and the UI says so).
+3. † Desk, instrument `PTU.AZURE-OPENAI` (an instrument family label; the consent authority is a simulated demo
+   key and the UI says so): five slices (20 PTU × 4 months, $24,000 face each) taken through the full path incl.
+   consent + execution signatures and settled in the same index period, from five sellers (#17, #24–#27) to five
+   buyers (#12, #11, #14, #15, #22) at 0.63–0.67 of face → a SUFFICIENT `SLICE.PTU.AZURE-OPENAI` point at 0.65
+   (live: the seed waits for the next period when the current one is about to end); then one slice each in
+   Listed, ConsentRequested, Refused (refunded) and Intake.
+4. History: 8 consecutive hourly periods of all four DGT keys. Each period: list one H series per key, 6–8
+   primary trades per key spread over 5 buyers and 4 sellers (so points are SUFFICIENT) on gentle price paths
+   around $4.80 (G1), $2.45 (G2), $1.15 (G3) and $0.62 (G4); period 3 deliberately thin for every key (2 trades
+   → CARRIED); period 5: G2 jumps 35% (→ OUTLIER_HOLD, then released by ops). Advance time; publish each period;
+   simulated 100% delivery reports; settle.
+5. † Open market: H series for the next 3 hours and a D series for tomorrow for each key, resting primary asks
+   from eligible providers, resting bids from buyers, a few fills (hourly lots), one resale ask.
+
+**After the seed: simulated market activity.** A seeded devnet runs about two days ahead of the wall clock, and
+a live seed cannot move the clock, so later index periods would publish NO_TRADES. The same demo accounts keep
+trading, and the activity is disclosed as simulated wherever it is shown:
+- local devnets: the market-activity simulator `pnpm --filter @tne/keeper sim` (services/README.md, "Simulator"),
+  a separate process beside the keeper that follows chain time (fast-forward and wall clock);
+- Fuji: the Fuji keeper's activity step (`KEEPER_ACTIVITY=1`, `.github/workflows/fuji-keeper.yml`, twice an hour).
+
+In every index period and DGT key (engine: `contracts/scripts/lib/activity.ts`, `activityRunner.ts`): primary
+trades of the next listed hourly series from eligible demo sellers to demo buyers until the period is SUFFICIENT
+(n ≥ 5, pairs ≥ 3, no pair > 40%, no seller > 30%, no buyer > 20%, counting every print already in the period,
+anyone's; a period whose other prints are too large to dilute is left alone); prices on a seeded random walk per
+key, mean-reverting to the levels above, within ±25% of them and ≤ 20% from the previous official value (never
+an OUTLIER_HOLD), on the tick; the simulator also keeps resting asks and bids on the next hourly series and
+cancels the demo accounts' stale orders. Decided from the chain alone (the period's PrintRecorded logs and the
+resting orders), so restarts and parallel runs never trade twice for the same need. Demo accounts are topped up
+with tUSDC from the faucet, collateral and gas (from Ops) as they need them.
 
 ## 10. Definition of done (acceptance)
 - `pnpm install && pnpm build && pnpm test` green from a clean clone; `pnpm dev` brings up node + contracts +

@@ -8,16 +8,22 @@
  * CCHAIN_RPC_URL) and the deployment documents in packages/sdk/deployments. Accounts are the SPEC §9
  * demo accounts: the public test mnemonic on local devnets, or keys derived from DEPLOYER_KEY.
  *
- * Steps:
+ * Steps (in this order; history comes after the completed series so it ends where the demo starts):
  *  1. † fund every account with the settlement token (bridged over ICM in l1 modes), LP deposits into the
  *     AssuranceVault, providers register, the attestor qualifies them, providers post collateral.
- *  2. history: 8 hourly index periods of G2.EUW.D2 and G4.EUW.D0 trading; one thin period (CARRIED), one
- *     35% jump (OUTLIER_HOLD, released by Ops); every period published; every seller reported and settled.
- *  3. a completed D series with mixed delivery: 100%, 82% (imbalance from collateral) and 40% (collateral
+ *  2. a completed D series with mixed delivery: 100%, 82% (imbalance from collateral) and 40% (collateral
  *     exhausted, AssuranceVault cover); two buyers redeem.
- *  4. † open market: H series for the next 3 hours and tomorrow's D series for each key, resting asks and
+ *  3. † commitment desk: five slices printed in one index period (five sellers, five buyers: a SUFFICIENT
+ *     SLICE.PTU.AZURE-OPENAI point), and one slice each in Listed, ConsentRequested, Refused and Intake.
+ *  4. history: 8 hourly index periods of trading in all four DGT keys; one thin period (CARRIED), one 35%
+ *     jump of G2.EUW.D2 (OUTLIER_HOLD, released by Ops); every period published; every seller reported
+ *     and settled.
+ *  5. † open market: H series for the next 3 hours and tomorrow's D series for each key, resting asks and
  *     bids, a few fills, one resale ask.
- *  5. † commitment desk: slices in Printed, Listed, ConsentRequested, Refused and Intake.
+ *
+ * Index periods after the seed are kept SUFFICIENT by the market-activity simulator
+ * (`pnpm --filter @tne/keeper sim`) on local devnets and by the Fuji keeper's activity step on Fuji: both
+ * trade as these demo accounts, and the activity is disclosed as simulated.
  *
  * Delivery reports written by the seed are simulated outcomes, signed by the demo attestor, and their
  * evidence says so. Re-running locally is a no-op once providers exist; --live re-runs skip finished steps.
@@ -47,6 +53,7 @@ import { broadcastLatest, keyLabelOf, publishPending, settleDue } from './lib/up
 import {
   BUYERS,
   COMPLETED_SERIES,
+  CORPORATE_SELLERS,
   DESK_DAYS,
   FUNDING,
   HISTORY_MARKETS,
@@ -57,10 +64,11 @@ import {
   OPEN_FILLS,
   OPEN_MARKETS,
   OPEN_ORDERS,
+  OPEN_SLICES,
+  PRINTED_SLICES,
   PROVIDERS,
   RESALE,
   SIMULATED_EVIDENCE_NOTE,
-  SLICES,
   SLICE_INSTRUMENT_NAME,
   historyPeriod,
   sliceTermsURI,
@@ -148,6 +156,9 @@ export interface SeedReport {
   readonly index: readonly IndexLine[];
   readonly vault: { readonly totalAssets: bigint; readonly totalLevies: bigint; readonly totalCovered: bigint; readonly lpShares: bigint };
   readonly desk: Readonly<Record<string, number>>;
+  /** Local seed: the index periods of step 4 (history) and the period the step-3 slices printed in. */
+  readonly history?: { readonly firstPeriod: bigint; readonly periods: number };
+  readonly slicePeriod?: bigint;
   /** l1 modes: how many index keys the C-Chain IndexMirror holds at the L1's newest point. */
   readonly mirror?: { readonly chainId: number; readonly keys: number; readonly current: number };
   readonly chainTime: bigint;
@@ -181,8 +192,11 @@ const LIVE_GAS_BUDGET: Readonly<Record<DevAccountRole, bigint>> = {
   provider: 2_500_000n,
   buyer: 3_000_000n,
   liquidityProvider: 600_000n,
-  corporateSeller: 4_000_000n,
+  corporateSeller: 1_500_000n,
 };
+
+/** Live gas budget of one account: its role's, and more for #17, which takes five slices through the desk. */
+const liveGasBudget = (a: DemoAccount): bigint => (a.index === IDX.corporate ? 4_000_000n : LIVE_GAS_BUDGET[a.role]);
 
 function table(headers: readonly string[], rows: readonly (readonly string[])[], right: readonly number[] = []): string[] {
   const widths = headers.map((h, i) => Math.max(h.length, ...rows.map((r) => (r[i] ?? '').length)));
@@ -207,6 +221,10 @@ class Seeder {
   private cchainTime: TimeMachine | undefined;
   readonly ran: string[] = [];
   readonly skipped: string[] = [];
+  /** Step 4: the first history period and how many there are. */
+  history: { firstPeriod: bigint; periods: number } | undefined;
+  /** Step 3: the index period the printed slices settled in. */
+  slicePeriod: bigint | undefined;
   private readonly labels = new Map<string, string>();
 
   readonly core: Protocol;
@@ -318,7 +336,10 @@ class Seeder {
 
   // ── step 1 ──
 
-  /** Live networks: tops up each demo account's gas from the deployer. */
+  /**
+   * Tops up each demo account's gas from the deployer: on live networks what its live steps need, on a
+   * local devnet 10 ETH for the accounts the node does not fund (#20 and up).
+   */
   async fundGas(ctx: ChainContext): Promise<void> {
     const client = ctx.publicClient;
     const fees = await client.estimateFeesPerGas().catch(async () => ({ maxFeePerGas: await client.getGasPrice() }));
@@ -326,7 +347,7 @@ class Seeder {
     const plan: { account: DemoAccount; amount: bigint }[] = [];
     for (const a of this.accounts) {
       if (a.index === IDX.ops) continue;
-      const budget = LIVE_GAS_BUDGET[a.role] * unit * 2n;
+      const budget = ctx.local ? 10n * 10n ** 18n : liveGasBudget(a) * unit * 2n;
       if (budget === 0n) continue;
       const balance = await client.getBalance({ address: a.address });
       if (balance * 2n >= budget) continue;
@@ -433,7 +454,7 @@ class Seeder {
       if (await this.core.approveMax(this.acct(b).account, desk, `desk for #${b}`)) n++;
     }
     if (await this.core.approveMax(this.acct(IDX.lp).account, vault, 'vault for the LP')) n++;
-    if (await this.core.approveMax(this.acct(IDX.corporate).account, desk, 'desk for the corporate seller')) n++;
+    for (const c of CORPORATE_SELLERS) if (await this.core.approveMax(this.acct(c).account, desk, `desk for #${c}`)) n++;
     this.log(`  approvals: ${n} set`);
   }
 
@@ -630,11 +651,172 @@ class Seeder {
 
   // ── step 2 ──
 
-  async step2(): Promise<void> {
-    this.heading(`Step 2 · history: ${HISTORY_PERIODS} index periods of ${HISTORY_MARKETS.map((m) => m.label).join(' and ')}`);
+  /** A completed D series with mixed delivery (100 / 82 / 40%), settled and partly redeemed. */
+  async stepCompletedSeries(): Promise<void> {
+    const plan = COMPLETED_SERIES;
+    const m = plan.market;
+    this.heading(`Step 2 · a completed ${keyLabel(m.grade, m.region, m.dataClass)} D series with mixed delivery`);
+    const now = await this.now();
+    let w = nextWindow(DeliveryWindow.D, now);
+    if (w.start < now + LISTING_LEAD.local) w = nextWindow(DeliveryWindow.D, w.start);
+    const id = await this.series(m, plan.window, w.start, w.end);
+    for (const s of plan.sales) {
+      const askId = await this.ask(s.seller, id, s.price, s.lots);
+      await this.buy(s.buyer, askId, s.lots);
+    }
+    await this.warp(w.end + 60n);
+    await this.publishAll();
+    await this.broadcastAll();
+    for (const s of plan.sales) await this.report(id, this.acct(s.seller).address, s.deliveredBps);
+    await this.settleAll(id, id);
+    const exchange = this.core.read('CapacityExchange');
+    for (const s of plan.sales) {
+      const pos = await exchange.read.positionOf([id, this.acct(s.seller).address]);
+      this.log(
+        `  ${this.acct(s.seller).name}: ${pos.deliveredBps / 100}% delivered, paid ${money(pos.sellerPayout)}, imbalance ${money(pos.imbalance)} ` +
+          `(collateral ${money(pos.collateralSlashed)}, AssuranceVault ${money(pos.vaultCovered)})`,
+      );
+    }
+    const token = this.core.read('CapacityToken');
+    for (const r of plan.redeemers) {
+      const a = this.acct(r);
+      const units = await token.read.balanceOf([a.address, id]);
+      if (units === 0n) continue;
+      const before = await this.usdcOf(a.address);
+      await this.core.tx(`${a.name} redeems ${units} units of series ${id}`, () =>
+        this.core.as('CapacityExchange', a.account).write.redeem([id, units]),
+      );
+      this.log(`  ${a.name} redeemed ${units} units for ${money((await this.usdcOf(a.address)) - before)}`);
+    }
+    this.ran.push('2 completed series');
+  }
+
+  // ── step 3 ──
+
+  /** Commitment desk: the printed set (one SUFFICIENT slice point), then one slice per open state. */
+  async stepDesk(): Promise<void> {
+    this.heading(`Step 3 · commitment desk: ${SLICE_INSTRUMENT_NAME} slices`);
+    const deskR = this.core.read('CommitmentDesk');
+    if (this.live && (await deskR.read.sliceCount()) > 0n) {
+      this.skipped.push('3 desk: slices already exist on this deployment');
+      this.log('  skipped: slices already exist on this deployment');
+      return;
+    }
+    const instrument = instrumentId(SLICE_INSTRUMENT_NAME);
+    const authority = this.acct(IDX.consentAuthority);
+    const configured = await deskR.read.consentAuthority([instrument]);
+    if (getAddress(configured) !== authority.address) {
+      throw new Error(`the desk's consent authority for ${SLICE_INSTRUMENT_NAME} is ${configured}, not the demo key ${authority.address}`);
+    }
+    const domain = commitmentDeskDomain(this.core.chainId, this.core.address('CommitmentDesk'));
+    const describe = async (id: bigint): Promise<void> => {
+      const s = await deskR.read.getSlice([id]);
+      const buyer = s.buyer !== zeroAddress ? ` (buyer ${this.nameOf(s.buyer)})` : '';
+      this.log(`  slice ${id}: ${SLICE_STATE_LABELS[s.state as SliceState]}, ${SALE_MODE_LABELS[s.mode as SaleMode]} mode, seller ${this.nameOf(s.seller)}${buyer}`);
+    };
+    // the printed set: every slice executed first, then all settled inside one index period, so their
+    // five prints make one SUFFICIENT point (five sellers and five buyers, 20% of the volume each)
+    const executed: bigint[] = [];
+    for (const plan of PRINTED_SLICES) executed.push(await this.slice(plan, authority, domain, false));
+    this.slicePeriod = await this.samePeriod(executed.length);
+    const asOps = this.core.as('CommitmentDesk', this.ops.account);
+    for (const id of executed) {
+      await this.core.tx(`settle slice ${id}`, () => asOps.write.settle([id]));
+      await describe(id);
+    }
+    for (const plan of OPEN_SLICES) await describe(await this.slice(plan, authority, domain, true));
+    this.ran.push('3 desk');
+  }
+
+  /**
+   * Makes sure the next `txs` transactions land in the current index period: when it is about to end,
+   * moves the clock (local devnets, live seed included) or waits (live networks) to the start of the next
+   * one. Resolves to the period they will land in.
+   */
+  private async samePeriod(txs: number): Promise<bigint> {
+    const L = await this.core.read('ComputePriceIndex').read.periodLength();
+    const local = this.core.ctx.local;
+    const margin = BigInt((local ? 60 : 180) + txs * 20);
+    let now = await this.now();
+    const end = (now / L + 1n) * L;
+    if (end - now >= margin) return now / L;
+    if (local && (this.cchain?.ctx.local ?? true)) {
+      if (!this.time) await this.enableTimeTravel();
+      await this.warp(end + 15n);
+      return (await this.now()) / L;
+    }
+    this.log(`  waiting ${end + 15n - now} s for the next index period, so the ${txs} printed slices land in the same one`);
+    while (now < end + 15n) {
+      await sleep(Math.min(15_000, Number(end + 15n - now) * 1000));
+      now = await this.now();
+    }
+    return now / L;
+  }
+
+  private nameOf(address: Address): string {
+    return this.accounts.find((a) => a.address === getAddress(address))?.name ?? address;
+  }
+
+  /** Takes one slice from intake to `plan.target` (a printed one only to Executed when `settle` is false). */
+  private async slice(plan: SlicePlan, authority: DemoAccount, domain: ReturnType<typeof commitmentDeskDomain>, settle: boolean): Promise<bigint> {
+    const seller = this.acct(plan.seller);
+    const asSeller = this.core.as('CommitmentDesk', seller.account);
+    const asOps = this.core.as('CommitmentDesk', this.ops.account);
+    const region = Region.EUW;
+    const terms = sliceTermsURI(plan, REGION_INFO[region].code);
+    const instrument = instrumentId(SLICE_INSTRUMENT_NAME);
+    const receipt = await this.core.tx(`${seller.name} opens a ${plan.units} PTU slice`, () => asSeller.write.intake([instrument, region, terms]));
+    const [log] = parseEventLogs({ abi: abiOf('CommitmentDesk'), logs: receipt.logs, eventName: 'SliceIntake' });
+    if (!log) throw new Error('intake: no SliceIntake event');
+    const id = log.args.sliceId;
+    if (plan.target === 'Intake') return id;
+
+    const docsHash = sha256(stringToBytes(`Demo seed order form (fictional) for slice ${id}: ${terms}`));
+    await this.core.tx(`attest slice ${id}`, () =>
+      this.core
+        .as('CommitmentDesk', this.acct(IDX.attestor).account)
+        .write.attest([id, docsHash, plan.faceValue, plan.providerBilling, plan.bestAlternative]),
+    );
+    await this.core.tx(`clear KYB for slice ${id}`, () => asOps.write.clearKyb([id]));
+    await this.core.tx(`consent precheck for slice ${id}`, () => asOps.write.precheckConsent([id]));
+    const now = await this.now();
+    const transferBy = now + DESK_DAYS.transferBy * DAY;
+    await this.core.tx(`list slice ${id} at ${money(plan.askPrice)}`, () => asSeller.write.list([id, plan.askPrice, plan.mode, transferBy]));
+    if (plan.target === 'Listed') return id;
+
+    const buyer = this.acct(plan.buyer!);
+    if (!(await this.core.read('CommitmentDesk').read.kybCleared([buyer.address]))) {
+      await this.core.tx(`clear KYB for ${buyer.name}`, () => asOps.write.setKyb([buyer.address, true]));
+    }
+    await this.core.tx(`${buyer.name} matches slice ${id}`, () => this.core.as('CommitmentDesk', buyer.account).write.matchSlice([id]));
+    const letter = sha256(stringToBytes(`Demo seed consent request (fictional) for slice ${id}`));
+    await this.core.tx(`request consent for slice ${id}`, () => asOps.write.requestConsent([id, letter]));
+    if (plan.target === 'ConsentRequested') return id;
+
+    const approve = plan.target !== 'Refused';
+    const deadline = now + DESK_DAYS.consentDeadline * DAY;
+    const consent = await signConsent(authority.account, domain, { sliceId: id, seller: seller.address, buyer: buyer.address, approve, deadline });
+    await this.core.tx(`${approve ? 'consent to' : 'refuse'} slice ${id}`, () => asOps.write.submitConsent([id, approve, deadline, consent]));
+    if (!approve) return id;
+
+    const executionHash = sha256(stringToBytes(`Demo seed execution confirmation (fictional) for slice ${id}: assignment, re-billing, access`));
+    const execution = await signExecution(authority.account, domain, { sliceId: id, executionHash });
+    await this.core.tx(`confirm execution of slice ${id}`, () => asOps.write.confirmExecution([id, executionHash, execution]));
+    if (settle) await this.core.tx(`settle slice ${id}`, () => asOps.write.settle([id]));
+    return id;
+  }
+
+  // ── step 4 ──
+
+  /** History: HISTORY_PERIODS index periods of every DGT key, published, reported and settled. */
+  async stepHistory(): Promise<void> {
+    this.heading(`Step 4 · history: ${HISTORY_PERIODS} index periods of ${HISTORY_MARKETS.map((m) => m.label).join(', ')}`);
+    const topped = await this.topUpCollateral();
+    if (topped > 0) this.log(`  collateral: ${topped} providers topped up after step 2`);
     const index = this.core.read('ComputePriceIndex');
     const L = await index.read.periodLength();
     const P0 = (await this.now()) / L + 1n;
+    this.history = { firstPeriod: P0, periods: HISTORY_PERIODS };
     const firstSeries = (await this.core.read('CapacityToken').read.seriesCount()) + 1n;
     let lastEnd = 0n;
     let released = 0;
@@ -678,57 +860,16 @@ class Seeder {
     }
     const settled = await this.settleAll(firstSeries, lastSeries);
     this.log(`  delivery: ${reports} reports at 100% (simulated), ${settled} positions settled`);
-    this.ran.push('2 history');
+    this.ran.push('4 history');
   }
 
-  // ── step 3 ──
+  // ── step 5 ──
 
-  async step3(): Promise<void> {
-    const plan = COMPLETED_SERIES;
-    const m = plan.market;
-    this.heading(`Step 3 · a completed ${keyLabel(m.grade, m.region, m.dataClass)} D series with mixed delivery`);
-    const now = await this.now();
-    let w = nextWindow(DeliveryWindow.D, now);
-    if (w.start < now + LISTING_LEAD.local) w = nextWindow(DeliveryWindow.D, w.start);
-    const id = await this.series(m, plan.window, w.start, w.end);
-    for (const s of plan.sales) {
-      const askId = await this.ask(s.seller, id, s.price, s.lots);
-      await this.buy(s.buyer, askId, s.lots);
-    }
-    await this.warp(w.end + 60n);
-    await this.publishAll();
-    await this.broadcastAll();
-    for (const s of plan.sales) await this.report(id, this.acct(s.seller).address, s.deliveredBps);
-    await this.settleAll(id, id);
-    const exchange = this.core.read('CapacityExchange');
-    for (const s of plan.sales) {
-      const pos = await exchange.read.positionOf([id, this.acct(s.seller).address]);
-      this.log(
-        `  ${this.acct(s.seller).name}: ${pos.deliveredBps / 100}% delivered, paid ${money(pos.sellerPayout)}, imbalance ${money(pos.imbalance)} ` +
-          `(collateral ${money(pos.collateralSlashed)}, AssuranceVault ${money(pos.vaultCovered)})`,
-      );
-    }
-    const token = this.core.read('CapacityToken');
-    for (const r of plan.redeemers) {
-      const a = this.acct(r);
-      const units = await token.read.balanceOf([a.address, id]);
-      if (units === 0n) continue;
-      const before = await this.usdcOf(a.address);
-      await this.core.tx(`${a.name} redeems ${units} units of series ${id}`, () =>
-        this.core.as('CapacityExchange', a.account).write.redeem([id, units]),
-      );
-      this.log(`  ${a.name} redeemed ${units} units for ${money((await this.usdcOf(a.address)) - before)}`);
-    }
-    this.ran.push('3 completed series');
-  }
-
-  // ── step 4 ──
-
-  async step4(): Promise<void> {
-    this.heading('Step 4 · open market: the next 3 hourly series and tomorrow for each key');
+  async stepOpenMarket(): Promise<void> {
+    this.heading('Step 5 · open market: the next 3 hourly series and tomorrow for each key');
     const token = this.core.read('CapacityToken');
     if (this.live && (await token.read.seriesCount()) > 0n) {
-      this.skipped.push('4 open market: series already exist on this deployment');
+      this.skipped.push('5 open market: series already exist on this deployment');
       this.log('  skipped: series already exist on this deployment');
       return;
     }
@@ -775,86 +916,7 @@ class Seeder {
           `${OPEN_ORDERS.length} orders, ${OPEN_FILLS.length} fills${resale}`,
       );
     }
-    this.ran.push('4 open market');
-  }
-
-  // ── step 5 ──
-
-  async step5(): Promise<void> {
-    this.heading(`Step 5 · commitment desk: ${SLICE_INSTRUMENT_NAME} slices`);
-    const deskR = this.core.read('CommitmentDesk');
-    if (this.live && (await deskR.read.sliceCount()) > 0n) {
-      this.skipped.push('5 desk: slices already exist on this deployment');
-      this.log('  skipped: slices already exist on this deployment');
-      return;
-    }
-    const instrument = instrumentId(SLICE_INSTRUMENT_NAME);
-    const authority = this.acct(IDX.consentAuthority);
-    const configured = await deskR.read.consentAuthority([instrument]);
-    if (getAddress(configured) !== authority.address) {
-      throw new Error(`the desk's consent authority for ${SLICE_INSTRUMENT_NAME} is ${configured}, not the demo key ${authority.address}`);
-    }
-    const domain = commitmentDeskDomain(this.core.chainId, this.core.address('CommitmentDesk'));
-    for (const plan of SLICES) {
-      const id = await this.slice(plan, authority, domain);
-      const s = await deskR.read.getSlice([id]);
-      const buyer = s.buyer !== zeroAddress ? ` (buyer ${this.nameOf(s.buyer)})` : '';
-      this.log(`  slice ${id}: ${SLICE_STATE_LABELS[s.state as SliceState]}, ${SALE_MODE_LABELS[s.mode as SaleMode]} mode${buyer}`);
-    }
-    this.ran.push('5 desk');
-  }
-
-  private nameOf(address: Address): string {
-    return this.accounts.find((a) => a.address === getAddress(address))?.name ?? address;
-  }
-
-  /** Takes one slice from intake to `plan.target`. */
-  private async slice(plan: SlicePlan, authority: DemoAccount, domain: ReturnType<typeof commitmentDeskDomain>): Promise<bigint> {
-    const seller = this.acct(IDX.corporate);
-    const asSeller = this.core.as('CommitmentDesk', seller.account);
-    const asOps = this.core.as('CommitmentDesk', this.ops.account);
-    const region = Region.EUW;
-    const terms = sliceTermsURI(plan, REGION_INFO[region].code);
-    const instrument = instrumentId(SLICE_INSTRUMENT_NAME);
-    const receipt = await this.core.tx(`${seller.name} opens a ${plan.units} PTU slice`, () => asSeller.write.intake([instrument, region, terms]));
-    const [log] = parseEventLogs({ abi: abiOf('CommitmentDesk'), logs: receipt.logs, eventName: 'SliceIntake' });
-    if (!log) throw new Error('intake: no SliceIntake event');
-    const id = log.args.sliceId;
-    if (plan.target === 'Intake') return id;
-
-    const docsHash = sha256(stringToBytes(`Demo seed order form (fictional) for slice ${id}: ${terms}`));
-    await this.core.tx(`attest slice ${id}`, () =>
-      this.core
-        .as('CommitmentDesk', this.acct(IDX.attestor).account)
-        .write.attest([id, docsHash, plan.faceValue, plan.providerBilling, plan.bestAlternative]),
-    );
-    await this.core.tx(`clear KYB for slice ${id}`, () => asOps.write.clearKyb([id]));
-    await this.core.tx(`consent precheck for slice ${id}`, () => asOps.write.precheckConsent([id]));
-    const now = await this.now();
-    const transferBy = now + DESK_DAYS.transferBy * DAY;
-    await this.core.tx(`list slice ${id} at ${money(plan.askPrice)}`, () => asSeller.write.list([id, plan.askPrice, plan.mode, transferBy]));
-    if (plan.target === 'Listed') return id;
-
-    const buyer = this.acct(plan.buyer!);
-    if (!(await this.core.read('CommitmentDesk').read.kybCleared([buyer.address]))) {
-      await this.core.tx(`clear KYB for ${buyer.name}`, () => asOps.write.setKyb([buyer.address, true]));
-    }
-    await this.core.tx(`${buyer.name} matches slice ${id}`, () => this.core.as('CommitmentDesk', buyer.account).write.matchSlice([id]));
-    const letter = sha256(stringToBytes(`Demo seed consent request (fictional) for slice ${id}`));
-    await this.core.tx(`request consent for slice ${id}`, () => asOps.write.requestConsent([id, letter]));
-    if (plan.target === 'ConsentRequested') return id;
-
-    const approve = plan.target !== 'Refused';
-    const deadline = now + DESK_DAYS.consentDeadline * DAY;
-    const consent = await signConsent(authority.account, domain, { sliceId: id, seller: seller.address, buyer: buyer.address, approve, deadline });
-    await this.core.tx(`${approve ? 'consent to' : 'refuse'} slice ${id}`, () => asOps.write.submitConsent([id, approve, deadline, consent]));
-    if (!approve) return id;
-
-    const executionHash = sha256(stringToBytes(`Demo seed execution confirmation (fictional) for slice ${id}: assignment, re-billing, access`));
-    const execution = await signExecution(authority.account, domain, { sliceId: id, executionHash });
-    await this.core.tx(`confirm execution of slice ${id}`, () => asOps.write.confirmExecution([id, executionHash, execution]));
-    await this.core.tx(`settle slice ${id}`, () => asOps.write.settle([id]));
-    return id;
+    this.ran.push('5 open market');
   }
 
   // ── summary ──
@@ -931,6 +993,8 @@ class Seeder {
         lpShares: await vault.read.balanceOf([this.acct(IDX.lp).address]),
       },
       desk: deskStates,
+      ...(this.history ? { history: { ...this.history } } : {}),
+      ...(this.slicePeriod !== undefined ? { slicePeriod: this.slicePeriod } : {}),
       ...(mirror ? { mirror } : {}),
       chainTime: now,
       wallTime: BigInt(Math.floor(Date.now() / 1000)),
@@ -1027,12 +1091,11 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
   } else {
     if (!opts.live) await seeder.enableTimeTravel();
     await seeder.step1();
-    if (!opts.live) {
-      await seeder.step2();
-      await seeder.step3();
-    } else seeder.skipped.push('2 history and 3 completed series: local devnets only (time travel)');
-    await seeder.step4();
-    await seeder.step5();
+    if (!opts.live) await seeder.stepCompletedSeries();
+    await seeder.stepDesk();
+    if (!opts.live) await seeder.stepHistory();
+    else seeder.skipped.push('2 completed series and 4 history: local devnets only (time travel)');
+    await seeder.stepOpenMarket();
     const published = await seeder.publishAll();
     const broadcast = await seeder.broadcastAll();
     if (published + broadcast > 0) log(`\nIndex: ${published} periods published${icm ? `, ${broadcast} points mirrored to C-Chain` : ''}`);

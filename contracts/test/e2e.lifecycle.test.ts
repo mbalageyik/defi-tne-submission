@@ -8,15 +8,17 @@ import { join } from 'node:path';
 import { network } from 'hardhat';
 import { getAddress, parseEventLogs, sha256, stringToBytes, zeroHash, type Address, type LocalAccount } from 'viem';
 import { configFromEnv } from '../scripts/deploy.js';
-import { runKeeper, verifiedGatewayReport } from '../scripts/fuji-keeper.js';
-import { IDX } from '../scripts/lib/accounts.js';
+import { ACTIVITY_GAS_PER_RUN, runKeeper, verifiedGatewayReport } from '../scripts/fuji-keeper.js';
+import { IDX, demoAccounts } from '../scripts/lib/accounts.js';
+import { ACTIVITY_MARKETS } from '../scripts/lib/activity.js';
+import { FUJI_ACTIVITY_DEFAULTS, MarketActivity, SIM_ACTIVITY_DEFAULTS } from '../scripts/lib/activityRunner.js';
 import { abiOf } from '../scripts/lib/artifacts.js';
 import { chainNow, connectProvider, timeMachine, type ChainContext, type TimeMachine } from '../scripts/lib/chain.js';
 import { INDEX_KEYS, SLICE_INSTRUMENT, deployAll, type DeployResult } from '../scripts/lib/deployAll.js';
 import { networkName, readDeployment, toDocument, writeDeploymentFile } from '../scripts/lib/deployments.js';
 import { loadDotEnv } from '../scripts/lib/env.js';
 import { Protocol } from '../scripts/lib/protocol.js';
-import { COMPLETED_SERIES, HISTORY_PERIODS, PROVIDERS, usd } from '../scripts/lib/seedPlan.js';
+import { COMPLETED_SERIES, HISTORY_MARKETS, HISTORY_PERIODS, JUMP_PERIOD, PRINTED_SLICES, PROVIDERS, THIN_PERIOD, usd } from '../scripts/lib/seedPlan.js';
 import { broadcastLatest, publishPending, settleDue } from '../scripts/lib/upkeep.js';
 import { runSeed, type SeedReport } from '../scripts/seed.js';
 import {
@@ -651,15 +653,54 @@ async function points(p: Protocol, key: `0x${string}`) {
 }
 
 function assertSeedEndState(report: SeedReport): void {
-  assert.deepEqual(report.ran, ['1 participants', '2 history', '3 completed series', '4 open market', '5 desk']);
+  assert.deepEqual(report.ran, ['1 participants', '2 completed series', '3 desk', '4 history', '5 open market']);
   assert.deepEqual(report.skipped, []);
-  // 8 history periods × 2 markets + 1 completed D series, then H1–H3 + D for 4 markets
-  assert.deepEqual(report.series, { total: 33, finalized: 17, upcoming: 16, activeOrders: 45 });
-  assert.deepEqual(report.desk, { Printed: 1, Listed: 1, 'Consent requested': 1, Refused: 1, Intake: 1 });
+  // 1 completed D series + 8 history periods × 4 markets, then H1–H3 + D for 4 markets
+  assert.deepEqual(report.series, { total: 49, finalized: 33, upcoming: 16, activeOrders: 45 });
+  assert.deepEqual(report.desk, { Printed: 5, Listed: 1, 'Consent requested': 1, Refused: 1, Intake: 1 });
   assert.ok(report.vault.totalLevies > 0n);
   assert.ok(report.vault.totalCovered > 0n);
   assert.ok(report.vault.lpShares > 0n);
-  for (const line of report.index) assert.ok(line.published > 0, `${line.label} has published points`);
+  // every key, the commitment-slice key included, ends the seed with an official value
+  assert.equal(report.index.length, INDEX_KEYS.length);
+  for (const line of report.index) {
+    assert.ok(line.published > 0, `${line.label} has published points`);
+    assert.ok(line.value > 0n, `${line.label} has an official value`);
+  }
+}
+
+/** Every point of `key` from `first` for `count` periods. */
+async function pointsFrom(p: Protocol, key: `0x${string}`, first: bigint, count: number) {
+  const index = p.read('ComputePriceIndex');
+  return Promise.all(Array.from({ length: count }, (_, k) => index.read.pointAt([key, first + BigInt(k)])));
+}
+
+/** Asserts the SPEC §9 index history: SUFFICIENT points for every DGT key, the thin period carried, the G2 jump released. */
+async function assertSeedHistory(p: Protocol, report: SeedReport): Promise<void> {
+  assert.ok(report.history, 'the local seed reports its history periods');
+  for (const m of HISTORY_MARKETS) {
+    const history = await pointsFrom(p, m.key, report.history.firstPeriod, HISTORY_PERIODS);
+    const thin = history[THIN_PERIOD]!;
+    assert.ok(hasIndexFlag(thin.flags, IndexFlag.CARRIED) && !hasIndexFlag(thin.flags, IndexFlag.SUFFICIENT), `${m.label}: the thin period is carried`);
+    assert.equal(thin.value, history[THIN_PERIOD - 1]!.value);
+    for (let i = 0; i < HISTORY_PERIODS; i++) {
+      if (i === THIN_PERIOD) continue;
+      assert.ok(hasIndexFlag(history[i]!.flags, IndexFlag.SUFFICIENT), `${m.label}: history period ${i} is SUFFICIENT`);
+      assert.ok(history[i]!.n >= 5 && history[i]!.pairs >= 3);
+    }
+    const jump = history[JUMP_PERIOD]!;
+    if (m.label === 'DGT.G2.EUW.D2') {
+      // the +35% period is held, then released by the administrator
+      assert.ok(hasIndexFlag(jump.flags, IndexFlag.RELEASED));
+      assert.equal(jump.value, jump.vwap);
+      assert.ok(jump.value * 10n > history[JUMP_PERIOD - 1]!.value * 13n);
+    } else assert.ok(!hasIndexFlag(jump.flags, IndexFlag.RELEASED), `${m.label} moves within the band`);
+  }
+  // the five desk slices printed in one period: a SUFFICIENT commitment-slice point at 0.65 per 1.00 of face
+  assert.ok(report.slicePeriod !== undefined);
+  const slice = await p.read('ComputePriceIndex').read.pointAt([INDEX_KEYS[4]!.key, report.slicePeriod]);
+  assert.equal(slice.flags, IndexFlag.SUFFICIENT);
+  assert.deepEqual([slice.n, slice.pairs, slice.value], [PRINTED_SLICES.length, PRINTED_SLICES.length, 650_000n]);
 }
 
 describe('seed (SPEC §9) on a fresh deployment', async () => {
@@ -672,23 +713,13 @@ describe('seed (SPEC §9) on a fresh deployment', async () => {
     assert.ok(report.seconds < 90, `seeded in ${report.seconds} s`);
   });
 
-  it('builds index history with a carried thin period and a released outlier', async () => {
-    for (const key of [INDEX_KEYS[1]!.key, INDEX_KEYS[3]!.key]) {
-      const traded = (await points(p, key)).filter((x) => x.n > 0);
-      assert.ok(traded.length >= HISTORY_PERIODS, 'the eight history periods are published');
-      const history = traded.slice(0, HISTORY_PERIODS);
-      const thin = history[3]!;
-      assert.ok(hasIndexFlag(thin.flags, IndexFlag.CARRIED) && !hasIndexFlag(thin.flags, IndexFlag.SUFFICIENT));
-      assert.equal(thin.value, history[2]!.value);
-      for (const i of [0, 1, 2, 4, 6, 7]) assert.ok(hasIndexFlag(history[i]!.flags, IndexFlag.SUFFICIENT), `period ${i} is sufficient`);
+  it('builds SUFFICIENT history for every key, with a carried thin period and a released outlier', async () => {
+    await assertSeedHistory(p, report);
+    // the history is the newest traded stretch of every DGT key: the demo starts right after it
+    for (const m of HISTORY_MARKETS) {
+      const traded = (await points(p, m.key)).filter((x) => x.n > 0);
+      assert.equal(traded.at(-1)!.period, report.history!.firstPeriod + BigInt(HISTORY_PERIODS - 1), `${m.label} last traded in the last history period`);
     }
-    // G2: the period-5 jump of +35% is held, then released by the administrator; G4 moves within the band
-    const g2 = (await points(p, INDEX_KEYS[1]!.key)).filter((x) => x.n > 0);
-    assert.ok(hasIndexFlag(g2[5]!.flags, IndexFlag.RELEASED));
-    assert.equal(g2[5]!.value, g2[5]!.vwap);
-    assert.ok(g2[5]!.value * 10n > g2[4]!.value * 13n);
-    const g4 = (await points(p, INDEX_KEYS[3]!.key)).filter((x) => x.n > 0);
-    assert.ok(g4.every((x) => !hasIndexFlag(x.flags, IndexFlag.RELEASED)));
   });
 
   it('settles the completed D series at 100% / 82% / 40%, the vault covering what collateral cannot', async () => {
@@ -722,7 +753,80 @@ describe('seed (SPEC §9) on a fresh deployment', async () => {
     const again = await runSeed({ core: ctx, documents: { core: doc }, live: false, log: () => undefined, printSummary: false });
     assert.deepEqual(again.ran, []);
     assert.deepEqual(again.skipped, ['all: already seeded']);
-    assert.equal(again.series.total, 33);
+    assert.equal(again.series.total, 49);
+  });
+
+  // ── the market-activity simulator and the Fuji keeper's activity step on the seeded chain ──
+
+  const accounts = demoAccounts({ kind: 'mnemonic' });
+  const clock = await timeMachine(ctx);
+  const index = p.read('ComputePriceIndex');
+  const simulated: bigint[] = [];
+
+  it('the simulator makes every DGT key SUFFICIENT in each of four fast-forwarded periods, without a revert', async () => {
+    const engine = new MarketActivity(p, accounts, { ...SIM_ACTIVITY_DEFAULTS, markets: ACTIVITY_MARKETS });
+    for (let i = 0; i < 4; i++) {
+      // the keeper's part: list the next hourly series, publish ended periods, settle ended series
+      const kept = await runKeeper({ ctx, deployment: doc, ops: devAccount(IDX.ops), hoursAhead: 3, log: () => undefined });
+      assert.deepEqual(kept.failures, []);
+      const pass = await engine.pass();
+      assert.deepEqual(pass.errors, [], `period ${pass.period}`);
+      for (const k of pass.keys) {
+        assert.equal(k.skipped, undefined, `${k.label} traded in period ${pass.period}`);
+        assert.equal(k.reached, true);
+        assert.ok(k.after && hasIndexFlag(k.after.flags, IndexFlag.SUFFICIENT), `${k.label} is provisionally SUFFICIENT in period ${pass.period}`);
+        // prices follow the walk: within ±25% of the base level, on the tick
+        const m = ACTIVITY_MARKETS.find((x) => x.label === k.label)!;
+        assert.equal(k.level! % m.tick, 0n);
+        assert.ok(k.level! * 4n >= m.base * 3n && k.level! * 4n <= m.base * 5n);
+      }
+      assert.ok(pass.keys.some((k) => k.depth > 0) || i > 0, 'resting asks and bids for depth');
+      // idempotent within the period: another pass (a restart, a second simulator) trades nothing
+      const again = await engine.pass();
+      assert.equal(again.period, pass.period);
+      assert.equal(again.txs, 0, 'a second pass in the same period sends nothing');
+      simulated.push(pass.period);
+      await clock.advance(3_600n);
+    }
+    await publishPending(p, devAccount(IDX.ops));
+    for (const m of ACTIVITY_MARKETS) {
+      const published = await Promise.all(simulated.map((period) => index.read.pointAt([m.key, period])));
+      for (const point of published) {
+        assert.equal(point.flags, IndexFlag.SUFFICIENT, `${m.label} period ${point.period} is published SUFFICIENT`);
+        assert.ok(point.n >= 5 && point.pairs >= 3);
+      }
+    }
+  });
+
+  it('the Fuji keeper activity step keeps the next period SUFFICIENT within its gas budget, and skips when Ops is low', async () => {
+    const activity = { accounts, config: { ...FUJI_ACTIVITY_DEFAULTS, markets: ACTIVITY_MARKETS }, minNative: 0n };
+    const dry = await runKeeper({ ctx, deployment: doc, ops: devAccount(IDX.ops), activity, dryRun: true, log: () => undefined });
+    assert.equal(dry.activity?.txs, 0);
+    assert.ok((dry.activity?.trades ?? 0) >= 4 * 5, 'a dry run plans at least five trades per key');
+    const lines: string[] = [];
+    const r = await runKeeper({ ctx, deployment: doc, ops: devAccount(IDX.ops), activity, log: (l) => lines.push(l) });
+    assert.deepEqual(r.failures, []);
+    assert.deepEqual([...(r.activity?.sufficient ?? [])].sort(), ACTIVITY_MARKETS.map((m) => m.label).sort());
+    assert.ok(r.activity!.gasUsed > 0n && r.activity!.gasUsed < ACTIVITY_GAS_PER_RUN, `the run used ${r.activity!.gasUsed} gas`);
+    assert.ok(lines.some((l) => /activity: \d+ transactions, [\d,]+ gas/.test(l)), 'the run prints the gas it used');
+    const period = (await chainNow(ctx)) / 3_600n;
+    // a second run in the same period has nothing to do
+    const again = await runKeeper({ ctx, deployment: doc, ops: devAccount(IDX.ops), activity, log: () => undefined });
+    assert.equal(again.activity?.txs, 0);
+    await clock.advance(3_600n);
+    await publishPending(p, devAccount(IDX.ops));
+    for (const m of ACTIVITY_MARKETS) assert.equal((await index.read.pointAt([m.key, period])).flags, IndexFlag.SUFFICIENT, `${m.label} period ${period}`);
+    // budget-aware: below the reserve the step is skipped with a warning and sends nothing
+    const low = await runKeeper({
+      ctx,
+      deployment: doc,
+      ops: devAccount(IDX.ops),
+      activity: { ...activity, minNative: 10n ** 30n },
+      log: (l) => lines.push(l),
+    });
+    assert.match(low.activity?.skipped ?? '', /holds .* below the .* the activity step keeps in reserve/);
+    assert.equal(low.activity?.txs, 0);
+    assert.ok(lines.some((l) => l.includes('activity: WARNING skipped')));
   });
 });
 
@@ -730,22 +834,26 @@ describe('seed --live on a fresh deployment', async () => {
   const { ctx, doc } = await deployFresh();
   const report = await runSeed({ core: ctx, documents: { core: doc }, live: true, log: () => undefined, printSummary: false });
 
-  it('runs steps 1, 4 and 5 without moving the clock', () => {
-    assert.deepEqual(report.ran, ['1 participants', '4 open market', '5 desk']);
+  it('runs steps 1, 3 and 5 without moving the clock', async () => {
+    assert.deepEqual(report.ran, ['1 participants', '3 desk', '5 open market']);
     assert.equal(report.skipped.length, 1);
     assert.deepEqual(report.series, { total: 16, finalized: 0, upcoming: 16, activeOrders: 45 });
-    assert.deepEqual(report.desk, { Printed: 1, Listed: 1, 'Consent requested': 1, Refused: 1, Intake: 1 });
+    assert.deepEqual(report.desk, { Printed: 5, Listed: 1, 'Consent requested': 1, Refused: 1, Intake: 1 });
     const drift = report.chainTime > report.wallTime ? report.chainTime - report.wallTime : report.wallTime - report.chainTime;
     assert.ok(drift < 3_600n, `chain time stays near wall time (drift ${drift} s)`);
+    // the five printed slices landed in one period: SUFFICIENT once the keeper publishes it
+    assert.ok(report.slicePeriod !== undefined);
+    const [n, pairs, , vwap, flags] = await new Protocol(ctx, doc).read('ComputePriceIndex').read.periodStats([INDEX_KEYS[4]!.key, report.slicePeriod]);
+    assert.deepEqual([n, pairs, vwap, flags], [5, 5, 650_000n, IndexFlag.SUFFICIENT]);
   });
 
   it('is idempotent: a second live run lists and opens nothing new', async () => {
     const again = await runSeed({ core: ctx, documents: { core: doc }, live: true, log: () => undefined, printSummary: false });
     assert.deepEqual(again.ran, ['1 participants']);
-    assert.ok(again.skipped.some((s) => s.startsWith('4 open market: series already exist')));
-    assert.ok(again.skipped.some((s) => s.startsWith('5 desk: slices already exist')));
+    assert.ok(again.skipped.some((s) => s.startsWith('5 open market: series already exist')));
+    assert.ok(again.skipped.some((s) => s.startsWith('3 desk: slices already exist')));
     assert.equal(again.series.total, 16);
-    assert.equal(Object.values(again.desk).reduce((a, b) => a + b, 0), 5);
+    assert.equal(Object.values(again.desk).reduce((a, b) => a + b, 0), 9);
   });
 });
 
@@ -764,6 +872,7 @@ describe('multichain-local deployment and seed', async () => {
 
   it('seeds the T&E L1 with USDC bridged from C-Chain', async () => {
     assertSeedEndState(report);
+    await assertSeedHistory(l1, report);
     assert.equal(report.mode, 'multichain-local');
     assert.equal(result.params.settlementToken, 'SettlementTokenRemote');
     // every remote USDC on the L1 is backed by USDC locked in the home contract on C-Chain

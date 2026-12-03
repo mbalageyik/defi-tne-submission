@@ -1,11 +1,28 @@
 name: Fuji keeper
 
 # Keeps the public testnet market moving without a server: settles ended series (attestor-signed reports),
-# publishes ended index periods and lists the next series. Runs hourly when the repository variable
-# FUJI_KEEPER_ENABLED is "true", or on demand.
+# publishes ended index periods, lists the next series and, with the activity step, makes the demo accounts
+# trade so every DGT index key publishes a SUFFICIENT point each hour (simulated activity between fictional
+# demo accounts, disclosed as such in the app). Runs when the repository variable FUJI_KEEPER_ENABLED is
+# "true", or on demand.
+#
+# Twice an hour (:07 and :37): GitHub delays or drops scheduled runs under load, and every index period
+# (1 h) needs one run while it is open. The second run of a period finds it SUFFICIENT and sends nothing.
+#
+# Expected cost (activity on, defaults: four keys, one lot per trade): about 12.5 million gas per index
+# period, measured on a local chain (22 trades, about 45 transactions), plus about 2 million gas for
+# publishing, settlement and listing. Per day, about 350 million gas:
+#   at  1 nAVAX per gas ≈ 0.35 AVAX a day
+#   at  5 nAVAX per gas ≈ 1.75 AVAX a day
+#   at 25 nAVAX per gas ≈ 8.75 AVAX a day
+# Each run prints its gas and AVAX. Check the Fuji base fee on the explorer and keep FUJI_DEPLOYER_KEY's
+# wallet funded for a few days at that rate; below FUJI_KEEPER_ACTIVITY_MIN_AVAX (default 0.5 AVAX, and
+# below five runs at the current gas price) the activity step is skipped with a warning and the rest of the
+# keeper still runs. To spend less, narrow FUJI_KEEPER_ACTIVITY_KEYS (cost scales with the number of keys)
+# or set FUJI_KEEPER_ACTIVITY to 0.
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -19,10 +36,14 @@ jobs:
   keeper:
     if: ${{ github.event_name == 'workflow_dispatch' || vars.FUJI_KEEPER_ENABLED == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       RPC_URL: ${{ vars.FUJI_RPC_URL || 'https://api.avax-test.network/ext/bc/C/rpc' }}
       DEPLOYER_KEY: ${{ secrets.FUJI_DEPLOYER_KEY }}
+      KEEPER_ACTIVITY: ${{ vars.FUJI_KEEPER_ACTIVITY || '1' }}
+      KEEPER_ACTIVITY_KEYS: ${{ vars.FUJI_KEEPER_ACTIVITY_KEYS || '' }}
+      KEEPER_ACTIVITY_LOTS: ${{ vars.FUJI_KEEPER_ACTIVITY_LOTS || '1' }}
+      KEEPER_ACTIVITY_MIN_AVAX: ${{ vars.FUJI_KEEPER_ACTIVITY_MIN_AVAX || '0.5' }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

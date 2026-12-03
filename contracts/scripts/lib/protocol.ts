@@ -1,24 +1,35 @@
 /**
  * Typed access to a deployed protocol for the scripts: addresses from a SPEC §5 deployment document,
  * ABIs from the compiled artifacts (typed by the SDK's generated ABIs), and every write confirmed
- * through `send`, so a failure names the action and the custom error.
+ * through `send`, so a failure names the action and the custom error. A caller without compiled
+ * artifacts (the keeper's market simulator) passes the SDK's generated ABIs instead.
  */
 import { erc20Abi, getContract, maxUint256, type Account, type Address, type Hash, type TransactionReceipt } from 'viem';
-import { abiOf, type DeployableName } from './artifacts.js';
+import { abiOf, type Abis, type DeployableName } from './artifacts.js';
 import { send, type ChainContext } from './chain.js';
 import type { Deployment } from './sdk.js';
 
 /** Contract names whose address is recorded under another name in deployment documents. */
 const RECORDED_AS: Partial<Record<DeployableName, string>> = { MockUSDC: 'USDC' };
 
+/** Where a Protocol takes each contract's ABI from (default: the compiled artifact). */
+export type AbiSource = <N extends DeployableName>(name: N) => Abis[N];
+
 export class Protocol {
   readonly ctx: ChainContext;
   readonly doc: Deployment;
+  private readonly abiOf: AbiSource;
 
-  constructor(ctx: ChainContext, doc: Deployment) {
+  constructor(ctx: ChainContext, doc: Deployment, options: { readonly abis?: AbiSource } = {}) {
     if (doc.chainId !== ctx.chainId) throw new Error(`the deployment is for chain ${doc.chainId}, the RPC serves chain ${ctx.chainId}`);
     this.ctx = ctx;
     this.doc = doc;
+    this.abiOf = options.abis ?? abiOf;
+  }
+
+  /** The ABI of `name` this protocol uses. */
+  abi<N extends DeployableName>(name: N): Abis[N] {
+    return this.abiOf(name);
   }
 
   get chainId(): number {
@@ -40,14 +51,14 @@ export class Protocol {
 
   /** Read-only binding of `name` (at its deployed address, or `at`). */
   read<N extends DeployableName>(name: N, at?: Address) {
-    return getContract({ address: at ?? this.address(name), abi: abiOf(name), client: this.ctx.publicClient });
+    return getContract({ address: at ?? this.address(name), abi: this.abiOf(name), client: this.ctx.publicClient });
   }
 
   /** Binding of `name` whose writes are sent by `account`. */
   as<N extends DeployableName>(name: N, account: Account, at?: Address) {
     return getContract({
       address: at ?? this.address(name),
-      abi: abiOf(name),
+      abi: this.abiOf(name),
       client: { public: this.ctx.publicClient, wallet: this.ctx.wallet(account) },
     });
   }

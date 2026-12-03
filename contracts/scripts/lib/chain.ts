@@ -40,8 +40,8 @@ export interface ChainContext {
   readonly local: boolean;
   /** A wallet client for `account` on this chain (cached per address). */
   wallet(account: Account): Wallet;
-  /** Transactions sent through {@link send} so far. */
-  readonly stats: { txs: number; gasUsed: bigint };
+  /** Transactions sent through {@link send} so far, their gas and the native fees they paid (wei). */
+  readonly stats: { txs: number; gasUsed: bigint; fees: bigint };
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -96,7 +96,7 @@ function context(chainId: number, rpcUrl: string, transport: Transport): ChainCo
     transport,
     publicClient,
     local,
-    stats: { txs: 0, gasUsed: 0n },
+    stats: { txs: 0, gasUsed: 0n, fees: 0n },
     wallet(account: Account): Wallet {
       const k = account.address.toLowerCase();
       let w = wallets.get(k);
@@ -174,6 +174,7 @@ export async function send(ctx: ChainContext, action: string, submit: () => Prom
   const receipt = await waitReceipt(ctx, hash);
   ctx.stats.txs += 1;
   ctx.stats.gasUsed += receipt.gasUsed;
+  ctx.stats.fees += receipt.gasUsed * (receipt.effectiveGasPrice ?? 0n);
   if (receipt.status !== 'success') throw new ScriptTxError(action, new Error('reverted on chain'), hash);
   return receipt;
 }

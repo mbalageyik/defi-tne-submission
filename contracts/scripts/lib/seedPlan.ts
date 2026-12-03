@@ -1,7 +1,8 @@
 /**
  * The demo seed of SPEC §9 as data: who the participants are, what they are funded with, and the trades
  * of every step. seed.ts executes this plan; test/e2e.lifecycle.test.ts checks it against the index
- * rulebook. Everything here is deterministic and fictional (names, models, hardware, documents).
+ * rulebook; the market-activity simulator (lib/activity.ts) trades as the same participants. Everything
+ * here is deterministic and fictional (names, models, hardware, documents).
  */
 import type { Hex } from 'viem';
 import { IDX } from './accounts.js';
@@ -39,7 +40,7 @@ export interface ProviderSpec {
   readonly metadata: ProviderMetadata;
 }
 
-/** The seven providers of SPEC §9 with their registry entries. Model ids and contacts are fictional. */
+/** The eleven providers of SPEC §9 with their registry entries. Model ids and contacts are fictional. */
 export const PROVIDERS: readonly ProviderSpec[] = [
   {
     index: IDX.halden,
@@ -118,6 +119,51 @@ export const PROVIDERS: readonly ProviderSpec[] = [
     model: 'demo-open-32b-instruct',
     metadata: { name: 'Ostrava GPU Co-op (2× Mac Studio)', models: ['demo-open-32b-instruct'], hardware: '2× Mac Studio, Ostrava', backend: 'llama.cpp' },
   },
+  // US East G1 data centers: with Halden they give DGT.G1.USE.D2 five unrelated sellers
+  {
+    index: IDX.ashgrove,
+    kind: ProviderKind.DataCenter,
+    region: Region.USE,
+    grade: Grade.G1,
+    dataClass: DataClass.D2,
+    track: VerificationTrack.Attested,
+    collateral: usd(8_000),
+    model: 'demo-frontier-chat-xl',
+    metadata: { name: 'Ashgrove Compute', models: ['demo-frontier-chat-xl'], hardware: 'H200 cluster, Ashburn', contact: 'markets@ashgrove.example', backend: 'vllm' },
+  },
+  {
+    index: IDX.tidewater,
+    kind: ProviderKind.DataCenter,
+    region: Region.USE,
+    grade: Grade.G1,
+    dataClass: DataClass.D3,
+    track: VerificationTrack.Surveilled,
+    collateral: usd(7_000),
+    model: 'demo-open-405b-instruct',
+    metadata: { name: 'Tidewater GPU Cloud', models: ['demo-open-405b-instruct'], hardware: 'H100 cluster, Richmond', contact: 'capacity@tidewater.example' },
+  },
+  {
+    index: IDX.cobalt,
+    kind: ProviderKind.DataCenter,
+    region: Region.USE,
+    grade: Grade.G1,
+    dataClass: DataClass.D2,
+    track: VerificationTrack.Attested,
+    collateral: usd(9_000),
+    model: 'demo-frontier-chat-xl',
+    metadata: { name: 'Cobalt Ridge AI', models: ['demo-frontier-chat-xl'], hardware: 'B200 cluster, Columbus', contact: 'desk@cobaltridge.example', backend: 'vllm' },
+  },
+  {
+    index: IDX.harborline,
+    kind: ProviderKind.DataCenter,
+    region: Region.USE,
+    grade: Grade.G1,
+    dataClass: DataClass.D2,
+    track: VerificationTrack.Surveilled,
+    collateral: usd(6_500),
+    model: 'demo-open-405b-instruct',
+    metadata: { name: 'Harborline Inference', models: ['demo-open-405b-instruct'], hardware: 'H200 cluster, Newark', contact: 'trading@harborline.example', backend: 'vllm' },
+  },
 ];
 
 export const providerSpec = (index: number): ProviderSpec => {
@@ -144,16 +190,30 @@ export const FUNDING: ReadonlyMap<number, bigint> = new Map([
   [IDX.atlas, usd(25_000)],
   [IDX.meridian, usd(60_000)],
   [IDX.indie, usd(2_000)],
-  [IDX.kuzey, usd(25_000)],
-  [IDX.fjord, usd(25_000)],
+  [IDX.kuzey, usd(40_000)],
+  [IDX.fjord, usd(40_000)],
   [IDX.lp, usd(60_000)],
   [IDX.corporate, usd(5_000)],
+  [IDX.ashgrove, usd(12_000)],
+  [IDX.tidewater, usd(12_000)],
+  [IDX.cobalt, usd(12_000)],
+  [IDX.harborline, usd(12_000)],
+  [IDX.pinecrest, usd(25_000)],
+  [IDX.orbita, usd(10_000)],
+  [IDX.brackenridge, usd(1_000)],
+  [IDX.solenne, usd(1_000)],
+  [IDX.quarry, usd(1_000)],
+  [IDX.tamsin, usd(1_000)],
 ]);
 
 /** The liquidity provider's deposit into the AssuranceVault. */
 export const LP_DEPOSIT = usd(50_000);
 
-export const BUYERS: readonly number[] = [IDX.atlas, IDX.meridian, IDX.indie, IDX.kuzey, IDX.fjord];
+/** The seven demo buyers: no index period needs any of them to hold more than a seventh of its volume. */
+export const BUYERS: readonly number[] = [IDX.atlas, IDX.meridian, IDX.indie, IDX.kuzey, IDX.fjord, IDX.pinecrest, IDX.orbita];
+
+/** Holders of unused commitments who sell slices on the desk (one printed slice each in step 3). */
+export const CORPORATE_SELLERS: readonly number[] = [IDX.corporate, IDX.brackenridge, IDX.solenne, IDX.quarry, IDX.tamsin];
 
 // ── Index keys ──────────────────────────────────────────────────────────────────────────
 
@@ -180,7 +240,18 @@ export const G2_EUW_D2 = market(Grade.G2, Region.EUW, DataClass.D2);
 export const G3_EUW_D1 = market(Grade.G3, Region.EUW, DataClass.D1);
 export const G4_EUW_D0 = market(Grade.G4, Region.EUW, DataClass.D0);
 
-// ── Step 2: history ─────────────────────────────────────────────────────────────────────
+/** The four DGT keys of SPEC §9, in the order the index lists them. */
+export const DGT_MARKETS: readonly MarketKey[] = [G1_USE_D2, G2_EUW_D2, G3_EUW_D1, G4_EUW_D0];
+
+/**
+ * Demo providers registry-eligible to sell series of `m`: qualified at or above its grade (G1 is the
+ * highest), in its hub, at or above its data class (ProviderRegistry.isEligible), in PROVIDERS order.
+ */
+export function eligibleSellers(m: Pick<MarketKey, 'grade' | 'region' | 'dataClass'>): number[] {
+  return PROVIDERS.filter((p) => p.grade <= m.grade && p.region === m.region && p.dataClass >= m.dataClass).map((p) => p.index);
+}
+
+// ── Step 4: history ─────────────────────────────────────────────────────────────────────
 
 export const HISTORY_PERIODS = 8;
 /** The period with only two trades: insufficient, published CARRIED. */
@@ -195,12 +266,23 @@ export interface HistoryMarket extends MarketKey {
   readonly levels: readonly bigint[];
 }
 
+/** Every DGT key trades in every history period, so each one has SUFFICIENT points before the demo starts. */
 export const HISTORY_MARKETS: readonly HistoryMarket[] = [
+  {
+    ...G1_USE_D2,
+    sellers: [IDX.halden, IDX.ashgrove, IDX.tidewater, IDX.cobalt],
+    levels: [4_800_000n, 4_815_000n, 4_790_000n, 4_825_000n, 4_805_000n, 4_830_000n, 4_810_000n, 4_820_000n],
+  },
   {
     ...G2_EUW_D2,
     sellers: [IDX.brightwater, IDX.kestrel, IDX.nordlys, IDX.calder],
     // around $2.45; period 5 is the 35% jump (2.45 × 1.35 ≈ 3.31)
     levels: [2_450_000n, 2_460_000n, 2_440_000n, 2_470_000n, 2_450_000n, 3_310_000n, 2_480_000n, 2_460_000n],
+  },
+  {
+    ...G3_EUW_D1,
+    sellers: [IDX.ostrava, IDX.brightwater, IDX.nordlys, IDX.calder],
+    levels: [1_150_000n, 1_152_000n, 1_147_000n, 1_155_000n, 1_151_000n, 1_149_000n, 1_156_000n, 1_153_000n],
   },
   {
     ...G4_EUW_D0,
@@ -255,7 +337,7 @@ export function historyPeriod(m: HistoryMarket, k: number): HistoryPeriodPlan {
   return { asks, trades };
 }
 
-// ── Step 3: a completed series with mixed delivery ─────────────────────────────────────
+// ── Step 2: a completed series with mixed delivery ─────────────────────────────────────
 
 export interface CompletedSale {
   readonly seller: number;
@@ -274,7 +356,7 @@ export interface CompletedSeriesPlan {
   readonly redeemers: readonly number[];
 }
 
-/** One D series of G4.EUW.D0 (SPEC §9 step 3). */
+/** One D series of G4.EUW.D0 (SPEC §9 step 2). */
 export const COMPLETED_SERIES: CompletedSeriesPlan = {
   market: G4_EUW_D0,
   window: DeliveryWindow.D,
@@ -289,7 +371,7 @@ export const COMPLETED_SERIES: CompletedSeriesPlan = {
   redeemers: [IDX.atlas, IDX.kuzey],
 };
 
-// ── Step 4: open market ─────────────────────────────────────────────────────────────────
+// ── Step 5: open market ─────────────────────────────────────────────────────────────────
 
 export interface OpenMarket extends MarketKey {
   /** Price level the orders are placed around ($/M dTok). */
@@ -301,10 +383,10 @@ export interface OpenMarket extends MarketKey {
 }
 
 export const OPEN_MARKETS: readonly OpenMarket[] = [
-  { ...G1_USE_D2, level: 4_800_000n, makers: [IDX.halden], buyers: [IDX.meridian, IDX.atlas] },
+  { ...G1_USE_D2, level: 4_820_000n, makers: [IDX.halden, IDX.ashgrove, IDX.harborline], buyers: [IDX.meridian, IDX.atlas] },
   { ...G2_EUW_D2, level: 2_450_000n, makers: [IDX.brightwater, IDX.kestrel, IDX.nordlys, IDX.calder], buyers: [IDX.atlas, IDX.fjord] },
-  { ...G3_EUW_D1, level: 1_150_000n, makers: [IDX.brightwater, IDX.ostrava, IDX.nordlys], buyers: [IDX.fjord, IDX.kuzey] },
-  { ...G4_EUW_D0, level: 620_000n, makers: [IDX.lisbon, IDX.ostrava, IDX.kestrel, IDX.calder], buyers: [IDX.indie, IDX.kuzey] },
+  { ...G3_EUW_D1, level: 1_153_000n, makers: [IDX.brightwater, IDX.ostrava, IDX.nordlys], buyers: [IDX.fjord, IDX.kuzey] },
+  { ...G4_EUW_D0, level: 621_000n, makers: [IDX.lisbon, IDX.ostrava, IDX.kestrel, IDX.calder], buyers: [IDX.indie, IDX.kuzey] },
 ];
 
 /** Which listed window of an open market an order goes to: the three H series (0–2) or tomorrow's D series. */
@@ -344,10 +426,14 @@ export const OPEN_ORDERS: readonly OpenOrder[] = [
   { slot: 'D', side: 'bid', who: 1, ticks: -2n, lots: 10n },
 ];
 
-/** "A few fills": takers lifting part of a resting ask (index into OPEN_ORDERS). */
+/**
+ * "A few fills": takers lifting part of a resting ask (index into OPEN_ORDERS). Hourly lots only: they
+ * print in the period the demo starts in, and a day-sized print there (one D lot = 24 H lots) would hold
+ * more than 20% of its volume until the simulator diluted it with hundreds of lots.
+ */
 export const OPEN_FILLS: readonly OpenFill[] = [
   { slot: 'H1', order: 0, buyer: 1, lots: 2n },
-  { slot: 'D', order: 8, buyer: 0, lots: 10n },
+  { slot: 'H2', order: 3, buyer: 0, lots: 3n },
 ];
 
 /** The resale ask: the G2 H1 taker offers one of its units back, 4 ticks above the level. */
@@ -361,7 +447,7 @@ export const RESALE: { readonly market: string; readonly slot: OpenSlot; readonl
 /** Minimum time between now and the start of a series the seed lists (orders need time to rest). */
 export const LISTING_LEAD = { local: 10n * 60n, live: 20n * 60n } as const;
 
-// ── Step 5: commitment desk ─────────────────────────────────────────────────────────────
+// ── Step 3: commitment desk ─────────────────────────────────────────────────────────────
 
 export const SLICE_INSTRUMENT_NAME = 'PTU.AZURE-OPENAI';
 
@@ -369,6 +455,8 @@ export type SliceTarget = 'Printed' | 'Listed' | 'ConsentRequested' | 'Refused' 
 
 export interface SlicePlan {
   readonly target: SliceTarget;
+  /** Demo account holding the unused commitment (intake, listing). */
+  readonly seller: number;
   readonly mode: SaleMode;
   readonly units: number;
   readonly termMonths: number;
@@ -381,21 +469,39 @@ export interface SlicePlan {
   readonly buyer?: number;
 }
 
-export const SLICES: readonly SlicePlan[] = [
-  {
-    target: 'Printed',
-    mode: SaleMode.Desk,
-    units: 50,
-    termMonths: 4,
-    billing: 'prepaid',
-    faceValue: usd(60_000),
-    providerBilling: 0n,
-    bestAlternative: usd(18_000),
-    askPrice: usd(39_000),
-    buyer: IDX.meridian,
-  },
+/** A printed slice of the step-3 set: 20 PTU for four months, prepaid ($24,000 face value each). */
+const printed = (seller: number, buyer: number, mode: SaleMode, ask: number): SlicePlan => ({
+  target: 'Printed',
+  seller,
+  mode,
+  units: 20,
+  termMonths: 4,
+  billing: 'prepaid',
+  faceValue: usd(24_000),
+  providerBilling: 0n,
+  bestAlternative: usd(6_000),
+  askPrice: usd(ask),
+  buyer,
+});
+
+/**
+ * Five slices that settle in the same index period: five unrelated sellers and five unrelated buyers
+ * with the same face value (each holds exactly 20% of the period's volume, the buyer limit), so the
+ * SLICE.PTU.AZURE-OPENAI point of that period is SUFFICIENT at 0.65 per 1.00 of face value.
+ */
+export const PRINTED_SLICES: readonly SlicePlan[] = [
+  printed(IDX.corporate, IDX.meridian, SaleMode.Desk, 15_600),
+  printed(IDX.brackenridge, IDX.atlas, SaleMode.Desk, 15_360),
+  printed(IDX.solenne, IDX.kuzey, SaleMode.Posted, 15_840),
+  printed(IDX.quarry, IDX.fjord, SaleMode.RFQ, 15_120),
+  printed(IDX.tamsin, IDX.pinecrest, SaleMode.Desk, 16_080),
+];
+
+/** The slices that stay in flight, one per earlier state of the lifecycle (all held by #17). */
+export const OPEN_SLICES: readonly SlicePlan[] = [
   {
     target: 'Listed',
+    seller: IDX.corporate,
     mode: SaleMode.Posted,
     units: 20,
     termMonths: 4,
@@ -407,6 +513,7 @@ export const SLICES: readonly SlicePlan[] = [
   },
   {
     target: 'ConsentRequested',
+    seller: IDX.corporate,
     mode: SaleMode.RFQ,
     units: 30,
     termMonths: 6,
@@ -419,6 +526,7 @@ export const SLICES: readonly SlicePlan[] = [
   },
   {
     target: 'Refused',
+    seller: IDX.corporate,
     mode: SaleMode.Desk,
     units: 15,
     termMonths: 3,
@@ -431,6 +539,7 @@ export const SLICES: readonly SlicePlan[] = [
   },
   {
     target: 'Intake',
+    seller: IDX.corporate,
     mode: SaleMode.Desk,
     units: 10,
     termMonths: 5,
@@ -441,6 +550,9 @@ export const SLICES: readonly SlicePlan[] = [
     askPrice: 0n,
   },
 ];
+
+/** Every slice of step 3: the printed set first, then the open ones. */
+export const SLICES: readonly SlicePlan[] = [...PRINTED_SLICES, ...OPEN_SLICES];
 
 /** Days from listing to the execution deadline (transferBy) and to a consent signature's deadline. */
 export const DESK_DAYS = { transferBy: 60n, consentDeadline: 7n } as const;
