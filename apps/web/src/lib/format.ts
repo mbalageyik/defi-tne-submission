@@ -27,6 +27,12 @@ export const priceText = (price: IntLike): string => formatPrice(price, { unit: 
 /** Settlement-token money, 2 dp: 1_296_000_000n → "$1,296.00". */
 export const moneyText = (amount: IntLike): string => formatUsd(amount);
 
+/** Allowances at or above 2^255 are the wallet's "unlimited" approval (max uint256 and its spent remainder). */
+const UNLIMITED_ALLOWANCE = 1n << 255n;
+
+/** A token allowance: "unlimited" for an infinite approval, else the amount. */
+export const allowanceText = (amount: bigint): string => (amount >= UNLIMITED_ALLOWANCE ? 'unlimited' : formatUsd(amount));
+
 /** Slice index value per $1 of face (6-decimal fixed point), 4 dp: 624_400n → "0.6244". */
 export const sliceValueText = (value: IntLike): string => formatDecimal(value, { decimals: 6, dp: 4 });
 

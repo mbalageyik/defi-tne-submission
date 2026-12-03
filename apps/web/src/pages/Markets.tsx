@@ -66,7 +66,7 @@ function SeriesTable() {
       render: (r) => <Link to={`/series/${r.id}`}>{r.ticker}</Link>,
     },
     { key: 'window', header: 'Window', mono: true, nowrap: true, render: (r) => windowLengthText(r.series.window) },
-    { key: 'start', header: 'Delivery start (UTC)', label: 'Start (UTC)', align: 'right', render: (r) => timeCell(r.series.start) },
+    { key: 'start', header: 'Delivery start (UTC)', label: 'Start', align: 'right', render: (r) => timeCell(r.series.start) },
     { key: 'end', header: 'End (UTC)', align: 'right', hidePhone: true, render: (r) => timeCell(r.series.end) },
     {
       key: 'bid',

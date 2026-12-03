@@ -33,15 +33,17 @@ export function OrderBook({ protocol, book, names, account, takeable, selectedId
       key: 'id',
       header: side === Side.Ask ? 'Asks' : 'Bids',
       label: side === Side.Ask ? 'Ask' : 'Bid',
+      width: '11%',
       mono: true,
       nowrap: true,
       render: (o) => <span className="faint">#{String(o.id)}</span>,
     },
-    { key: 'price', header: 'Price', align: 'right', render: (o) => <Price value={o.price} kind="posted" /> },
-    { key: 'lots', header: 'Lots', align: 'right', render: (o) => countText(o.remaining) },
+    { key: 'price', header: 'Price', align: 'right', width: '15%', render: (o) => <Price value={o.price} kind="posted" /> },
+    { key: 'lots', header: 'Lots', align: 'right', width: '10%', render: (o) => countText(o.remaining) },
     {
       key: 'source',
       header: 'Source',
+      width: '16%',
       hidePhone: true,
       render: (o) => (side === Side.Ask ? <StatusChip chip={sourceChip(o.source)} /> : <span className="faint" title="a bid can be filled by new capacity or by resale">any</span>),
     },
@@ -61,6 +63,7 @@ export function OrderBook({ protocol, book, names, account, takeable, selectedId
       header: '',
       label: 'Action',
       align: 'right',
+      width: '13%',
       render: (o) =>
         mine(o) ? (
           <TxButton

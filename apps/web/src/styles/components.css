@@ -438,6 +438,15 @@
     border: 0;
     text-align: right;
   }
+  /* A value wider than its half of the row wraps under itself instead of running past the edge. */
+  .table--stack td.is-num,
+  .table--stack td.is-nowrap {
+    white-space: normal;
+  }
+  .table--stack td > * {
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
   .table--stack td::before {
     content: attr(data-label);
     flex: none;
@@ -722,6 +731,10 @@
   color: var(--mut);
 }
 
+.notice__body > * + * {
+  margin-top: var(--s2);
+}
+
 .notice__actions {
   margin-top: var(--s4);
 }
@@ -963,6 +976,11 @@
 .book .table-wrap {
   max-height: 360px;
   overflow-y: auto;
+}
+
+/* Asks and bids are two tables: fixed layout keeps their columns aligned. */
+.book .table {
+  table-layout: fixed;
 }
 
 .holder {

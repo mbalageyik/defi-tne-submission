@@ -193,6 +193,9 @@ Primary / Resale neutral outline; own orders add `YOURS` accent outline.
 
 ## 9 · Wireframes (desktop 1440; phone notes below each)
 
+The built pages against the seeded local devnet are in `docs/screenshots/`: Overview and Markets at
+1440 px, and a Series page acting as the demo buyer at 1440 px and 390 px.
+
 ```
 ┌ HEADER ──────────────────────────────────────────────────────────────────────────────────────┐
 │ ▬▬ exchangeof.ai  OVERVIEW MARKETS PROVIDE USE DESK INDEX ASSURANCE NETWORK   [LOCAL 31337 ▾] │
@@ -255,7 +258,7 @@ a 2-column grid of the numbers.
 ### 9.3 Series `#/series/:id`
 
 ```
-← MARKETS
+MARKETS / SERIES #2
 DGT.G2.EUW.D2.H.2026-12-04T11  [TRADING]                                    (display-s)
 G2 Workhorse · EU West (EUW) · D2 ZDR · 1 h · 4 Dec 2026 11:00–12:00 UTC · lot 10,000 dTPM = 600,000 dTok
 · tick $0.005 · min order 1 lot · primary closes in 58 min

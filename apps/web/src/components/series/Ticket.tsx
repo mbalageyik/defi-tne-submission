@@ -10,7 +10,7 @@ import { capacityExchangeAbi, capacityTokenAbi, isLocalChain, mockUsdcAbi, PRICE
 import type { BookOrder } from '../../lib/book.js';
 import { useChainNow } from '../../lib/clock.js';
 import { networkInfo } from '../../lib/chains.js';
-import { bpsText, countText, lotsText, moneyText, priceText } from '../../lib/format.js';
+import { allowanceText, bpsText, countText, lotsText, moneyText, priceText } from '../../lib/format.js';
 import { parseDecimalInput, parseIntegerInput } from '../../lib/input.js';
 import { nameOf, type SeriesDetail } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
@@ -336,7 +336,7 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
 
         {account ? (
           <div className="caption">
-            Balance {moneyText(account.balance)} {symbol} · allowance {moneyText(account.allowance)} · you hold {lotsText(account.units)}
+            Balance {moneyText(account.balance)} {symbol} · allowance {allowanceText(account.allowance)} · you hold {lotsText(account.units)}
             {account.provider ? ` · collateral ${moneyText(account.collateral.deposited)}, required ${moneyText(account.collateral.required)}` : ''}
           </div>
         ) : null}

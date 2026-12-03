@@ -236,6 +236,7 @@ hr {
   font-size: 11px;
   line-height: 1.4;
   color: var(--faint);
+  overflow-wrap: anywhere;
 }
 
 .label {

@@ -432,4 +432,29 @@ describe('Ticket', () => {
     assert.match(t, /act as a seed account: Indie developer · buyer Brightwater DC · provider/);
     assert.match(t, /Notional \$1\.47 Buyer fee 6\.00% \$0\.09 Total \(max cost\) \$1\.56 tUSDC/);
   });
+
+  it("states the account's balance, an infinite approval as unlimited, and the units held", () => {
+    const trading = detail({
+      now: START - 3_600n,
+      phase: 'trading',
+      orders: buildBook([bookOrder(11n, Side.Ask, 2_450_000n, ADDR.brightwater)]),
+      sellers: [],
+      account: {
+        address: ADDR.indie,
+        balance: 1_844_560_000n,
+        allowance: 2n ** 256n - 1n,
+        units: 0n,
+        approvedForAll: false,
+        eligible: false,
+        provider: undefined,
+        collateral: { deposited: 0n, required: 0n, openNotional: 0n },
+      },
+    });
+    const t = text(
+      inApp(
+        <Ticket protocol={P} detail={trading} names={NAMES} symbol="tUSDC" mode="buy" onMode={() => undefined} selectedId={undefined} onSelect={() => undefined} />,
+      ),
+    );
+    assert.match(t, /Balance \$1,844\.56 tUSDC · allowance unlimited · you hold 0 lots/);
+  });
 });

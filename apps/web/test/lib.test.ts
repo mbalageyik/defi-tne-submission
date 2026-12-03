@@ -12,6 +12,7 @@ import { ALL_INDEX_FLAG_CHIPS, indexFlagChips, providerStatusChip, sliceStateChi
 import { DEFAULT_GATEWAY_URL, DEFAULT_KEEPER_URL, gatewayUrlFor, readEnv } from '../src/lib/env.js';
 import { explainError } from '../src/lib/errors.js';
 import {
+  allowanceText,
   bpsText,
   clockText,
   countText,
@@ -165,6 +166,9 @@ describe('format', () => {
   it('formats prices, money, counts, lots and bps exactly', () => {
     assert.equal(priceText(2_455_000n), '$2.455');
     assert.equal(moneyText(1_296_000_000n), '$1,296.00');
+    assert.equal(allowanceText(3_122_760n), '$3.12');
+    assert.equal(allowanceText(2n ** 256n - 1n), 'unlimited');
+    assert.equal(allowanceText(2n ** 256n - 1n - 3_122_760n), 'unlimited', 'an infinite approval stays unlimited once spent from');
     assert.equal(sliceValueText(912_345n), '0.9123');
     assert.equal(countText(1_204n), '1,204');
     assert.equal(lotsText(1n), '1 lot');
