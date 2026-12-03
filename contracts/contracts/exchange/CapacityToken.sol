@@ -5,6 +5,7 @@ import {ERC1155} from "@openzeppelin/contracts/token/ERC1155/ERC1155.sol";
 import {ERC1155Supply} from "@openzeppelin/contracts/token/ERC1155/extensions/ERC1155Supply.sol";
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {ICapacityToken, Series} from "../interfaces/ICapacityToken.sol";
 import {DGT} from "../libraries/DGT.sol";
 import {Roles} from "../libraries/Roles.sol";
@@ -15,8 +16,10 @@ import {Roles} from "../libraries/Roles.sol";
 ///         Units are minted only by the exchange in the same transaction as the buyer's payment, and
 ///         burned on redemption. Holders may transfer units freely (ERC-1155).
 /// @dev The constructor grants DEFAULT_ADMIN_ROLE and GOVERNOR_ROLE to `admin`. LISTER_ROLE (keeper /
-///      ops) and MINTER_ROLE (CapacityExchange only) are granted afterwards.
-contract CapacityToken is ICapacityToken, ERC1155, ERC1155Supply, AccessControl {
+///      ops) and MINTER_ROLE (CapacityExchange only) are granted afterwards. `mint` calls the
+///      receiver's onERC1155Received hook, so mint and burn are `nonReentrant`; holder transfers stay
+///      unguarded so receivers can forward units from inside their hooks.
+contract CapacityToken is ICapacityToken, ERC1155, ERC1155Supply, AccessControl, ReentrancyGuard {
     using Strings for uint256;
 
     /// @notice Lists new series.
@@ -84,13 +87,13 @@ contract CapacityToken is ICapacityToken, ERC1155, ERC1155Supply, AccessControl 
     // ── Supply (MINTER_ROLE) ────────────────────────────────────────────────────────────
 
     /// @inheritdoc ICapacityToken
-    function mint(address to, uint256 seriesId, uint256 lots) external onlyRole(MINTER_ROLE) {
+    function mint(address to, uint256 seriesId, uint256 lots) external onlyRole(MINTER_ROLE) nonReentrant {
         _requireSeries(seriesId);
         _mint(to, seriesId, lots, "");
     }
 
     /// @inheritdoc ICapacityToken
-    function burn(address from, uint256 seriesId, uint256 lots) external onlyRole(MINTER_ROLE) {
+    function burn(address from, uint256 seriesId, uint256 lots) external onlyRole(MINTER_ROLE) nonReentrant {
         _requireSeries(seriesId);
         _burn(from, seriesId, lots);
     }

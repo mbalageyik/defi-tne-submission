@@ -150,7 +150,7 @@ contract ProviderRegistry is IProviderRegistry, AccessControl {
     // ── Views ───────────────────────────────────────────────────────────────────────────
 
     /// @inheritdoc IProviderRegistry
-    /// @dev Unregistered accounts return an all-zero record (status None) instead of reverting.
+    /// @dev An unregistered account reads as an all-zero record (status None) instead of reverting.
     function getProvider(address provider) external view returns (Provider memory) {
         return _providers[provider];
     }
