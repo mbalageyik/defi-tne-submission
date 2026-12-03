@@ -381,7 +381,9 @@ Prices follow a seeded random walk per key around $4.80 (G1.USE.D2), $2.45 (G2.E
 $0.62 (G4.EUW.D0) per M dTok, anchored on the index's own last value, mean-reverting, within ±25% of those
 levels and at most 20% from the previous official value (so the 30% outlier hold never trips), on the tick;
 each provider prices within two ticks of the period's level. Demo accounts are topped up as they need it: tUSDC
-from the MockUSDC faucet, seller collateral, and gas from Ops (#0).
+from the MockUSDC faucet, seller collateral, and gas from Ops (#0). In `multichain-local` mode the settlement
+token is USDC bridged over ICM, which has no faucet: the buyers trade on what the seed bridged to them, and a
+buyer that runs out is reported (bridge more with the seed, or restart the stack).
 
 **Time.** It polls the time the next block will carry (the pending block), so both a fast-forward of the
 keeper's dev server and the wall clock move it into the next period: a pass at every new period, another every
@@ -403,12 +405,13 @@ period 499019 (2026-12-05T11:00Z, simulated demo activity) · G1.USE.D2 +10 trad
 deployment was seeded with; with any other key the demo providers are not registered there and their keys are
 skipped (the simulator says so at start).
 
-**Delivery of simulated positions.** The gateway probes every seller of an active series. A demo provider with
-no connected node is measured unavailable, and its simulated sales are reported at 0% delivery when the series
-ends (the imbalance comes out of its collateral, then the Assurance Fund). Connect a mock node for each demo
-provider whose deliveries should be measured (`pnpm --filter @tne/node start serve --backend mock --dev-account <n>`,
-providers #4–#10 and #18–#21); series that a fast-forward skips are never observed and settle by the report grace
-as full delivery.
+**Delivery of simulated positions.** The gateway probes every seller of an active series, and a seller with no
+connected node is measured unavailable: its sales would be reported at 0% delivery when the series ends (the
+imbalance comes out of its collateral, then the Assurance Fund). `pnpm dev` starts a mock node for every
+provider with a local key that sells (`scripts/lib/providers.ts`), the demo providers the simulator trades as
+included. Running the simulator on its own, connect one per demo provider
+(`pnpm --filter @tne/node start serve --backend mock --dev-account <n>`, providers #4–#10 and #18–#21). Series
+that a fast-forward skips are never observed and settle by the report grace as full delivery.
 
 ### Configuration
 

@@ -121,7 +121,7 @@ export interface KeyActivity {
   readonly asks: number;
   /** Depth orders placed. */
   readonly depth: number;
-  /** The plan reaches SUFFICIENT. */
+  /** The period is SUFFICIENT with the target number of prints after the pass (dry run: would be). */
   readonly reached: boolean;
   /** Why the key was not traded this pass. */
   readonly skipped?: string;
@@ -660,7 +660,8 @@ class PassRun {
         trades = plan.trades.length;
         lots = plan.trades.reduce((s, t) => s + t.lots, 0n);
       } else if (plan.trades.length > 0) {
-        // asks: reuse each seller's resting ask at its price, else place one for what it sells
+        // asks: reuse each seller's resting ask at its price, else place one for what it sells; a seller
+        // whose ask fails sits this pass out (the next pass plans again from the chain)
         const book = await this.orders(target.id);
         const need = new Map<number, bigint>();
         for (const t of plan.trades) need.set(t.seller, (need.get(t.seller) ?? 0n) + t.lots);
@@ -674,21 +675,28 @@ class PassRun {
             .map((o) => ({ id: o.id, remaining: o.remaining }));
           const have = resting.reduce((x, o) => x + o.remaining, 0n);
           if (have < total) {
-            resting.push({ id: await this.placeAsk(s, target.id, p, total - have), remaining: total - have });
-            asks++;
+            try {
+              resting.push({ id: await this.placeAsk(s, target.id, p, total - have), remaining: total - have });
+              asks++;
+            } catch (error) {
+              errors.push(errorSummary(error));
+            }
           }
           asksOf.set(index, resting);
         }
         // buys, in plan order, while the period lasts
+        let interrupted = false;
         for (const t of plan.trades) {
           if (!(await this.stillInPeriod())) {
-            errors.push('the period ended during the pass; the rest is planned again in the next one');
+            // a fast-forward or the hour moved on: the next pass plans the new period
+            this.a.logLine(`activity: ${m.label}: period ${this.period} ended during the pass; trades left for it are dropped`);
+            interrupted = true;
             break;
           }
           const buyer = this.acct(t.buyer);
           let left = t.lots;
           for (const o of asksOf.get(t.seller) ?? []) {
-            if (left === 0n) break;
+            if (left === 0n || interrupted) break;
             const take = o.remaining < left ? o.remaining : left;
             if (take === 0n) continue;
             try {
@@ -697,18 +705,19 @@ class PassRun {
               left -= take;
             } catch (error) {
               const name = revertName(error);
-              if (name === 'InsufficientRemaining' || name === 'OrderInactive') {
-                // someone else took from this ask meanwhile: the next pass plans from the chain again
-                o.remaining = 0n;
-                continue;
+              // someone else took from this ask meanwhile: the next pass plans from the chain again
+              if (name !== 'InsufficientRemaining' && name !== 'OrderInactive') {
+                errors.push(errorSummary(error));
+                interrupted = name === 'TradingClosed';
               }
-              throw error;
+              o.remaining = 0n;
             }
           }
           if (left < t.lots) {
             trades++;
             lots += t.lots - left;
           }
+          if (interrupted) break;
         }
       }
 
@@ -737,7 +746,8 @@ class PassRun {
         lots,
         asks,
         depth,
-        reached: plan.reached,
+        // what the chain holds now (dry run: what the plan would reach)
+        reached: this.cfg.dryRun ? plan.reached : (Number(flags) & IndexFlag.SUFFICIENT) !== 0 && Number(n) >= minTrades,
         ...(skipped !== undefined ? { skipped } : {}),
       };
     } catch (error) {
