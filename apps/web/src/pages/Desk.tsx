@@ -8,7 +8,7 @@ import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { SALE_MODE_LABELS, SliceState } from '@tne/sdk';
-import { SliceActions } from '../components/desk/Actions.js';
+import { HeldPayments, SliceActions } from '../components/desk/Actions.js';
 import { CorridorBar } from '../components/desk/Corridor.js';
 import { DeskParams, IntakePanel, KybPanel } from '../components/desk/Intake.js';
 import { askTone, isOpenSlice, SliceTable } from '../components/desk/SliceTable.js';
@@ -23,7 +23,7 @@ import { Account, Missing } from '../components/Value.js';
 import { sliceStateChip } from '../lib/chips.js';
 import { authorityMode } from '../lib/consent.js';
 import { useDeployed } from '../lib/deployedContext.js';
-import { corridorView, sliceCash, sliceTimeline, SliceNotFoundError, termsSummary, type SliceDetail } from '../lib/desk.js';
+import { authorityChanged, corridorView, floorText, SLICE_PAGE, sliceCash, sliceTimeline, SliceNotFoundError, termsSummary, type SliceDetail } from '../lib/desk.js';
 import { moneyText, noun, provenanceText, regionText, sliceValueText, timeText } from '../lib/format.js';
 import { nameOf } from '../lib/market.js';
 import { useDesk, useSliceDetail } from '../lib/pageQueries.js';
@@ -64,7 +64,8 @@ function DeskView() {
   const { address } = useAccount();
   const names = useNames(protocol);
   const symbol = useTokenSymbol(protocol);
-  const query = useDesk(protocol, address);
+  const [limit, setLimit] = useState(SLICE_PAGE);
+  const query = useDesk(protocol, address, limit);
   const [openOnly, setOpenOnly] = useState(false);
   const rows = useMemo(() => (query.data ? query.data.slices.filter((s) => !openOnly || isOpenSlice(s.state)) : []), [query.data, openOnly]);
   if (!protocol.addresses.desk) return <NoDesk chainId={protocol.chainId} />;
@@ -101,7 +102,32 @@ function DeskView() {
           </span>
         </div>
         <SliceTable protocol={protocol} snapshot={d} rows={rows} names={names} symbol={symbol} />
+        {d.hiddenIntake > 0 || d.read < d.total ? (
+          <div className="row">
+            {d.hiddenIntake > 0 ? (
+              <span className="caption">
+                {d.hiddenIntake} {d.hiddenIntake === 1 ? 'slice' : 'slices'} in intake not shown: anyone can open one, so desk staff and its
+                seller see them until an attestor has reviewed the documents.
+              </span>
+            ) : null}
+            {d.read < d.total ? (
+              <button type="button" className="btn btn--small" onClick={() => setLimit((n) => n + SLICE_PAGE)}>
+                Show {Math.min(SLICE_PAGE, d.total - d.read)} older
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </section>
+      {d.account && d.account.claimable > 0n ? (
+        <section className="section" aria-labelledby="held-head">
+          <div className="section__head">
+            <h2 className="label" id="held-head">
+              Held for you
+            </h2>
+          </div>
+          <HeldPayments protocol={protocol} amount={d.account.claimable} symbol={symbol} />
+        </section>
+      ) : null}
       <div className="split section">
         <section aria-labelledby="intake-head">
           <div className="section__head">
@@ -153,9 +179,9 @@ export function SlicePage() {
 }
 
 /** The corridor shown on a slice page: the listed mode once listed, else Desk mode (the seller picks at listing). */
-export function sliceCorridor(d: Pick<SliceDetail, 'slice' | 'indexValue'>) {
+export function sliceCorridor(d: Pick<SliceDetail, 'slice' | 'floor'>) {
   const listed = d.slice.askPrice > 0n;
-  return corridorView(d.slice, listed ? d.slice.mode : 0, listed ? d.slice.askPrice : null, d.indexValue);
+  return corridorView(d.slice, listed ? d.slice.mode : 0, listed ? d.slice.askPrice : null, d.floor.reference, d.floor.bps);
 }
 
 function SliceView({ sliceId }: { readonly sliceId: bigint }) {
@@ -238,7 +264,15 @@ function SliceView({ sliceId }: { readonly sliceId: bigint }) {
           value={d.indexValue > 0n ? sliceValueText(d.indexValue) : null}
           tone="transacted"
           missing="no official value yet"
-          note="sets the stolen-inventory floor at 40%"
+          note={
+            d.floor.why === 'applies'
+              ? `sets the stolen-inventory floor at ${Number(d.floor.bps) / 100}%`
+              : d.floor.why === 'off'
+                ? 'the stolen-inventory floor is off'
+                : d.floor.why === 'stale'
+                  ? 'too old to set the stolen-inventory floor'
+                  : undefined
+          }
         />
       </div>
 
@@ -252,6 +286,20 @@ function SliceView({ sliceId }: { readonly sliceId: bigint }) {
         <SliceTimelineView timeline={timeline} chainId={protocol.chainId} names={names} />
       </section>
 
+      {authorityChanged(s, d) ? (
+        <div className="banner banner--critical section" role="status">
+          <div className="banner__inner">
+            <span className="label">Authority changed</span>
+            <span>
+              The consent authority of this instrument changed since the slice was listed: it can no longer be consented.
+              {s.state === SliceState.Consented
+                ? ' Its execution fails once the execution deadline passes: full refund, bond to the seller.'
+                : ' Anyone can expire it now: full refund to the buyer, bond back to the seller.'}
+            </span>
+          </div>
+        </div>
+      ) : null}
+
       <div className="split section">
         <section aria-labelledby="corridor-head">
           <div className="section__head">
@@ -261,7 +309,10 @@ function SliceView({ sliceId }: { readonly sliceId: bigint }) {
             <span className="section__note">{s.askPrice > 0n ? 'in the listed mode' : 'in Desk mode; the seller picks the mode when listing'}</span>
           </div>
           {corridor ? (
-            <CorridorBar view={corridor} symbol={symbol} askKind={tone === 'transacted' ? 'transacted' : 'posted'} />
+            <>
+              <CorridorBar view={corridor} symbol={symbol} askKind={tone === 'transacted' ? 'transacted' : 'posted'} />
+              <p className="caption">{floorText(d.floor)}.</p>
+            </>
           ) : (
             <Empty label="No corridor yet">The attestor records face value, provider billing and the seller's best alternative first.</Empty>
           )}
@@ -282,6 +333,18 @@ function SliceView({ sliceId }: { readonly sliceId: bigint }) {
                 <Missing why="no consent authority is set for this instrument" />
               )}
             </dd>
+            {d.sliceAuthority ? (
+              <>
+                <dt>At listing</dt>
+                <dd title="consent and execution must be signed by the authority recorded at listing, while it is still the instrument's">
+                  {d.consentAuthority && d.sliceAuthority.toLowerCase() === d.consentAuthority.toLowerCase() ? (
+                    'the same: it signs for this slice'
+                  ) : (
+                    <Account address={d.sliceAuthority} name={nameFor(d.sliceAuthority)} />
+                  )}
+                </dd>
+              </>
+            ) : null}
             <dt>Letter hash</dt>
             <dd className="mono" title={s.consentLetterHash}>
               {/^0x0+$/.test(s.consentLetterHash) ? <Missing why="consent not requested yet" /> : `${s.consentLetterHash.slice(0, 18)}…`}

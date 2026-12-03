@@ -14,7 +14,6 @@ import {
   deskFees,
   deskSettlement,
   instrumentId,
-  isBelowStolenInventoryFloor,
   mockUsdcAbi,
   regionCode,
   Roles,
@@ -29,7 +28,8 @@ import {
   type Corridor,
 } from '@tne/sdk';
 import { bytes32Text } from './bytes.js';
-import { moneyText, timeText } from './format.js';
+import { optionalRead } from './chainReads.js';
+import { durationText, moneyText, timeText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
 import { readHead, type ChainHead } from './market.js';
 import type { DeployedProtocol } from './protocol.js';
@@ -197,50 +197,92 @@ export const deskOf = (protocol: DeployedProtocol): Address => {
 export interface DeskSnapshot {
   readonly head: ChainHead;
   readonly now: bigint;
-  /** Newest first. */
+  /** The newest `limit` slices, newest first (intake rows of other sellers left out for non-staff, see `hiddenIntake`). */
   readonly slices: readonly SliceRecord[];
+  /** Slices on the desk in all. */
+  readonly total: number;
+  /** Slices read: the newest ones up to here (a page; "Show older" reads more). */
+  readonly read: number;
+  /** Intake slices of other sellers among those read, not shown to an account without a desk role. */
+  readonly hiddenIntake: number;
   readonly listingBond: bigint;
   readonly executionWindow: bigint;
   readonly paused: boolean;
+  /** Stolen-inventory floor (bps of a fresh official value, 0 = off) and the oldest value it uses; undefined on a desk without them. */
+  readonly floorParams: { readonly bps: bigint; readonly maxReferenceAge: bigint } | undefined;
+  /** Latest transferBy a listing may set, after the listing; undefined on a desk without the cap. */
+  readonly maxTransferWindow: bigint | undefined;
   /** The connected account's desk roles, KYB state and token figures. */
   readonly account: DeskAccount | undefined;
 }
 
-/** Every slice on the desk with the desk's parameters (and the connected account's roles). */
+/** Slices the Desk page reads at first: the newest ones (intake is open to anyone, so the list can be long; review C14). */
+export const SLICE_PAGE = 50;
+
+/** Whether an account sees other sellers' slices in Intake: desk staff (attestor, KYB, operator) do. */
+export const seesIntake = (account: Pick<DeskAccount, 'roles'> | undefined): boolean => !!account && (account.roles.attestor || account.roles.kyb || account.roles.operator);
+
+/**
+ * The newest `limit` slices on the desk with the desk's parameters (and the connected account's roles
+ * and held payments). Intake rows of other sellers are left out for accounts without a desk role: anyone
+ * can open a slice, so they carry no signal until an attestor has looked at them.
+ */
 export async function loadDesk(
   client: PublicClient,
   protocol: DeployedProtocol,
   now: (head: ChainHead) => bigint = (h) => h.timestamp,
   account?: Address,
+  limit: number = SLICE_PAGE,
 ): Promise<DeskSnapshot> {
   const desk = deskOf(protocol);
   const head = await readHead(client);
-  const [count, listingBond, executionWindow, paused, accountView] = await Promise.all([
+  const [count, listingBond, executionWindow, paused, accountView, floorParams, maxTransferWindow] = await Promise.all([
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'sliceCount' }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'listingBond' }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'executionWindow' }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'paused' }),
     account ? readDeskAccount(client, protocol, account) : Promise.resolve(undefined),
+    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'stolenInventoryFloor' })),
+    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'MAX_TRANSFER_WINDOW' })),
   ]);
-  const ids = Array.from({ length: Number(count) }, (_, i) => BigInt(Number(count) - i));
-  const slices = await Promise.all(
+  const total = Number(count);
+  const read = Math.min(total, Math.max(0, limit));
+  const ids = Array.from({ length: read }, (_, i) => BigInt(total - i));
+  const all = await Promise.all(
     ids.map(async (id) => toSliceRecord(id, (await client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'getSlice', args: [id] })) as RawSlice)),
   );
-  return { head, now: now(head), slices, listingBond: BigInt(listingBond), executionWindow: BigInt(executionWindow), paused, account: accountView };
+  const staff = seesIntake(accountView);
+  const mine = (s: SliceRecord): boolean => !!account && s.seller.toLowerCase() === account.toLowerCase();
+  const slices = all.filter((s) => staff || s.state !== SliceState.Intake || mine(s));
+  return {
+    head,
+    now: now(head),
+    slices,
+    total,
+    read,
+    hiddenIntake: all.length - slices.length,
+    listingBond: BigInt(listingBond),
+    executionWindow: BigInt(executionWindow),
+    paused,
+    floorParams: floorParams ? { bps: BigInt(floorParams[0]), maxReferenceAge: BigInt(floorParams[1]) } : undefined,
+    maxTransferWindow: maxTransferWindow === undefined ? undefined : BigInt(maxTransferWindow),
+    account: accountView,
+  };
 }
 
 /** An account's desk roles (ATTESTOR, KYB, OPERATOR), KYB state, and settlement-token balance and allowance to the desk. */
 export async function readDeskAccount(client: PublicClient, protocol: DeployedProtocol, account: Address): Promise<DeskAccount> {
   const desk = deskOf(protocol);
-  const [attestor, kyb, operator, kybCleared, balance, allowance] = await Promise.all([
+  const [attestor, kyb, operator, kybCleared, balance, allowance, claimable] = await Promise.all([
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'hasRole', args: [Roles.ATTESTOR_ROLE, account] }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'hasRole', args: [Roles.KYB_ROLE, account] }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'hasRole', args: [Roles.OPERATOR_ROLE, account] }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'kybCleared', args: [account] }),
     client.readContract({ address: protocol.addresses.usdc, abi: mockUsdcAbi, functionName: 'balanceOf', args: [account] }),
     client.readContract({ address: protocol.addresses.usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [account, desk] }),
+    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'claimable', args: [account] })),
   ]);
-  return { address: account, roles: { attestor, kyb, operator }, kybCleared, balance, allowance };
+  return { address: account, roles: { attestor, kyb, operator }, kybCleared, balance, allowance, claimable: claimable ?? 0n };
 }
 
 // ── One slice ─────────────────────────────────────────────────────────────────────────────
@@ -269,6 +311,8 @@ export interface DeskAccount {
   readonly balance: bigint;
   /** Settlement-token allowance to the desk (listing bonds and buyer escrow are pulled from it). */
   readonly allowance: bigint;
+  /** Payments the settlement token refused to this account, held for claim() (review C10); 0 on a desk without it. */
+  readonly claimable: bigint;
 }
 
 export interface SliceDetail {
@@ -281,12 +325,59 @@ export interface SliceDetail {
   readonly executionDeadline: bigint;
   /** The instrument's consent authority; null when none is set. */
   readonly consentAuthority: Address | null;
+  /**
+   * The consent authority recorded when the slice was listed (null before listing); consent and
+   * execution need it to still be the instrument's (review C11). Undefined on a desk without it.
+   */
+  readonly sliceAuthority: Address | null | undefined;
+  /** Whether the seller is still KYB-cleared (a match needs it, review C12). */
+  readonly sellerKybCleared: boolean;
   /** Official value of the instrument's slice index (per 1.000000 of face); 0 when none is published. */
   readonly indexValue: bigint;
+  /** The stolen-inventory floor as it applies to a listing now (review C13). */
+  readonly floor: StolenInventoryFloor;
+  /** Latest transferBy a listing may set, counted from now; undefined on a desk without the cap. */
+  readonly maxTransferWindow: bigint | undefined;
   readonly listingBond: bigint;
   readonly executionWindow: bigint;
   readonly paused: boolean;
   readonly account: DeskAccount | undefined;
+}
+
+/**
+ * The stolen-inventory floor of a listing now: `bps` of `reference`, the official slice index value,
+ * applied only while that value is at most `maxReferenceAge` old; `reference` 0 means no floor applies
+ * (`why` says whether it is off, has no value, or the value is too old).
+ */
+export interface StolenInventoryFloor {
+  readonly bps: bigint;
+  readonly maxReferenceAge: bigint | undefined;
+  readonly reference: bigint;
+  readonly why: 'applies' | 'off' | 'no-value' | 'stale';
+}
+
+/** The floor as the desk applies it (CommitmentDesk._floorReference), from its parameters and the key's official value and age. */
+export function floorOf(params: { readonly bps: bigint; readonly maxReferenceAge: bigint | undefined }, official: { readonly value: bigint; readonly ageSeconds: bigint }): StolenInventoryFloor {
+  if (params.bps === 0n) return { ...params, reference: 0n, why: 'off' };
+  if (official.value === 0n) return { ...params, reference: 0n, why: 'no-value' };
+  if (params.maxReferenceAge !== undefined && official.ageSeconds > params.maxReferenceAge) return { ...params, reference: 0n, why: 'stale' };
+  return { ...params, reference: official.value, why: 'applies' };
+}
+
+/** The floor in words for the slice page: "40% of the official slice index value while it is at most 90 d old". */
+export function floorText(f: StolenInventoryFloor): string {
+  const share = `${Number(f.bps) / 100}%`;
+  const age = f.maxReferenceAge !== undefined ? ` while it is at most ${durationText(f.maxReferenceAge)} old` : '';
+  switch (f.why) {
+    case 'off':
+      return 'Stolen-inventory floor: off (governance switched it off)';
+    case 'no-value':
+      return `Stolen-inventory floor: ${share} of the official slice index value${age}; no official value yet, so no floor applies`;
+    case 'stale':
+      return `Stolen-inventory floor: ${share} of the official slice index value${age}; the value is older than that, so no floor applies`;
+    case 'applies':
+      return `Stolen-inventory floor: asks at least ${share} of the official slice index value${age}`;
+  }
 }
 
 export async function loadSliceDetail(
@@ -301,7 +392,9 @@ export async function loadSliceDetail(
   const count = await client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'sliceCount' });
   if (sliceId < 1n || sliceId > count) throw new SliceNotFoundError(sliceId);
   const slice = toSliceRecord(sliceId, (await client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'getSlice', args: [sliceId] })) as RawSlice);
-  const [logs, executionDeadline, authority, latest, listingBond, executionWindow, paused] = await Promise.all([
+  const index = protocol.addresses.index;
+  const key = sliceIndexKey(slice.instrument);
+  const [logs, executionDeadline, authority, latest, listingBond, executionWindow, paused, recorded, sellerKyb, floorParams, maxTransferWindow, info, current, periodLength] = await Promise.all([
     readLogs(client as never, {
       chainId: protocol.chainId,
       address: desk,
@@ -312,11 +405,25 @@ export async function loadSliceDetail(
     }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'executionDeadline', args: [sliceId] }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'consentAuthority', args: [slice.instrument] }),
-    client.readContract({ address: protocol.addresses.index, abi: computePriceIndexAbi, functionName: 'latest', args: [sliceIndexKey(slice.instrument)] }),
+    client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'latest', args: [key] }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'listingBond' }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'executionWindow' }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'paused' }),
+    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'sliceAuthority', args: [sliceId] })),
+    client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'kybCleared', args: [slice.seller] }),
+    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'stolenInventoryFloor' })),
+    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'MAX_TRANSFER_WINDOW' })),
+    optionalRead(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'keyInfo', args: [key] })),
+    optionalRead(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'currentPeriod' })),
+    optionalRead(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'periodLength' })),
   ]);
+  // the floor uses the official value while it is young enough (a desk without the parameters: 40% of any value)
+  const officialValue = info ? BigInt(info.officialValue) : BigInt(latest.value);
+  const ageSeconds = info && current !== undefined && periodLength !== undefined ? (BigInt(current) - BigInt(info.officialPeriod)) * BigInt(periodLength) : 0n;
+  const floor = floorOf(
+    floorParams ? { bps: BigInt(floorParams[0]), maxReferenceAge: BigInt(floorParams[1]) } : { bps: BigInt(STOLEN_INVENTORY_FLOOR_BPS), maxReferenceAge: undefined },
+    { value: floorParams ? officialValue : BigInt(latest.value), ageSeconds: floorParams ? ageSeconds : 0n },
+  );
   const own = logs.filter((l) => l.args['sliceId'] === sliceId);
   const times = await blockTimestamps(client as never, protocol.chainId, own.map((l) => l.blockNumber));
   const transitions = own.map((l) => ({
@@ -338,7 +445,11 @@ export async function loadSliceDetail(
     transitions,
     executionDeadline: BigInt(executionDeadline),
     consentAuthority: authority.toLowerCase() === ZERO_ADDRESS ? null : authority,
+    sliceAuthority: recorded === undefined ? undefined : recorded.toLowerCase() === ZERO_ADDRESS ? null : recorded,
+    sellerKybCleared: sellerKyb,
     indexValue: BigInt(latest.value),
+    floor,
+    maxTransferWindow: maxTransferWindow === undefined ? undefined : BigInt(maxTransferWindow),
     listingBond: BigInt(listingBond),
     executionWindow: BigInt(executionWindow),
     paused,
@@ -419,15 +530,20 @@ export function reasonCode(text: string): { readonly value: Hex | undefined; rea
 const ceilDiv = (a: bigint, b: bigint): bigint => (a + b - 1n) / b;
 
 /**
- * The lowest ask the stolen-inventory floor lets through for `faceValue` when the slice index has the
- * official value `indexValue` (per 1.000000 of face): price-per-face = ask × 1e6 / face must be at least
- * 40% of it. Null when no official value exists (no floor applies).
+ * The lowest ask the stolen-inventory floor lets through for `faceValue` when the floor applies to the
+ * official slice index value `reference` (per 1.000000 of face): price-per-face = ask × 1e6 / face must
+ * be at least `bps` of it (40% by default, a governance parameter since review C13). Null when no floor
+ * applies (no official value, too old, or the floor is off).
  */
-export function stolenInventoryMinAsk(faceValue: bigint, indexValue: bigint): bigint | null {
-  if (indexValue === 0n || faceValue === 0n) return null;
-  const minPerFace = ceilDiv(indexValue * BigInt(STOLEN_INVENTORY_FLOOR_BPS), 10_000n);
+export function stolenInventoryMinAsk(faceValue: bigint, reference: bigint, bps: bigint = BigInt(STOLEN_INVENTORY_FLOOR_BPS)): bigint | null {
+  if (reference === 0n || faceValue === 0n || bps === 0n) return null;
+  const minPerFace = ceilDiv(reference * bps, 10_000n);
   return ceilDiv(minPerFace * faceValue, 1_000_000n);
 }
+
+/** True when the ask's price per face is below `bps` of `reference` (the floor's test); false when no floor applies. */
+export const belowFloor = (ask: bigint, faceValue: bigint, reference: bigint, bps: bigint = BigInt(STOLEN_INVENTORY_FLOOR_BPS)): boolean =>
+  reference !== 0n && bps !== 0n && faceValue !== 0n && slicePricePerFace(ask, faceValue) * 10_000n < reference * bps;
 
 export interface CorridorView extends Corridor {
   readonly mode: number;
@@ -449,20 +565,21 @@ const pctOf = (v: bigint, face: bigint): number => {
   return Number(bp > 10_000n ? 10_000n : bp < 0n ? 0n : bp) / 100;
 };
 
-/** Floor, ceiling, ask and the stolen-inventory minimum of a slice on one 0 … face-value scale. */
+/**
+ * Floor, ceiling, ask and the stolen-inventory minimum of a slice on one 0 … face-value scale.
+ * `floorReference`: the official value the stolen-inventory floor applies to (0 when none does).
+ */
 export function corridorView(
   slice: Pick<SliceRecord, 'faceValue' | 'providerBilling' | 'bestAlternative'>,
   mode: number,
   ask: bigint | null,
-  indexValue: bigint,
+  floorReference: bigint,
+  floorBps: bigint = BigInt(STOLEN_INVENTORY_FLOOR_BPS),
 ): CorridorView {
   const c = deskCorridor(slice, mode);
   const face = slice.faceValue;
-  const minAsk = stolenInventoryMinAsk(face, indexValue);
-  const askOk =
-    ask === null || face === 0n
-      ? null
-      : !c.empty && ask >= c.floor && ask <= c.ceiling && (indexValue === 0n || !isBelowStolenInventoryFloor(slicePricePerFace(ask, face), indexValue));
+  const minAsk = stolenInventoryMinAsk(face, floorReference, floorBps);
+  const askOk = ask === null || face === 0n ? null : !c.empty && ask >= c.floor && ask <= c.ceiling && !belowFloor(ask, face, floorReference, floorBps);
   return {
     ...c,
     mode,
@@ -488,6 +605,7 @@ export type DeskActionId =
   | 'precheck'
   | 'list'
   | 'withdraw'
+  | 'withdrawAfterMatch'
   | 'match'
   | 'requestConsent'
   | 'consent'
@@ -512,6 +630,21 @@ export interface DeskContext {
   readonly paused: boolean;
   /** Local devnet: the seed's consent authority signs through the local node (simulated), so any connected wallet relays. */
   readonly simulatedAuthority?: boolean;
+  /** The authority recorded at listing (null before listing); undefined on a desk without it. */
+  readonly sliceAuthority?: Address | null | undefined;
+  /** Whether the seller is still KYB-cleared; undefined when unknown. */
+  readonly sellerKybCleared?: boolean | undefined;
+}
+
+/**
+ * True when the consent authority recorded at the slice's listing is no longer the instrument's
+ * (governance removed or rotated it): the slice can never be consented, and from Listed, Matched or
+ * ConsentRequested anyone may expire it at once (review C11).
+ */
+export function authorityChanged(slice: Pick<SliceRecord, 'state'>, ctx: Pick<DeskContext, 'sliceAuthority' | 'consentAuthority'>): boolean {
+  if (ctx.sliceAuthority === undefined) return false;
+  const inFlight = slice.state === SliceState.Listed || slice.state === SliceState.Matched || slice.state === SliceState.ConsentRequested || slice.state === SliceState.Consented;
+  return inFlight && (ctx.sliceAuthority === null || !sameAddress(ctx.sliceAuthority, ctx.consentAuthority));
 }
 
 const sameAddress = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
@@ -538,12 +671,15 @@ export function sliceActions(slice: SliceRecord, ctx: DeskContext): DeskAction[]
       : sameAddress(a?.address, ctx.consentAuthority) || ctx.simulatedAuthority === true
         ? undefined
         : 'Only the consent authority of this instrument signs');
+  const changed = authorityChanged(slice, ctx);
   const out: DeskAction[] = [];
   const add = (id: DeskActionId, role: DeskRole, label: string, reason: string | undefined): void => {
     out.push({ id, role, label, reason });
   };
   const reject = (): void => add('reject', 'operator', 'Reject', rejecter);
-  const expire = (): void => add('expire', 'anyone', 'Expire', afterTransferBy);
+  // a slice whose authority changed since listing can be expired at once (not once consented: that fails its execution)
+  const expire = (): void => add('expire', 'anyone', 'Expire', changed && slice.state !== SliceState.Consented ? undefined : afterTransferBy);
+  const CHANGED = 'The consent authority changed since listing: this slice can no longer be consented';
   switch (slice.state) {
     case SliceState.Intake:
       add('attest', 'attestor', 'Attest documents and values', attestor);
@@ -578,23 +714,30 @@ export function sliceActions(slice: SliceRecord, ctx: DeskContext): DeskAction[]
           (isSeller ? 'The seller cannot match their own slice' : undefined) ??
           (ctx.paused ? 'Matching is paused by governance' : undefined) ??
           (a?.kybCleared ? undefined : 'This account is not KYB-cleared: the desk clears buyers first') ??
-          beforeTransferBy,
+          beforeTransferBy ??
+          (changed ? `${CHANGED}, only expired with the bond back to the seller` : undefined) ??
+          (ctx.sellerKybCleared === false ? "The seller's KYB was revoked: the slice cannot be matched" : undefined),
       );
-      add('withdraw', 'seller', 'Withdraw', seller ?? beforeTransferBy);
+      add('withdraw', 'seller', 'Delist', seller ?? beforeTransferBy);
       expire();
       break;
     case SliceState.Matched:
-      add('requestConsent', 'operator', 'Request consent', operator ?? beforeTransferBy);
-      add('withdraw', 'seller', 'Withdraw (bond to buyer)', seller ?? beforeTransferBy);
+      add('requestConsent', 'operator', 'Request consent', operator ?? beforeTransferBy ?? (changed ? `${CHANGED}: expire it for a full refund` : undefined));
+      add('withdrawAfterMatch', 'seller', 'Back out of the match (bond to buyer)', seller ?? beforeTransferBy);
       expire();
       break;
     case SliceState.ConsentRequested:
-      add('consent', 'authority', 'Sign consent decision', authority ?? beforeTransferBy);
+      add('consent', 'authority', 'Sign consent decision', authority ?? beforeTransferBy ?? (changed ? `${CHANGED}: expire it for a full refund` : undefined));
       expire();
       break;
     case SliceState.Consented: {
       const inWindow = ctx.now <= ctx.executionDeadline ? undefined : `The execution window closed ${timeText(ctx.executionDeadline)}`;
-      add('execution', 'authority', 'Confirm execution', authority ?? inWindow);
+      add(
+        'execution',
+        'authority',
+        'Confirm execution',
+        authority ?? inWindow ?? (changed ? 'The consent authority changed since listing: execution can no longer be confirmed; fail it after its deadline for a full refund' : undefined),
+      );
       add(
         'failExecution',
         'anyone',
@@ -687,7 +830,16 @@ export const planReject = (protocol: DeployedProtocol, sliceId: bigint, code: He
 export const planRequestConsent = (protocol: DeployedProtocol, sliceId: bigint, letterHash: Hex): TxPlan => ({
   steps: [step(protocol, `Request consent for slice #${sliceId}`, 'requestConsent', [sliceId, letterHash])],
 });
-export const planWithdrawSlice = (protocol: DeployedProtocol, sliceId: bigint): TxPlan => ({ steps: [step(protocol, `Withdraw slice #${sliceId}`, 'withdraw', [sliceId])] });
+/** Delist a Listed slice (withdraw: Listed only since review C9; the bond comes back). */
+export const planWithdrawSlice = (protocol: DeployedProtocol, sliceId: bigint): TxPlan => ({ steps: [step(protocol, `Delist slice #${sliceId}`, 'withdraw', [sliceId])] });
+/** Back out of a match (withdrawAfterMatch: Matched only; the buyer is refunded and paid the bond). */
+export const planWithdrawAfterMatch = (protocol: DeployedProtocol, sliceId: bigint): TxPlan => ({
+  steps: [step(protocol, `Back out of the match on slice #${sliceId}`, 'withdrawAfterMatch', [sliceId])],
+});
+/** Claim the payments the settlement token refused to this account earlier (review C10). */
+export const planClaim = (protocol: DeployedProtocol, amount: bigint, symbol: string): TxPlan => ({
+  steps: [step(protocol, `Claim ${moneyText(amount)} ${symbol} held for you`, 'claim', [])],
+});
 export const planExpire = (protocol: DeployedProtocol, sliceId: bigint): TxPlan => ({ steps: [step(protocol, `Expire slice #${sliceId}`, 'expire', [sliceId])] });
 export const planFailExecution = (protocol: DeployedProtocol, sliceId: bigint): TxPlan => ({ steps: [step(protocol, `Fail execution of slice #${sliceId}`, 'failExecution', [sliceId])] });
 export const planSettleSlice = (protocol: DeployedProtocol, sliceId: bigint): TxPlan => ({ steps: [step(protocol, `Settle slice #${sliceId}`, 'settle', [sliceId])] });
@@ -704,17 +856,23 @@ export const planConfirmExecution = (protocol: DeployedProtocol, sliceId: bigint
  */
 export function planList(
   protocol: DeployedProtocol,
-  detail: Pick<SliceDetail, 'slice' | 'indexValue' | 'listingBond' | 'now'> & { readonly account: Pick<DeskAccount, 'balance' | 'allowance'> | undefined },
+  detail: Pick<SliceDetail, 'slice' | 'listingBond' | 'now'> &
+    Partial<Pick<SliceDetail, 'floor' | 'maxTransferWindow' | 'indexValue'>> & { readonly account: Pick<DeskAccount, 'balance' | 'allowance'> | undefined },
   input: { readonly ask: bigint | undefined; readonly mode: number; readonly transferBy: bigint | undefined; readonly symbol: string },
 ): DeskDecision {
-  const { slice, listingBond, indexValue, account, now } = detail;
+  const { slice, listingBond, account, now } = detail;
+  // the floor as the desk applies it; a desk without floor parameters: 40% of any official value
+  const floor = detail.floor ?? floorOf({ bps: BigInt(STOLEN_INVENTORY_FLOOR_BPS), maxReferenceAge: undefined }, { value: detail.indexValue ?? 0n, ageSeconds: 0n });
   if (input.ask === undefined || input.ask === 0n) return deny('Enter the ask');
   if (input.transferBy === undefined) return deny('Pick the transfer deadline');
   if (input.transferBy <= now) return deny('The transfer deadline must be in the future');
+  if (detail.maxTransferWindow !== undefined && input.transferBy > now + detail.maxTransferWindow) {
+    return deny(`The transfer deadline can be at most ${durationText(detail.maxTransferWindow)} after listing`);
+  }
   if (slicePricePerFace(input.ask, slice.faceValue) === 0n) return deny('The ask is too small for this face value');
-  if (indexValue > 0n && isBelowStolenInventoryFloor(slicePricePerFace(input.ask, slice.faceValue), indexValue)) {
-    const min = stolenInventoryMinAsk(slice.faceValue, indexValue)!;
-    return deny(`Below the stolen-inventory floor: at least ${moneyText(min)} (40% of the official slice index value)`);
+  if (belowFloor(input.ask, slice.faceValue, floor.reference, floor.bps)) {
+    const min = stolenInventoryMinAsk(slice.faceValue, floor.reference, floor.bps)!;
+    return deny(`Below the stolen-inventory floor: at least ${moneyText(min)} (${Number(floor.bps) / 100}% of the official slice index value)`);
   }
   const c = deskCorridor(slice, input.mode);
   if (c.empty) return deny('The corridor is empty in this mode: the floor is above the ceiling');

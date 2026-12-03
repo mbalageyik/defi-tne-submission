@@ -171,13 +171,18 @@ describe('Desk pages with the chain read', () => {
     head: HEAD,
     now: START + DAY,
     slices: [slice(3n), slice(2n, { state: SliceState.Printed, buyer: ADDR.indie })],
+    total: 2,
+    read: 2,
+    hiddenIntake: 0,
+    floorParams: { bps: 4_000n, maxReferenceAge: 90n * DAY },
+    maxTransferWindow: 180n * DAY,
     listingBond: 250_000_000n,
     executionWindow: 7n * DAY,
     paused: false,
     account: undefined,
     ...over,
   });
-  const seedDesk = (s: DeskSnapshot) => (qc: QueryClient) => qc.setQueryData([31337, 'desk', A.desk, undefined], s);
+  const seedDesk = (s: DeskSnapshot) => (qc: QueryClient) => qc.setQueryData([31337, 'desk', A.desk, undefined, 50], s);
 
   it('lists the slices with the all/open switch, the intake, the desk rules and KYB', () => {
     const out = page('/desk', '/desk', <DeskPage />, seedDesk(snapshot()));
@@ -188,6 +193,7 @@ describe('Desk pages with the chain read', () => {
     assert.match(t, /n = 2 of 2 slices/);
     assert.match(t, /Open a slice seller: the terms are public; the documents stay off chain Instrument family/);
     assert.ok(t.includes(`Desk rules Listing bond $250.00 ${SYM}`));
+    assert.match(t, /Transfer by at most 180 d after listing Stolen-inventory floor asks at least 40% of the official slice index value, while it is at most 90 d old/);
     assert.match(t, /KYB KYB-role holders clear accounts This account no wallet connected/);
     assert.ok(!t.includes('Paused'));
   });
@@ -215,7 +221,11 @@ describe('Desk pages with the chain read', () => {
       transitions: TRANSITIONS,
       executionDeadline: 0n,
       consentAuthority: AUTHORITY,
+      sliceAuthority: AUTHORITY,
+      sellerKybCleared: true,
       indexValue: 0n,
+      floor: { bps: 4_000n, maxReferenceAge: 90n * DAY, reference: 0n, why: 'no-value' },
+      maxTransferWindow: 180n * DAY,
       listingBond: 250_000_000n,
       executionWindow: 7n * DAY,
       paused: false,
@@ -233,7 +243,8 @@ describe('Desk pages with the chain read', () => {
     assert.match(out, /aria-label="Price corridor in Desk mode"/);
     assert.match(t, /Price corridor in the listed mode/);
     assert.match(out, /<span class="chip chip--accent chip--dashed" title="a demo key on the local devnet stands in for the provider&#x27;s consent desk">Simulated<\/span>/);
-    assert.ok(t.includes(`Authority Provider consent desk (simulated) Letter hash ${LETTER.slice(0, 18)}…`), t);
+    assert.ok(t.includes(`Authority Provider consent desk (simulated) At listing the same: it signs for this slice Letter hash ${LETTER.slice(0, 18)}…`), t);
+    assert.match(t, /Stolen-inventory floor: 40% of the official slice index value while it is at most 90 d old; no official value yet, so no floor applies\./);
     assert.ok(out.includes(dash('no consent yet')));
     assert.ok(out.includes(dash('set at consent')));
     assert.ok(out.includes(dash('not executed yet')));

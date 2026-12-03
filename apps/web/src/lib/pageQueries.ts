@@ -8,7 +8,7 @@ import type { Address } from 'viem';
 import { isLocalChain, type Deployment } from '@tne/sdk';
 import { loadVault } from './assurance.js';
 import { observeHead } from './clock.js';
-import { loadDesk, loadSliceDetail, SliceNotFoundError } from './desk.js';
+import { loadDesk, loadSliceDetail, SLICE_PAGE, SliceNotFoundError } from './desk.js';
 import { fetchKeeperStatus, fetchKeeperTime } from './devtools.js';
 import { appEnv } from './env.js';
 import { fetchModels, fetchProviders, fetchUsage } from './gateway.js';
@@ -82,13 +82,15 @@ export function useHoldings(protocol: DeployedProtocol, account: Address | undef
   });
 }
 
-export function useDesk(protocol: DeployedProtocol, account: Address | undefined) {
+/** The desk with its newest `limit` slices (a page; the Desk page reads older ones on request). */
+export function useDesk(protocol: DeployedProtocol, account: Address | undefined, limit: number = SLICE_PAGE) {
   const client = useClient(protocol.chainId);
   return useQuery({
-    queryKey: [protocol.chainId, 'desk', protocol.addresses.desk, account],
+    queryKey: [protocol.chainId, 'desk', protocol.addresses.desk, account, limit],
     enabled: client !== undefined && protocol.addresses.desk !== undefined,
     refetchInterval: refreshMs(protocol.chainId),
-    queryFn: () => loadDesk(client!, protocol, observeHead(protocol.chainId), account),
+    placeholderData: (previous) => previous,
+    queryFn: () => loadDesk(client!, protocol, observeHead(protocol.chainId), account, limit),
   });
 }
 

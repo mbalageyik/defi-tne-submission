@@ -94,6 +94,22 @@ export function DeskParams({ snapshot, symbol }: { readonly snapshot: DeskSnapsh
       </dd>
       <dt>Execution window</dt>
       <dd>{durationText(snapshot.executionWindow)} after consent</dd>
+      {snapshot.maxTransferWindow !== undefined ? (
+        <>
+          <dt>Transfer by</dt>
+          <dd>at most {durationText(snapshot.maxTransferWindow)} after listing</dd>
+        </>
+      ) : null}
+      {snapshot.floorParams ? (
+        <>
+          <dt>Stolen-inventory floor</dt>
+          <dd>
+            {snapshot.floorParams.bps === 0n
+              ? 'off'
+              : `asks at least ${Number(snapshot.floorParams.bps) / 100}% of the official slice index value, while it is at most ${durationText(snapshot.floorParams.maxReferenceAge)} old`}
+          </dd>
+        </>
+      ) : null}
       {Object.entries(DESK_FEES).map(([mode, f]) => (
         <Fragment key={mode}>
           <dt>{SALE_MODE_LABELS[Number(mode) as keyof typeof SALE_MODE_LABELS]} fees</dt>

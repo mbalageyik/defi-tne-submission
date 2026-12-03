@@ -17,6 +17,7 @@ import { askTone, isOpenSlice } from '../src/components/desk/SliceTable.js';
 import { bytes32Text } from '../src/lib/bytes.js';
 import { authorityMode, nodeSigner, signConsentDecision, signExecutionConfirmation, WrongSignerError, type TypedDataSigner } from '../src/lib/consent.js';
 import {
+  authorityChanged,
   checkIntake,
   CONSENT_VALIDITY,
   consentDeadline,
@@ -24,6 +25,8 @@ import {
   DeskNotDeployedError,
   deskOf,
   documentHash,
+  floorOf,
+  floorText,
   instrumentNameOf,
   loadDesk,
   loadSliceDetail,
@@ -43,9 +46,11 @@ import {
   planSetKyb,
   planSettleSlice,
   planSubmitConsent,
+  planWithdrawAfterMatch,
   planWithdrawSlice,
   reasonCode,
   SALE_MODES,
+  seesIntake,
   sliceActions,
   sliceCash,
   SliceNotFoundError,
@@ -248,9 +253,10 @@ describe('corridor', () => {
   });
 
   it('shows the listed mode and ask on the slice page, else Desk mode with no ask', () => {
-    const listed = sliceCorridor({ slice: slice({ mode: SaleMode.Posted }), indexValue: 0n });
+    const noFloor = floorOf({ bps: 4_000n, maxReferenceAge: 90n * DAY }, { value: 0n, ageSeconds: 0n });
+    const listed = sliceCorridor({ slice: slice({ mode: SaleMode.Posted }), floor: noFloor });
     assert.deepEqual([listed.mode, listed.ask], [SaleMode.Posted, 60_000_000_000n]);
-    const attested = sliceCorridor({ slice: slice({ state: SliceState.Attested, mode: SaleMode.Posted, askPrice: 0n }), indexValue: 0n });
+    const attested = sliceCorridor({ slice: slice({ state: SliceState.Attested, mode: SaleMode.Posted, askPrice: 0n }), floor: noFloor });
     assert.deepEqual([attested.mode, attested.ask], [SaleMode.Desk, null]);
   });
 });
@@ -259,6 +265,7 @@ describe('sliceActions', () => {
   const account = (patch: Omit<Partial<DeskAccount>, 'roles'> & { readonly roles?: Partial<DeskAccount['roles']> } = {}): DeskAccount => ({
     address: BUYER,
     kybCleared: true,
+    claimable: 0n,
     balance: 0n,
     allowance: 0n,
     ...patch,
@@ -314,16 +321,43 @@ describe('sliceActions', () => {
     assert.equal(open(SliceState.Listed, ctx({ account: account({ address: SELLER }) })).withdraw, 'ok');
   });
 
-  it('lets the operator request consent once matched, and the seller withdraw at the cost of the bond', () => {
+  it('lets the operator request consent once matched, and the seller back out of the match at the cost of the bond', () => {
     const acts = sliceActions(slice({ state: SliceState.Matched, buyer: BUYER }), ctx({ account: account({ address: SELLER, roles: { operator: true } }) }));
     assert.deepEqual(
       acts.map((a) => [a.id, a.role, a.label, a.reason]),
       [
         ['requestConsent', 'operator', 'Request consent', undefined],
-        ['withdraw', 'seller', 'Withdraw (bond to buyer)', undefined],
+        ['withdrawAfterMatch', 'seller', 'Back out of the match (bond to buyer)', undefined],
         ['expire', 'anyone', 'Expire', 'Opens after the transfer deadline, 3 Jan 2027 11:00 UTC'],
       ],
     );
+  });
+
+  it('delists a listed slice with withdraw, and a matched one only with withdrawAfterMatch (review C9)', () => {
+    const listed = sliceActions(slice({ state: SliceState.Listed }), ctx({ account: account({ address: SELLER }) }));
+    assert.deepEqual(listed.filter((a) => a.role === 'seller').map((a) => [a.id, a.label]), [['withdraw', 'Delist']]);
+    const matched = sliceActions(slice({ state: SliceState.Matched, buyer: BUYER }), ctx({ account: account({ address: SELLER }) }));
+    assert.deepEqual(matched.filter((a) => a.role === 'seller').map((a) => a.id), ['withdrawAfterMatch']);
+    assert.deepEqual(calls(planWithdrawAfterMatch(P, 3n)), [[DESK, 'withdrawAfterMatch', [3n]]]);
+  });
+
+  it('blocks consent and matching once the authority recorded at listing changed, and opens expiry at once (review C11, C12)', () => {
+    const NEW = ADDR.fjord;
+    const rotated = ctx({ simulatedAuthority: true, sliceAuthority: AUTHORITY, consentAuthority: NEW });
+    assert.equal(authorityChanged(slice({ state: SliceState.ConsentRequested }), rotated), true);
+    assert.equal(authorityChanged(slice({ state: SliceState.ConsentRequested }), ctx({ sliceAuthority: AUTHORITY })), false, 'unchanged');
+    assert.equal(authorityChanged(slice({ state: SliceState.ConsentRequested }), ctx({ sliceAuthority: undefined, consentAuthority: NEW })), false, 'a desk without the record');
+    assert.equal(authorityChanged(slice({ state: SliceState.Printed }), rotated), false, 'not in flight');
+    const requested = open(SliceState.ConsentRequested, rotated);
+    assert.match(requested.consent ?? '', /^The consent authority changed since listing: this slice can no longer be consented: expire it for a full refund$/);
+    assert.equal(requested.expire, 'ok', 'expires at once');
+    const consented = open(SliceState.Consented, { ...rotated, executionDeadline: START + 14n * DAY });
+    assert.match(consented.execution ?? '', /execution can no longer be confirmed; fail it after its deadline/);
+    assert.match(consented.expire ?? '', /^Opens after the transfer deadline/, 'a consented slice fails its execution instead');
+    const listed = sliceActions(slice({ state: SliceState.Listed }), ctx({ ...rotated, account: account() }));
+    assert.match(listed.find((a) => a.id === 'match')?.reason ?? '', /no longer be consented, only expired with the bond back to the seller/);
+    const revoked = sliceActions(slice({ state: SliceState.Listed }), ctx({ sliceAuthority: AUTHORITY, sellerKybCleared: false, account: account() }));
+    assert.equal(revoked.find((a) => a.id === 'match')?.reason, "The seller's KYB was revoked: the slice cannot be matched");
   });
 
   it('leaves consent to the authority, or to any wallet when the local node signs for it (simulated)', () => {
@@ -440,7 +474,7 @@ describe('desk plans', () => {
         ['Clear KYB for 0x9965…A4dc', 'setKyb', [ADDR.brightwater, true]],
         ['Reject slice #3', 'reject', [3n, code]],
         ['Request consent for slice #3', 'requestConsent', [3n, DOCS]],
-        ['Withdraw slice #3', 'withdraw', [3n]],
+        ['Delist slice #3', 'withdraw', [3n]],
         ['Expire slice #3', 'expire', [3n]],
         ['Fail execution of slice #3', 'failExecution', [3n]],
         ['Settle slice #3', 'settle', [3n]],
@@ -599,7 +633,9 @@ describe('desk loaders', () => {
       ],
     );
     assert.deepEqual([d.listingBond, d.executionWindow, d.paused, d.now], [250_000_000n, 14n * DAY, false, head.timestamp]);
-    assert.deepEqual(d.account, { address: SELLER, roles: { attestor: false, kyb: false, operator: true }, kybCleared: true, balance: 5_000_000n, allowance: 7n });
+    assert.deepEqual(d.account, { address: SELLER, roles: { attestor: false, kyb: false, operator: true }, kybCleared: true, balance: 5_000_000n, allowance: 7n, claimable: 0n });
+    assert.deepEqual([d.total, d.read, d.hiddenIntake], [2, 2, 0]);
+    assert.equal(d.floorParams, undefined, 'a desk without floor parameters');
     const { client: anonymous, calls } = script(AUTHORITY);
     assert.equal((await loadDesk(anonymous, P)).account, undefined);
     assert.ok(!calls.includes('CommitmentDesk.hasRole'));
@@ -623,6 +659,57 @@ describe('desk loaders', () => {
     assert.equal(d.account, undefined);
     const { client: unset } = script(zeroAddress);
     assert.equal((await loadSliceDetail(unset, P, 1n, BUYER)).consentAuthority, null);
+  });
+
+  it('reads the newest page of slices, and shows intake rows of other sellers to desk staff only (review C14)', async () => {
+    const many = new Map([
+      [1n, rawSlice({ state: SliceState.Printed, buyer: BUYER })],
+      [2n, rawSlice({ state: SliceState.Intake })],
+      [3n, rawSlice({ state: SliceState.Intake, seller: BUYER })],
+      [4n, rawSlice({ state: SliceState.Listed })],
+    ]);
+    const paged = (roles: (role: unknown) => boolean) =>
+      scriptedClient({
+        head,
+        reads: {
+          CommitmentDesk: {
+            sliceCount: 4n,
+            listingBond: 250_000_000n,
+            executionWindow: 14n * DAY,
+            paused: false,
+            getSlice: ([id]: readonly unknown[]) => many.get(id as bigint),
+            hasRole: ([role]: readonly unknown[]) => roles(role),
+            kybCleared: true,
+            claimable: 1_500_000n,
+            stolenInventoryFloor: [4_000, 90n * DAY],
+            MAX_TRANSFER_WINDOW: 180n * DAY,
+          },
+          USDC: { balanceOf: 0n, allowance: 0n },
+        },
+      });
+    const first = await loadDesk(paged(() => false).client, P, undefined, BUYER, 3);
+    assert.deepEqual([first.total, first.read], [4, 3]);
+    // #2 is another seller's intake: hidden from a buyer; #3 is the buyer's own
+    assert.deepEqual(first.slices.map((s) => s.id), [4n, 3n]);
+    assert.equal(first.hiddenIntake, 1);
+    assert.equal(first.account?.claimable, 1_500_000n);
+    assert.deepEqual(first.floorParams, { bps: 4_000n, maxReferenceAge: 90n * DAY });
+    assert.equal(first.maxTransferWindow, 180n * DAY);
+    const staff = await loadDesk(paged((role) => role === Roles.ATTESTOR_ROLE).client, P, undefined, ADDR.ops, 50);
+    assert.deepEqual(staff.slices.map((s) => s.id), [4n, 3n, 2n, 1n]);
+    assert.equal(staff.hiddenIntake, 0);
+    assert.equal(seesIntake(undefined), false);
+  });
+
+  it('applies the stolen-inventory floor only to a fresh official value, at the governance share', () => {
+    const params = { bps: 4_000n, maxReferenceAge: 90n * DAY };
+    assert.deepEqual(floorOf(params, { value: 600_000n, ageSeconds: 10n * DAY }), { ...params, reference: 600_000n, why: 'applies' });
+    assert.deepEqual(floorOf(params, { value: 600_000n, ageSeconds: 91n * DAY }), { ...params, reference: 0n, why: 'stale' });
+    assert.deepEqual(floorOf(params, { value: 0n, ageSeconds: 0n }), { ...params, reference: 0n, why: 'no-value' });
+    assert.deepEqual(floorOf({ ...params, bps: 0n }, { value: 600_000n, ageSeconds: 0n }), { bps: 0n, maxReferenceAge: 90n * DAY, reference: 0n, why: 'off' });
+    assert.equal(floorText(floorOf(params, { value: 600_000n, ageSeconds: 0n })), 'Stolen-inventory floor: asks at least 40% of the official slice index value while it is at most 90 d old');
+    assert.match(floorText(floorOf(params, { value: 600_000n, ageSeconds: 91n * DAY })), /the value is older than that, so no floor applies$/);
+    assert.equal(stolenInventoryMinAsk(100_000_000_000n, 600_000n, 2_000n), 12_000_000_000n, 'a lower governance floor');
   });
 
   it('says when a slice does not exist', async () => {

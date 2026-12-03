@@ -92,7 +92,7 @@ export function SliceTable({
         block: snapshot.head.number,
         at: snapshot.now,
         n: [rows.length, `of ${snapshot.slices.length} slices`],
-        extra: ['ask posted until printed'],
+        extra: [...(snapshot.read < snapshot.total ? [`the newest ${snapshot.read} of ${snapshot.total} read`] : []), 'ask posted until printed'],
       })}
     />
   );

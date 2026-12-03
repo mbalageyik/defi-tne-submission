@@ -298,7 +298,11 @@ function sliceDetail(s: SliceRecord, over: Partial<SliceDetail> = {}): SliceDeta
     transitions: [],
     executionDeadline: 0n,
     consentAuthority: AUTHORITY,
+    sliceAuthority: s.state >= SliceState.Listed ? AUTHORITY : null,
+    sellerKybCleared: true,
     indexValue: 0n,
+    floor: { bps: 4_000n, maxReferenceAge: 90n * DAY, reference: 0n, why: 'no-value' },
+    maxTransferWindow: 180n * DAY,
     listingBond: 250_000_000n,
     executionWindow: 7n * DAY,
     paused: false,
@@ -311,6 +315,11 @@ const snapshot = (slices: readonly SliceRecord[], over: Partial<DeskSnapshot> = 
   head: HEAD,
   now: START + DAY,
   slices,
+  total: slices.length,
+  read: slices.length,
+  hiddenIntake: 0,
+  floorParams: { bps: 4_000n, maxReferenceAge: 90n * DAY },
+  maxTransferWindow: 180n * DAY,
   listingBond: 250_000_000n,
   executionWindow: 7n * DAY,
   paused: false,
@@ -319,6 +328,7 @@ const snapshot = (slices: readonly SliceRecord[], over: Partial<DeskSnapshot> = 
 });
 
 const deskAccount = (over: Partial<DeskAccount> = {}): DeskAccount => ({
+  claimable: 0n,
   address: ADDR.indie,
   roles: { attestor: false, kyb: false, operator: false },
   kybCleared: false,
@@ -463,8 +473,18 @@ describe('slice actions by role', () => {
   it('offers the buyer the match with its escrow, the seller the withdrawal and anyone the expiry on a listed slice', () => {
     const t = text(inApp(<SliceActions protocol={LOCAL} detail={sliceDetail(slice(3n))} symbol={SYM} account={undefined} />));
     assert.match(t, /Buyer Match Escrows \$60,000\.00 tUSDC \(ask \$60,000\.00 \+ buyer fee \$0\.00\); refunded in full if consent is refused, execution fails or the slice expires\. Approve and match Connect a wallet/);
-    assert.match(t, /Seller Withdraw Free before a match: the listing bond comes back\. Withdraw Connect a wallet/);
+    assert.match(t, /Seller Delist Delists before a match: the listing bond comes back\. If a buyer matches first, the delisting fails and nothing moves; you can then back out of the match instead\. Delist Connect a wallet/);
     assert.match(t, /Anyone Expire/);
+  });
+
+  it('lets the seller back out of a match, says when the authority changed since listing, and offers held payments to claim', () => {
+    const matched = text(inApp(<SliceActions protocol={LOCAL} detail={sliceDetail(slice(3n, { ...MATCHED, state: SliceState.Matched }))} symbol={SYM} account={undefined} />));
+    assert.match(matched, /Seller Back out of the match \(bond to buyer\) The buyer's escrow is refunded in full and the listing bond, \$250\.00 tUSDC, goes to the buyer as documented costs\./);
+    const rotated = sliceDetail(slice(3n, { ...MATCHED, state: SliceState.ConsentRequested }), { sliceAuthority: ADDR.ops });
+    const r = text(inApp(<SliceActions protocol={LOCAL} detail={rotated} symbol={SYM} account={undefined} />));
+    assert.match(r, /Anyone Expire The consent authority changed since listing, so the slice can expire now: full refund to the buyer, bond back to the seller\./);
+    const held = text(inApp(<SliceActions protocol={LOCAL} detail={sliceDetail(slice(3n, { state: SliceState.Printed }), { account: deskAccount({ claimable: 1_500_000n }) })} symbol={SYM} account={undefined} />));
+    assert.match(held, /You Payments held for you \$1\.50 tUSDC: a desk payment to this account that the settlement token refused, held so it never blocks the other side of a slice\. Claim it once the token lets this account receive again\. Claim \$1\.50/);
   });
 
   it('opens the attest and reject forms on intake and settlement once executed; a final state has none', () => {

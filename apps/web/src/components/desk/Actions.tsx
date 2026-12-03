@@ -8,7 +8,7 @@
 import { useState, type ReactNode } from 'react';
 import type { Hex, TypedDataDefinition } from 'viem';
 import { signTypedData } from 'wagmi/actions';
-import { SALE_MODE_LABELS, SliceState, type ConsentMessage } from '@tne/sdk';
+import { SALE_MODE_LABELS, type ConsentMessage } from '@tne/sdk';
 import { rpcUrlOf } from '../../lib/chains.js';
 import {
   authorityMode,
@@ -21,11 +21,13 @@ import {
   type TypedDataSigner,
 } from '../../lib/consent.js';
 import {
+  authorityChanged,
   consentDeadline,
   corridorView,
   deskOf,
   documentHash,
   planAttest,
+  planClaim,
   planClearKyb,
   planConfirmExecution,
   planExpire,
@@ -37,6 +39,7 @@ import {
   planRequestConsent,
   planSettleSlice,
   planSubmitConsent,
+  planWithdrawAfterMatch,
   planWithdrawSlice,
   reasonCode,
   SALE_MODES,
@@ -49,7 +52,7 @@ import {
 import { explainError } from '../../lib/errors.js';
 import { useSelectedChainId } from '../../lib/network.js';
 import { isSnapshotChain, SNAPSHOT_READ_ONLY } from '../../lib/snapshot.js';
-import { bpsText, moneyText, timeText } from '../../lib/format.js';
+import { bpsText, durationText, moneyText, timeText } from '../../lib/format.js';
 import { parseDecimalInput, parseIntegerInput } from '../../lib/input.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { wagmiConfig } from '../../lib/wagmi.js';
@@ -141,14 +144,14 @@ function ListForm({ protocol, detail, action, symbol, mode }: ActionProps) {
   const ask = parseDecimalInput(askText, 6);
   const days = parseIntegerInput(daysText);
   const transferBy = days.value !== undefined && days.value > 0n ? detail.now + days.value * 86_400n : undefined;
-  const view = corridorView(s, saleMode, ask.value ?? null, detail.indexValue);
+  const view = corridorView(s, saleMode, ask.value ?? null, detail.floor.reference, detail.floor.bps);
   const decision = planList(protocol, detail, { ask: ask.value, mode: saleMode, transferBy, symbol });
   const fees = sliceCash({ askPrice: ask.value ?? 0n, mode: saleMode });
   return (
     <Card
       action={action}
       mode={mode}
-      note={`Pulls the listing bond, ${moneyText(detail.listingBond)} ${symbol}, returned at settlement; withdrawing after a match pays it to the buyer.`}
+      note={`Pulls the listing bond, ${moneyText(detail.listingBond)} ${symbol}, returned at settlement or on a delisting; backing out after a match pays it to the buyer. Records the consent authority of now: only it can approve this slice.`}
     >
       <div className="row">
         <span className="field__label">Sale mode</span>
@@ -182,7 +185,13 @@ function ListForm({ protocol, detail, action, symbol, mode }: ActionProps) {
           onChange={setDaysText}
           unit="days"
           error={days.error}
-          hint={transferBy ? `${timeText(transferBy)}: consent and execution must land by then` : undefined}
+          hint={
+            transferBy
+              ? `${timeText(transferBy)}: consent and execution must land by then${detail.maxTransferWindow !== undefined ? ` (at most ${durationText(detail.maxTransferWindow)} out)` : ''}`
+              : detail.maxTransferWindow !== undefined
+                ? `at most ${durationText(detail.maxTransferWindow)} out`
+                : undefined
+          }
         />
       </div>
       {ask.value ? (
@@ -375,7 +384,12 @@ function SimpleAction({ protocol, detail, action, symbol, mode }: ActionProps) {
     case 'withdraw':
       plan = planWithdrawSlice(protocol, id);
       variant = 'danger';
-      note = s.state === SliceState.Matched ? `After a match the listing bond, ${moneyText(s.bond)} ${symbol}, goes to the buyer as documented costs; the buyer's escrow is refunded.` : 'Free before a match: the listing bond comes back.';
+      note = 'Delists before a match: the listing bond comes back. If a buyer matches first, the delisting fails and nothing moves; you can then back out of the match instead.';
+      break;
+    case 'withdrawAfterMatch':
+      plan = planWithdrawAfterMatch(protocol, id);
+      variant = 'danger';
+      note = `The buyer's escrow is refunded in full and the listing bond, ${moneyText(s.bond)} ${symbol}, goes to the buyer as documented costs.`;
       break;
     case 'settle': {
       const cash = sliceCash(s);
@@ -386,7 +400,9 @@ function SimpleAction({ protocol, detail, action, symbol, mode }: ActionProps) {
     case 'expire':
       plan = planExpire(protocol, id);
       variant = 'secondary';
-      note = `After transfer-by (${timeText(s.transferBy)}): full refund to the buyer, bond back to the seller.`;
+      note = authorityChanged(s, detail)
+        ? 'The consent authority changed since listing, so the slice can expire now: full refund to the buyer, bond back to the seller.'
+        : `After transfer-by (${timeText(s.transferBy)}): full refund to the buyer, bond back to the seller.`;
       break;
     case 'failExecution':
       plan = planFailExecution(protocol, id);
@@ -403,6 +419,26 @@ function SimpleAction({ protocol, detail, action, symbol, mode }: ActionProps) {
   );
 }
 
+/**
+ * Payments the settlement token refused to the connected account (a refund, bond, proceeds or fee to an
+ * address it blocks): the desk holds them, and only that account can claim them (review C10).
+ */
+export function HeldPayments({ protocol, amount, symbol }: { readonly protocol: DeployedProtocol; readonly amount: bigint; readonly symbol: string }) {
+  return (
+    <div className="ticket stack desk-action" aria-label="Payments held for you">
+      <div className="title-row">
+        <StatusChip tone="accent" variant="outline" label="You" />
+        <span className="desk-action__title">Payments held for you</span>
+      </div>
+      <p className="caption">
+        {moneyText(amount)} {symbol}: a desk payment to this account that the settlement token refused, held so it never blocks the
+        other side of a slice. Claim it once the token lets this account receive again.
+      </p>
+      <TxButton protocol={protocol} label={`Claim ${moneyText(amount)}`} plan={planClaim(protocol, amount, symbol)} />
+    </div>
+  );
+}
+
 export function SliceActions({ protocol, detail, symbol, account }: { readonly protocol: DeployedProtocol; readonly detail: SliceDetail; readonly symbol: string; readonly account: `0x${string}` | undefined }) {
   const mode = authorityMode(protocol.chainId, detail.consentAuthority, account);
   const actions = sliceActions(detail.slice, {
@@ -412,12 +448,21 @@ export function SliceActions({ protocol, detail, symbol, account }: { readonly p
     executionDeadline: detail.executionDeadline,
     paused: detail.paused,
     simulatedAuthority: mode.kind === 'simulated',
+    sliceAuthority: detail.sliceAuthority,
+    sellerKybCleared: detail.sellerKybCleared,
   });
+  const held = detail.account?.claimable ?? 0n;
   if (actions.length === 0) {
-    return <Empty label="No actions open">This slice is in a final state; its history stays on chain.</Empty>;
+    return (
+      <div className="stack">
+        {held > 0n ? <HeldPayments protocol={protocol} amount={held} symbol={symbol} /> : null}
+        <Empty label="No actions open">This slice is in a final state; its history stays on chain.</Empty>
+      </div>
+    );
   }
   return (
     <div className="desk-actions">
+      {held > 0n ? <HeldPayments protocol={protocol} amount={held} symbol={symbol} /> : null}
       {actions.map((action) => {
         const props: ActionProps = { protocol, detail, action, symbol, mode };
         switch (action.id) {
