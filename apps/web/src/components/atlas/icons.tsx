@@ -30,6 +30,24 @@ export function ExternalMark({ className, size = '1em' }: MarkProps) {
   );
 }
 
+/** A chevron for disclosures and selects: down when closed; rotate it (`rotate-180`) when open. */
+export function Chevron({ className, size = '1em' }: MarkProps) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" focusable="false" className={cx('inline-block shrink-0', className)} fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 6l4 4 4-4" />
+    </svg>
+  );
+}
+
+/** The three-bar mark of a menu button (icon-only below 768 px; the button carries the name "Menu"). */
+export function MenuBars({ className, size = '1em', open = false }: MarkProps & { readonly open?: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" focusable="false" className={cx('inline-block shrink-0', className)} fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round">
+      {open ? <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /> : <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />}
+    </svg>
+  );
+}
+
 export type TriDirection = 'up' | 'down' | 'flat';
 
 /** The triangle of a change: up, down, or a short bar when the change rounds to zero. */
