@@ -346,12 +346,14 @@ are marked done. None is a high or critical finding.
   (`lib/activity.ts`, `lib/activityRunner.ts`) tops collateral up for the default exposure of the fills it plans,
   keeps prices above 70% of the exchange's reference price and inside the drift band, and skips a key without a
   reference price; the seed's simulated attestor no longer uses the last print (S1).
-- **Web app and SDK**: a Request exit step and the exit window on the Assurance page (until then withdraw shows 0
-  available; C3, C18); the desk's "Withdraw (bond to buyer)" must call `withdrawAfterMatch` (C9); show
-  `claimable(account)` with a Claim action (C10); apply the C12 checks and the 180-day `transferBy` cap in the match
-  planner and listing form; read the floor parameters for the stolen-inventory minimum ask (C13); read slices and
-  active orders in pages (C8, C14); include the exposure term where the ticket and the SDK compute required
-  collateral (C1, C5); sign version 2 API keys bound to the chain and gateway, and offer revocation (S8).
+- **Web app and SDK**: still open: the SDK's `collateralRequired` (`packages/sdk/src/dgt.ts`) has no exposure
+  term (C1, C5); the web app adds it in `apps/web/src/lib/collateral.ts`. Done in the web app: a Request exit step
+  and the exit window on the Assurance page (C3, C18, C21); the desk's "Back out of the match (bond to buyer)" calls
+  `withdrawAfterMatch` (C9); `claimable(account)` with a Claim action (C10); the C12 checks and the 180-day
+  `transferBy` cap in the match planner and listing form; the stolen-inventory minimum ask from the desk's floor
+  parameters (C13); slices and active orders read in pages (C8, C14); the exposure term where the ticket and the
+  Provide page compute required collateral (C1, C5); version 2 API keys bound to the chain and gateway, with
+  revocation (S8).
 - **Services and scripts**: page active orders in `services/node/src/chain.ts` and `scripts/lib/providers.ts`
   (C8). Done: the Fuji keeper co-signs a report only when its spot follows the S1 rule: an index spot must be one
   of the key's 48 newest published values, a VWAP spot the seller's position VWAP (whether the key had an index
