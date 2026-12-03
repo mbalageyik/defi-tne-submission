@@ -850,6 +850,11 @@ contract ComputePriceIndexTest is Fixtures {
 
     /// @notice Random prints, publications, labels and releases: after every step each published point equals
     ///         its first observed form, except a point released in that very step (value, flags, publishedAt).
+    /// @dev A sequence the fuzzer found that releases a hold in the second it was published.
+    function test_publishedPointsAreImmutable_releaseInThePublicationSecond() public {
+        testFuzz_publishedPointsAreImmutable(3056);
+    }
+
     function testFuzz_publishedPointsAreImmutable(uint256 seed) public {
         bytes32[2] memory ks = [key, key2];
         uint64[2] memory checkedUpTo; // exclusive end of the periods already recorded in _seen
@@ -872,7 +877,10 @@ contract ComputePriceIndexTest is Fixtures {
                 ComputePriceIndex.KeyInfo memory info = index.keyInfo(ks[k]);
                 if (info.publishedCount != 0) {
                     uint64 p = info.firstPeriod + uint64((r >> 16) % info.publishedCount);
-                    if (index.pointAt(ks[k], p).flags & IndexFlags.OUTLIER_HOLD != 0) {
+                    IndexPoint memory held = index.pointAt(ks[k], p);
+                    if (held.flags & IndexFlags.OUTLIER_HOLD != 0) {
+                        // a release in the second of publication reverts ReleaseTooSoon (security review C19)
+                        if (block.timestamp <= held.publishedAt) vm.warp(uint256(held.publishedAt) + 1);
                         vm.prank(admin);
                         index.releaseHold(ks[k], p);
                         (released, releasedPeriod) = (true, p);
