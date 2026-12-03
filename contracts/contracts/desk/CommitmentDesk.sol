@@ -23,7 +23,7 @@ import {Roles} from "../libraries/Roles.sol";
 ///         consent authority signs the consent and then the execution confirmation (EIP-712); settlement pays
 ///         the seller, sends the fees to the treasury, moves the title NFT to the buyer and records a print to
 ///         the ComputePriceIndex. Every exit refunds the buyer in full and charges no fee; the listing bond
-///         returns to the seller except when the seller withdraws after a match (then it pays the buyer's
+///         goes back to the seller except when the seller withdraws after a match (then it pays the buyer's
 ///         documented costs).
 ///
 ///         Lifecycle (ICommitmentDesk): Intake → Attested → KybCleared → ConsentPrecheck → Listed → Matched →
@@ -559,7 +559,7 @@ contract CommitmentDesk is ICommitmentDesk, ERC721, EIP712, AccessControl, Pausa
         emit SliceTransition(sliceId, from, to, msg.sender, note);
     }
 
-    /// @dev Returns everything the slice holds: the escrow to the buyer, the bond to `bondRecipient`.
+    /// @dev Releases everything the slice holds: the escrow to the buyer, the bond to `bondRecipient`.
     function _release(uint256 sliceId, Slice storage s, address bondRecipient) private {
         uint128 escrow = s.escrowed;
         uint128 bond = s.bond;

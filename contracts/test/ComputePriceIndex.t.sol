@@ -375,7 +375,7 @@ contract ComputePriceIndexTest is Fixtures {
         assertEq(uint256(vwap), expectedVwap, "vwap");
         assertEq(uint256(flags), expected, "flags");
 
-        // publishing yields the same numbers
+        // publishing gives the same numbers
         if (count == 0) _label(key, "DGT.G2.EUW.D2"); // make the key known
         vm.warp(T0 + INDEX_PERIOD);
         IndexPoint memory p = index.publish(key, p0);

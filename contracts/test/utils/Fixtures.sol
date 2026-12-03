@@ -341,7 +341,7 @@ abstract contract Fixtures is Test {
     // ── Index ───────────────────────────────────────────────────────────────────────────
 
     /// @notice What the keeper does for one key: publishes every ended, unpublished period in sequence.
-    ///         Returns the number of points published (0 for an unknown key).
+    ///         `count` is the number of points published (0 for an unknown key).
     function _publishPending(bytes32 key) internal virtual returns (uint256 count) {
         ComputePriceIndex.KeyInfo memory info = index.keyInfo(key);
         if (!info.known) return 0;
