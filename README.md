@@ -2,6 +2,8 @@
 
 # Exchange of AI — the market for AI compute, settled on Avalanche
 
+> **Continuing this work?** Start with [docs/HANDOFF.md](docs/HANDOFF.md): the project's state, the founder's remaining steps and the engineering work left, in priority order.
+
 **Exchange of AI matches, Avalanche settles.** A non-custodial market where anyone — a person with a GPU or
 a Mac, or a data center — sells standardized, graded AI inference throughput for USDC; delivery is measured
 and settled by contract; every trade becomes a print in an on-chain reference price for compute.
