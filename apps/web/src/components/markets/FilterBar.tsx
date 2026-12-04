@@ -26,6 +26,10 @@ export interface FilterBarProps {
 
 const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
+/** A control and its label: the label above it on phones and tablets, beside it from 1024 px (one 40 px row). */
+const GROUP = 'min-w-0 lg:flex lg:items-center lg:gap-3';
+const LABEL = cx(FIELD_LABEL, 'lg:mb-0');
+
 /** Segment items reach 44 px on phones and touch screens (DESIGN §6.9). */
 const ITEM = cx(SEGMENT_ITEM, 'max-md:min-h-11 pointer-coarse:min-h-11');
 
@@ -41,9 +45,9 @@ export function FilterBar({ keys, keyValue, onKey, window, onWindow, openOnly, o
     return () => ro.disconnect();
   }, [onHeight]);
   return (
-    <div ref={ref} className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-3 border-b border-rule bg-paper py-3 lg:sticky lg:top-(--a-header) lg:z-10">
-      <div className="min-w-0">
-        <label htmlFor="markets-key" className={FIELD_LABEL}>
+    <div ref={ref} className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-3 border-b border-rule bg-paper py-3 lg:sticky lg:top-(--a-header) lg:z-10 lg:items-center lg:gap-x-8 lg:py-2.5">
+      <div className={GROUP}>
+        <label htmlFor="markets-key" className={LABEL}>
           Key
         </label>
         <select id="markets-key" className={cx(FIELD, 'w-auto min-w-48 pr-8 font-mono')} value={keyValue} onChange={(e) => onKey(e.target.value)}>
@@ -55,8 +59,8 @@ export function FilterBar({ keys, keyValue, onKey, window, onWindow, openOnly, o
           ))}
         </select>
       </div>
-      <div className="min-w-0">
-        <p className={FIELD_LABEL} aria-hidden="true">
+      <div className={GROUP}>
+        <p className={LABEL} aria-hidden="true">
           Window
         </p>
         <div role="group" aria-label="Window" className={SEGMENT}>
@@ -70,8 +74,8 @@ export function FilterBar({ keys, keyValue, onKey, window, onWindow, openOnly, o
           ))}
         </div>
       </div>
-      <div className="min-w-0">
-        <p className={FIELD_LABEL} aria-hidden="true">
+      <div className={GROUP}>
+        <p className={LABEL} aria-hidden="true">
           Series
         </p>
         <div role="group" aria-label="Which series" className={SEGMENT}>
@@ -83,7 +87,7 @@ export function FilterBar({ keys, keyValue, onKey, window, onWindow, openOnly, o
           </button>
         </div>
       </div>
-      {count ? <p className="min-w-0 self-end pb-2 text-caption text-fg-3 sm:ml-auto">{count}</p> : null}
+      {count ? <p className="min-w-0 self-end pb-2 text-caption text-fg-3 sm:ml-auto lg:self-center lg:pb-0">{count}</p> : null}
     </div>
   );
 }

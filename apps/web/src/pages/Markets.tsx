@@ -30,7 +30,7 @@ export function MarketsPage() {
   return (
     <Page>
       {/* one block: the page head, then the timetable right under it, so its first rows make the first
-          screen (a trading screen is dense, DESIGN §1.4); the terms follow the table */}
+          screen (a trading screen is as dense as a terminal); the terms follow the table */}
       <div className="min-w-0">
         <PageHeader
           kicker="Markets"
@@ -44,7 +44,7 @@ export function MarketsPage() {
             ) : undefined
           }
         />
-        <div className="mt-8 min-w-0">
+        <div className="mt-6 min-w-0">
           <ProtocolGate inline>
             <SeriesTimetable />
           </ProtocolGate>
@@ -122,7 +122,7 @@ function SeriesTimetable() {
         title={head.title}
         dek={captionText(head.dek)}
         aside={m ? captionText(provenanceText({ chainId: protocol.chainId, block: m.head.number, at: m.now })) : undefined}
-        className="mb-4"
+        className="mb-3"
       />
       <FilterBar
         keys={keys}

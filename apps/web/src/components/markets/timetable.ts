@@ -30,6 +30,12 @@ export function startText(start: bigint, now: bigint): string {
 
 const RANK: Readonly<Record<GroupKind, number>> = { delivering: 0, starts: 1, settling: 2, finalized: 3, closed: 4 };
 
+/** A start's countdown: "in 55 min", or "starting now" within the minute (never a bare "now"). */
+export const startsIn = (start: bigint, now: bigint): string => {
+  const rel = relativeText(start, now);
+  return rel === 'now' ? 'starting now' : rel;
+};
+
 /** The timetable sheet's title and dek: what is open now, in numbers, and when the next delivery starts. */
 export interface TimetableHead {
   readonly title: string;
@@ -56,7 +62,7 @@ export function timetableHead(rows: readonly SeriesRow[] | undefined, now: bigin
   const parts = [
     ...(delivering > 0 ? [`${delivering} delivering now`] : []),
     ...(settling > 0 ? [`${settling} settling`] : []),
-    ...(next !== undefined ? [`next delivery at ${startText(next, now)}, ${relativeText(next, now)}`] : []),
+    ...(next !== undefined ? [`next delivery at ${startText(next, now)}, ${startsIn(next, now)}`] : []),
   ];
   if (parts.length === 0) return { title: `${open} series open`, dek: GROUPING };
   const line = parts.join(`${NBSP}· `);
@@ -98,7 +104,7 @@ export function timetableGroups(rows: readonly SeriesRow[], now: bigint): Timeta
         case 'delivering':
           return { key, kind: g.kind, label: 'Delivering now', rows: g.rows };
         case 'starts':
-          return { key, kind: g.kind, label: `Starts ${startText(g.start, now)}`, note: relativeText(g.start, now), rows: g.rows };
+          return { key, kind: g.kind, label: `Starts ${startText(g.start, now)}`, note: startsIn(g.start, now), rows: g.rows };
         case 'settling':
           return { key, kind: g.kind, label: 'Settling', note: 'delivery over: reports and settlement', rows: g.rows };
         case 'finalized':

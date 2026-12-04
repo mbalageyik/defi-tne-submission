@@ -143,8 +143,9 @@ function Paid({ detail, symbol, names, chainId }: { readonly detail: SeriesDetai
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <p className="text-ui text-fg-2">
-        {waiting.length > 0 ? `${settled.length} of ${positions.length} sellers settled so far. ` : ''}
-        {`${settled.length === 1 ? 'Its' : 'Their'} ${lotsText(lots)} were sold for ${moneyText(sum((o) => o.notional))}, paid into escrow; settlement paid the ${settled.length === 1 ? 'seller' : 'sellers'} `}
+        {waiting.length > 0
+          ? `${settled.length} of ${positions.length} sellers settled so far: ${settled.length === 1 ? 'its' : 'their'} ${lotsText(lots)} sold for ${moneyText(sum((o) => o.notional))}, paid into escrow. Settlement paid ${settled.length === 1 ? 'it' : 'them'} `
+          : `${lotsText(lots)} sold for ${moneyText(sum((o) => o.notional))}, paid into escrow. Settlement paid the ${settled.length === 1 ? 'seller' : 'sellers'} `}
         <span className="font-semibold text-fg">{moneyText(sum((o) => o.payout))}</span>
         {` after the ${bpsText(detail.params.primarySellerFeeBps)} seller fee and put `}
         <span className={sum((o) => o.toHolders) > 0n ? 'font-semibold text-caution' : 'font-semibold text-fg'}>{moneyText(sum((o) => o.toHolders))}</span>

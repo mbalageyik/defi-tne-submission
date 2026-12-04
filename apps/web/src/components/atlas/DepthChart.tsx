@@ -183,25 +183,27 @@ export function depthLayout({ bids, asks, mid, width, height, priceText, measure
   }
 
   // price ticks: centred on their price, anchored inwards where a centred label would cross the edge;
-  // a tick under the mid plate, or too close to another, is dropped
-  const pt = niceTicks(lo, hi, Math.max(2, Math.floor(width / 110)));
-  const candidates = pt.map((p) => {
-    const t = priceText(p);
-    const w = measure(t, TICK_STYLE);
-    const at = x(p);
-    const anchor: Anchor = at - w / 2 < 0 ? 'start' : at + w / 2 > width ? 'end' : 'middle';
-    return { p, t, at, w, anchor };
-  });
+  // a tick under the mid plate, or too close to another, is dropped. Coarse steps first, finer ones when
+  // the mid plate hides most of a coarse set, so the axis always carries prices beside the mid.
   const blocked = midText ? [[midText.box.x, midText.box.x + midText.box.w] as const] : [];
-  const keep = thinLabels(
-    candidates.map((c) => ({ at: c.at, width: c.w, anchor: c.anchor })),
-    12,
-    blocked,
-  );
-  for (const i of keep) {
-    const c = candidates[i]!;
-    texts.push(bare('price', c.t, c.at, priceY, c.anchor));
+  let kept: { p: number; t: string; at: number; w: number; anchor: Anchor }[] = [];
+  for (const count of [Math.max(3, Math.floor(width / 90)), 5, 8]) {
+    const candidates = niceTicks(lo, hi, count).map((p) => {
+      const t = priceText(p);
+      const w = measure(t, TICK_STYLE);
+      const at = x(p);
+      const anchor: Anchor = at - w / 2 < 0 ? 'start' : at + w / 2 > width ? 'end' : 'middle';
+      return { p, t, at, w, anchor };
+    });
+    const keep = thinLabels(
+      candidates.map((c) => ({ at: c.at, width: c.w, anchor: c.anchor })),
+      12,
+      blocked,
+    ).map((i) => candidates[i]!);
+    if (keep.length > kept.length) kept = keep;
+    if (kept.length >= 2) break;
   }
+  for (const c of kept) texts.push(bare('price', c.t, c.at, priceY, c.anchor));
   if (midText) texts.push(midText);
 
   // the spread: a dimension line between the best prices; its label on the line when it fits between the
