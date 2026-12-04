@@ -11,8 +11,10 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAccount } from 'wagmi';
+import { isLocalChain } from '@tne/sdk';
 import { useSelectedChainId } from '../lib/network.js';
 import { useProtocol } from '../lib/protocol.js';
+import { useKeeperService } from '../lib/services.js';
 import { isSnapshotChain } from '../lib/snapshot.js';
 import { useDisclosure } from '../lib/useDisclosure.js';
 import { AccountControl } from './AccountControl.js';
@@ -20,7 +22,6 @@ import { buttonClass, cx } from './atlas/classes.js';
 import { MenuBars } from './atlas/icons.js';
 import { useMediaQuery, useMinWidth } from './atlas/useMediaQuery.js';
 import { Footer } from './Footer.js';
-import { FastForward } from './HeaderActions.js';
 import { Logo } from './Logo.js';
 import { NetworkSelector } from './NetworkSelector.js';
 import { NetworkStatus } from './NetworkStatus.js';
@@ -43,6 +44,19 @@ export const NAV: readonly { readonly to: string; readonly label: string }[] = [
 
 /** The faucet and the transaction runner it brings load once a wallet is connected. */
 const FaucetButton = lazy(async () => ({ default: (await import('./Faucet.js')).FaucetButton }));
+
+/** Fast-forward and the devtools it brings (keeper time travel) load on the local devnet only, once its keeper answers. */
+const FastForwardGroup = lazy(async () => ({ default: (await import('./HeaderActions.js')).FastForward }));
+
+function FastForward({ chainId }: { readonly chainId: number }) {
+  const keeper = useKeeperService(chainId);
+  if (!isLocalChain(chainId) || keeper.state !== 'up') return null;
+  return (
+    <Suspense fallback={null}>
+      <FastForwardGroup chainId={chainId} />
+    </Suspense>
+  );
+}
 
 function Faucet() {
   const protocol = useProtocol();
@@ -232,7 +246,8 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
             </NavLink>
             <HeaderNav />
             <div className="ml-auto flex min-w-0 items-center gap-2">
-              {isSnapshotChain(chainId) ? <ViewAsControl /> : <AccountControl />}
+              {/* One popover at a time: the account (or View as) menu closes the phone menu as it opens. */}
+              {isSnapshotChain(chainId) ? <ViewAsControl onOpen={close} /> : <AccountControl onOpen={close} />}
               <button
                 ref={menuButton}
                 type="button"
@@ -253,7 +268,8 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
         </div>
       </header>
       <div className="hidden border-b border-rule md:block">
-        <div className={cx(PAGE_COLUMN, 'flex min-h-9 flex-wrap items-center gap-x-6 gap-y-1 py-1')}>
+        {/* 40 px: the 32 px controls and 4 px above and below, so a focus ring never slips under the sticky header */}
+        <div className={cx(PAGE_COLUMN, 'flex min-h-8 flex-wrap items-center gap-x-6 gap-y-1 py-1')}>
           {tablet ? <ChainTools chainId={chainId} /> : null}
         </div>
       </div>

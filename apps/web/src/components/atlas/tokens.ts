@@ -9,6 +9,8 @@
  * so a chart module can import it without pulling anything else in.
  */
 
+import { MINUS } from './basics.js';
+
 // ── Palette: fixed values ──────────────────────────────────────────────────────────────────────────
 
 export const PALETTE = {
@@ -217,15 +219,11 @@ export const CHART_TEXT = {
   ascent: 0.96,
 } as const;
 
-/** Tailwind's breakpoints (min-width, px) as atlas.css sets them. */
-export const BREAKPOINTS = { sm: 640, md: 768, lg: 1024, xl: 1280, '2xl': 1440 } as const;
-export type Breakpoint = keyof typeof BREAKPOINTS;
+// The breakpoints, `minWidth`, MINUS and NBSP live in basics.ts (the shell reads them at first paint).
+export { BREAKPOINTS, MINUS, minWidth, NBSP, type Breakpoint } from './basics.js';
 
 /** The widths every page is designed and checked at (docs/DESIGN.md §2.4). */
 export const REFERENCE_WIDTHS = { phone: 390, tablet: 768, laptop: 1024, desktop: 1440 } as const;
-
-/** `(min-width: 1024px)` for matchMedia. */
-export const minWidth = (bp: Breakpoint): string => `(min-width: ${BREAKPOINTS[bp]}px)`;
 
 /** Page column: max content width, the side gutter at each width and the sticky header's height (px). */
 export const LAYOUT = {
@@ -258,18 +256,6 @@ export function prefersReducedMotion(): boolean {
 }
 
 // ── Colour semantics (docs/DESIGN.md §2.2) ─────────────────────────────────────────────────────────
-
-/**
- * U+2212 MINUS SIGN, for negative figures (the hyphen is shorter and reads as a dash). Source files
- * write it as `MINUS` or the escape, never pasted (docs/DESIGN.md §2.3; test/copy.test.ts).
- */
-export const MINUS = '\u2212';
-
-/**
- * U+00A0 NO-BREAK SPACE: glues a separator or a unit to the word before it ("Sheet 2{NBSP}· Market").
- * Invisible in source, so always written as `NBSP` or the escape, never pasted.
- */
-export const NBSP = '\u00a0';
 
 export type DeltaTone = 'up' | 'down' | 'flat';
 

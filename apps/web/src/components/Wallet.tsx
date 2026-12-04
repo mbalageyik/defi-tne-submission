@@ -32,13 +32,19 @@ interface ConnectorLike {
 }
 
 /**
+ * A wallet connector's name as the app says it: an announced wallet (EIP-6963) by its own name ("Core",
+ * "MetaMask"), the plain injected provider as "Browser wallet" (wagmi calls it "Injected").
+ */
+export const walletName = (c: Pick<ConnectorLike, 'id' | 'name'>): string => (c.id === 'injected' ? 'Browser wallet' : c.name);
+
+/**
  * The browser wallets to offer: those that announce themselves (EIP-6963: Core, MetaMask, …) by name,
  * else the plain injected provider as "Browser wallet" when the page has one, else none.
  */
 export function browserWallets<C extends ConnectorLike>(connectors: readonly C[], isDemo: (c: C) => boolean, hasInjected: boolean): { readonly connector: C; readonly label: string }[] {
   const browser = connectors.filter((c) => !isDemo(c));
   const announced = browser.filter((c) => c.id !== 'injected');
-  if (announced.length > 0) return announced.map((c) => ({ connector: c, label: c.name }));
+  if (announced.length > 0) return announced.map((c) => ({ connector: c, label: walletName(c) }));
   return hasInjected ? browser.map((c) => ({ connector: c, label: 'Browser wallet' })) : [];
 }
 
@@ -61,7 +67,7 @@ export function useBrowserWallets() {
       return true;
     } catch (error) {
       const why = explainError(error);
-      toasts.push({ kind: 'error', title: `Could not connect ${c.name}: ${why.title}`, detail: why.detail });
+      toasts.push({ kind: 'error', title: `Could not connect ${walletName(c)}: ${why.title}`, detail: why.detail });
       return false;
     }
   };
@@ -102,15 +108,28 @@ export function WalletButtons({ onConnected }: { readonly onConnected?: () => vo
   );
 }
 
-/** Asks the browser wallet to add `chain` (wallet_addEthereumChain); says why when it cannot. */
-export function AddNetworkButton({ chain, className = buttonClass('secondary', 'sm'), role }: { readonly chain: Chain; readonly className?: string; readonly role?: string }) {
+/**
+ * Asks the browser wallet to add `chain` (wallet_addEthereumChain); says why when it cannot. In a menu it
+ * takes the item's `role` and `tabIndex={-1}` (the arrow keys move between the items).
+ */
+export function AddNetworkButton({
+  chain,
+  className = buttonClass('secondary', 'sm'),
+  role,
+  tabIndex,
+}: {
+  readonly chain: Chain;
+  readonly className?: string;
+  readonly role?: string;
+  readonly tabIndex?: number | undefined;
+}) {
   const toasts = useToasts();
   const [busy, setBusy] = useState(false);
   const wallet = injectedWallet();
   if (!wallet) {
     return (
       <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-        <button type="button" className={className} role={role} disabled>
+        <button type="button" className={className} role={role} tabIndex={tabIndex} disabled>
           Add {chain.name} to wallet
         </button>
         <span className="text-caption text-fg-3">No browser wallet found</span>
@@ -122,6 +141,7 @@ export function AddNetworkButton({ chain, className = buttonClass('secondary', '
       type="button"
       className={className}
       role={role}
+      tabIndex={tabIndex}
       disabled={busy}
       onClick={() => {
         setBusy(true);

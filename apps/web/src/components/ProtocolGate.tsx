@@ -14,6 +14,15 @@ import { buttonClass, cx } from './atlas/classes.js';
 import { PAGE_COLUMN } from './Page.js';
 import { Command, Notice } from './States.js';
 
+/**
+ * A network named with its chain id for a notice's title: "Avalanche Fuji (43113)"; a name that already
+ * ends in brackets takes the id after a dot, "T&E Compute L1 (local) · chain 202612", never two pairs of
+ * brackets (exported for tests).
+ */
+export function networkWithId(name: string, chainId: number): string {
+  return name.trimEnd().endsWith(')') ? `${name} · chain ${chainId}` : `${name} (${chainId})`;
+}
+
 /** `inline`: the notice renders in place (inside a page) instead of as the whole page. */
 export function ProtocolGate({ children, inline = false }: { readonly children: ReactNode; readonly inline?: boolean }) {
   const protocol = useProtocol();
@@ -49,7 +58,7 @@ function NotDeployed({ protocol, inline }: { readonly protocol: MissingProtocol;
     <Frame inline={inline}>
       <Notice
         kicker="Network"
-        title={`Not deployed on ${network.name} (${network.id})`}
+        title={`Not deployed on ${networkWithId(network.name, network.id)}`}
         level={inline ? 2 : 1}
         actions={<SwitchButtons protocol={protocol} />}
       >
@@ -76,7 +85,7 @@ function Live({ protocol, inline, children }: { readonly protocol: DeployedProto
   const state = live.data;
   if (state && state.state !== 'ok') {
     const url = rpcUrlOf(protocol.chainId) ?? 'the RPC';
-    const name = `${protocol.network.name} (${protocol.chainId})`;
+    const name = networkWithId(protocol.network.name, protocol.chainId);
     let title: string;
     let body: ReactNode;
     if (state.state === 'down') {

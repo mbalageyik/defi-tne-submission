@@ -2,10 +2,11 @@
  * Status as a dot and a word (docs/DESIGN.md §3.2, §2.2): the chips of lib/chips.ts drawn as StatusDots.
  * Tone: accent and ok are an ink dot, critical the down dot (failure: the word in the down colour),
  * neutral and ghost a muted dot; the shortfall-type index flags (Low n, Few pairs, the concentrations,
- * Outlier and Drift hold) are caution, drawn as the diamond. Dashed (provisional, waiting) and ghost
- * draw the dot hollow. The label stays in sentence case; the description is the title.
+ * Outlier and Drift hold) and the providers at risk (Deranked, Suspended: §3.3, as the map draws them)
+ * are caution, drawn as the diamond. Dashed (provisional, waiting) and ghost draw the dot hollow. The
+ * label stays in sentence case; the description is the title.
  */
-import { INDEX_FLAG_INFO, type IndexFlagName } from '@tne/sdk';
+import { INDEX_FLAG_INFO, PROVIDER_STATUS_LABELS, ProviderStatus, type IndexFlagName } from '@tne/sdk';
 import { DRIFT_HOLD_CHIP, type Chip, type ChipTone, type ChipVariant } from '../lib/chips.js';
 import { cx } from './atlas/classes.js';
 import { StatusDot, type StatusTone } from './atlas/StatusDot.js';
@@ -21,8 +22,17 @@ export interface StatusChipProps {
 
 const SHORTFALL_FLAGS: ReadonlySet<IndexFlagName> = new Set<IndexFlagName>(['LOW_N', 'LOW_PAIRS', 'PAIR_CONCENTRATION', 'CONTRIBUTOR_CONCENTRATION', 'BUYER_CONCENTRATION', 'OUTLIER_HOLD']);
 
-/** Labels of the index flags that say a period fell short (caution), and the drift hold. */
-export const CAUTION_LABELS: ReadonlySet<string> = new Set([...INDEX_FLAG_INFO.filter((f) => SHORTFALL_FLAGS.has(f.name)).map((f) => f.label), DRIFT_HOLD_CHIP.label]);
+/**
+ * Labels drawn as caution: the index flags that say a period fell short, the drift hold, and the provider
+ * statuses at risk (deranked: it still sells, a grade lower; suspended: no new selling, open positions
+ * still settle).
+ */
+export const CAUTION_LABELS: ReadonlySet<string> = new Set([
+  ...INDEX_FLAG_INFO.filter((f) => SHORTFALL_FLAGS.has(f.name)).map((f) => f.label),
+  DRIFT_HOLD_CHIP.label,
+  PROVIDER_STATUS_LABELS[ProviderStatus.Deranked],
+  PROVIDER_STATUS_LABELS[ProviderStatus.Suspended],
+]);
 
 const TONE: Readonly<Record<ChipTone, StatusTone>> = { accent: 'ink', ok: 'ink', critical: 'down', neutral: 'muted', ghost: 'muted' };
 

@@ -110,6 +110,20 @@ describe('keyboard scrolling', () => {
     syncScrollFocus(fits.el);
     assert.equal(fits.attrs.has('tabindex'), false);
   });
+
+  it('names a focusable scroll container as a region only while it is focusable', () => {
+    const wide = fake(900, 390);
+    syncScrollFocus(wide.el, 'Holdings');
+    assert.deepEqual(Object.fromEntries(wide.attrs), { tabindex: '0', role: 'region', 'aria-label': 'Holdings' });
+    wide.el.scrollWidth = 390;
+    syncScrollFocus(wide.el, 'Holdings');
+    assert.equal(wide.attrs.size, 0, 'no tab stop and no landmark once the content fits');
+    // Without a label a container keeps whatever role it has.
+    const bare = fake(900, 390);
+    bare.attrs.set('role', 'log');
+    syncScrollFocus(bare.el);
+    assert.equal(bare.attrs.get('role'), 'log');
+  });
 });
 
 describe('order book takes', () => {

@@ -6,6 +6,7 @@
  * demo-activity disclosures. No world clocks, no giant wordmark.
  */
 import { NavLink } from 'react-router-dom';
+import type { Deployment } from '@tne/sdk';
 import { networkInfo } from '../lib/chains.js';
 import { activityDisclosure } from '../lib/disclosure.js';
 import { MODE_TEXT } from '../lib/networkInfo.js';
@@ -14,6 +15,7 @@ import { appDeployments, isSnapshotChain } from '../lib/snapshot.js';
 import { cx } from './atlas/classes.js';
 import { Provenance } from './atlas/Figure.js';
 import { Logo } from './Logo.js';
+import { hasMarket } from './NetworkSelector.js';
 import { NetworkStatus } from './NetworkStatus.js';
 import { PAGE_COLUMN } from './Page.js';
 
@@ -43,6 +45,14 @@ export const FOOTER_COLUMNS: readonly { readonly title: string; readonly links: 
   },
 ];
 
+/**
+ * The demo-activity disclosure for the footer: only on a network where the market runs (a network
+ * without its contracts has no trades to disclose), from lib/disclosure.ts (exported for tests).
+ */
+export function footerActivityText(chainId: number, deployments: readonly Deployment[] = appDeployments()): string | null {
+  return hasMarket(chainId, deployments) ? activityDisclosure(chainId) : null;
+}
+
 /** The test-network sentence for the selected network (exported for tests). */
 export function testNetworkText(chainId: number): string {
   const info = networkInfo(chainId);
@@ -55,7 +65,7 @@ export function testNetworkText(chainId: number): string {
 export function Footer() {
   const chainId = useSelectedChainId();
   const deployment = appDeployments().find((d) => d.chainId === chainId);
-  const activity = activityDisclosure(chainId);
+  const activity = footerActivityText(chainId);
   return (
     <footer className="night bg-night text-fg">
       <div className={cx(PAGE_COLUMN, 'pb-10 pt-12 lg:pt-16')}>
@@ -79,7 +89,7 @@ export function Footer() {
                     <li key={link.to}>
                       <NavLink
                         to={link.to}
-                        className="flex min-h-11 items-center text-ui text-fg-2 no-underline transition-colors duration-150 ease-atlas hover:text-fg hover:no-underline aria-[current=page]:text-fg sm:min-h-9"
+                        className="flex min-h-11 items-center text-ui text-fg-2 no-underline transition-colors duration-150 ease-atlas hover:text-fg hover:no-underline aria-[current=page]:text-fg md:min-h-9"
                       >
                         {link.label}
                       </NavLink>

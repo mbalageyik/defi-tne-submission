@@ -27,6 +27,7 @@ import { chipDot, StatusChip } from '../src/components/StatusChip.js';
 import { ToastProvider } from '../src/components/Toast.js';
 import { Account, Missing, Price } from '../src/components/Value.js';
 import { buildBook, type BookOrder } from '../src/lib/book.js';
+import { providerStatusChip } from '../src/lib/chips.js';
 import type { SellerRecord, SeriesDetail, SeriesRow, TradeRow } from '../src/lib/market.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
@@ -123,6 +124,16 @@ describe('StatusChip and values', () => {
     assert.match(low, /rotate-45/);
     assert.match(low, /text-caution/);
     assert.doesNotMatch(low, /live|magenta|primary/);
+  });
+
+  it('draws a provider at risk (deranked, suspended) in caution, as the map does, and a qualified one in ink', () => {
+    assert.deepEqual(chipDot(providerStatusChip(3).tone, providerStatusChip(3).variant, providerStatusChip(3).label), { tone: 'caution', hollow: false });
+    assert.deepEqual(chipDot(providerStatusChip(4).tone, providerStatusChip(4).variant, providerStatusChip(4).label), { tone: 'caution', hollow: false });
+    assert.deepEqual(chipDot(providerStatusChip(2).tone, providerStatusChip(2).variant, providerStatusChip(2).label), { tone: 'ink', hollow: false });
+    const suspended = html(<StatusChip chip={providerStatusChip(4)} />);
+    assert.equal(text(suspended), 'Suspended');
+    assert.match(suspended, /rotate-45/);
+    assert.doesNotMatch(suspended, /text-down/);
   });
 
   it('shows prices in ink whatever their kind, and the em dash without one', () => {

@@ -6,6 +6,7 @@
  */
 import { useId } from 'react';
 import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
+import type { Deployment } from '@tne/sdk';
 import { CHAINS } from '../lib/chains.js';
 import { isDemoConnector } from '../lib/demoAccounts.js';
 import { setSelectedChainId, useSelectedChainId } from '../lib/network.js';
@@ -14,8 +15,9 @@ import { appDeployments, isDemoChain, isRecordingBuild, isSnapshotChain, loadSna
 import { cx, FIELD_LABEL } from './atlas/classes.js';
 import { Chevron } from './atlas/icons.js';
 
-const hasMarket = (chainId: number): boolean => {
-  const d = appDeployments().find((x) => x.chainId === chainId);
+/** True when this build has the market contracts deployed on `chainId` (the snapshot's once its record is loaded). */
+export const hasMarket = (chainId: number, deployments: readonly Deployment[] = appDeployments()): boolean => {
+  const d = deployments.find((x) => x.chainId === chainId);
   return d !== undefined && MARKET_CONTRACTS.every((name) => d.contracts[name] !== undefined);
 };
 
@@ -45,7 +47,9 @@ export function useSelectNetwork(): (chainId: number) => void {
 
 /**
  * The compact select of the chain strip (and, full width, of the phone menu), labelled "Network" in the
- * label face. A native select: its options are the networks, its values their chain ids.
+ * label face. A native select: its options are the networks, its values their chain ids. In the strip it
+ * is as wide as the network it shows (a hidden copy of that text sizes it), not as its longest option, so
+ * the strip keeps to one row from 1024 px.
  */
 export function NetworkSelector({ block = false }: { readonly block?: boolean } = {}) {
   const id = useId();
@@ -59,11 +63,16 @@ export function NetworkSelector({ block = false }: { readonly block?: boolean } 
         Network
       </label>
       <span className={cx('relative inline-flex min-w-0', block && 'w-full')}>
+        {block ? null : (
+          <span aria-hidden="true" className="invisible inline-flex h-8 min-w-0 max-w-72 items-center whitespace-nowrap border border-transparent pl-2.5 pr-8 text-ui font-medium pointer-coarse:h-11">
+            <span className="truncate">{currentText}</span>
+          </span>
+        )}
         <select
           id={id}
           className={cx(
             'min-w-0 cursor-pointer appearance-none truncate rounded-md border border-edge bg-surface pl-2.5 pr-8 text-ui font-medium text-fg hover:border-fg max-md:h-11 pointer-coarse:h-11',
-            block ? 'h-11 w-full' : 'h-8 max-w-72',
+            block ? 'h-11 w-full' : 'absolute inset-0 h-8 w-full',
           )}
           title={currentText}
           value={chainId}

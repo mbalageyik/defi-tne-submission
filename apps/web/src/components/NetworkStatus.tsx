@@ -18,7 +18,7 @@ import { useGatewayStatus, useKeeperService, type ServiceState } from '../lib/se
 import { isSnapshotChain } from '../lib/snapshot.js';
 import { cx } from './atlas/classes.js';
 import { StatusDot, type StatusTone } from './atlas/StatusDot.js';
-import { NBSP } from './atlas/tokens.js';
+import { NBSP } from './atlas/basics.js';
 
 export type NetworkStatusVariant = 'strip' | 'footer' | 'menu';
 

@@ -12,7 +12,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { ConnectPrompt } from '../src/components/ConnectPrompt.js';
 import { networkOptionText } from '../src/components/NetworkSelector.js';
-import { snapshotBannerText } from '../src/components/SnapshotBanner.js';
+import { SnapshotBanner, snapshotBannerText, snapshotTimeText, snapshotTradeText } from '../src/components/SnapshotBanner.js';
 import { TxButton } from '../src/components/TxButton.js';
 import { ToastProvider } from '../src/components/Toast.js';
 import { resolveProtocol, type DeployedProtocol } from '../src/lib/protocol.js';
@@ -66,5 +66,25 @@ describe('the Demo snapshot in the UI', () => {
     assert.equal(snapshotBannerText({ recordedAt: '2026-12-03T16:20:00.000Z', block: 1234 }), 'Recorded from a local run of these contracts on 3 Dec 2026, block 1,234. Read-only.');
     assert.equal(networkOptionText(SNAPSHOT_CHAIN_ID, 'Demo snapshot', false), 'Demo snapshot');
     assert.equal(networkOptionText(43113, 'Avalanche Fuji', false), 'Avalanche Fuji · 43113 · no market');
+  });
+
+  it("gives the recording's chain time as chain time, and says why it is not the day it was recorded", () => {
+    const recordedAt = '2026-12-03T16:10:20.876Z';
+    const chainTime = Date.UTC(2026, 11, 5, 13, 10, 1) / 1000;
+    assert.equal(snapshotTimeText({ recordedAt, chainTime }), "Pages show that block's chain time, 5 Dec 2026 13:10 UTC: the local chain's clock had been moved ahead of real time.");
+    // Recorded the same day: nothing to explain.
+    assert.equal(snapshotTimeText({ recordedAt: '2026-12-05T20:00:00.000Z', chainTime }), "Pages show that block's chain time, 5 Dec 2026 13:10 UTC.");
+  });
+
+  it('sends traders to Fuji only where this build has the market there, else to the local stack', () => {
+    assert.equal(snapshotTradeText([]), 'To trade, run the stack locally with pnpm dev.');
+    const fuji = deployment(43113);
+    assert.equal(snapshotTradeText([fuji]), 'To trade, connect to Fuji or run the stack locally.');
+    // A record without the market contracts on Fuji does not count.
+    assert.equal(snapshotTradeText([{ ...fuji, contracts: {} }]), 'To trade, run the stack locally with pnpm dev.');
+  });
+
+  it('renders nothing off the Demo snapshot', () => {
+    assert.doesNotMatch(inApp(<SnapshotBanner />), /Demo snapshot|role="note"/);
   });
 });

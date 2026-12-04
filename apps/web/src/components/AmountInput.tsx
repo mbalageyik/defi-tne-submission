@@ -42,7 +42,8 @@ export function AmountInput({ label, value, onChange, unit, mode = 'decimal', er
             aria-invalid={error ? true : undefined}
             aria-describedby={describedBy}
             onChange={(e) => onChange(e.target.value)}
-            className="h-full min-w-0 flex-1 rounded-md bg-transparent px-3 text-right text-ui tabular-nums text-fg placeholder:text-fg-3 focus-visible:outline-none disabled:text-fg-3"
+            // on phones and touch screens the input covers its box's 1 px edge too, so the tap target is the full 44 px
+            className="h-full min-w-0 flex-1 rounded-md bg-transparent px-3 text-right text-ui tabular-nums text-fg placeholder:text-fg-3 focus-visible:outline-none disabled:text-fg-3 max-md:-my-px max-md:h-11 pointer-coarse:-my-px pointer-coarse:h-11"
           />
           {unit ? <span className="shrink-0 whitespace-nowrap pr-3 text-caption text-fg-3">{unit}</span> : null}
         </div>

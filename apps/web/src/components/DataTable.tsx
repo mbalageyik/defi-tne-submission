@@ -9,28 +9,45 @@
  */
 import { useEffect, useRef, type ReactNode } from 'react';
 
-/** Puts `el` in the tab order while its content overflows it sideways, and takes it out otherwise. */
-export function syncScrollFocus(el: Pick<HTMLElement, 'scrollWidth' | 'clientWidth' | 'setAttribute' | 'removeAttribute'>): void {
-  if (el.scrollWidth > el.clientWidth + 1) el.setAttribute('tabindex', '0');
-  else el.removeAttribute('tabindex');
+/**
+ * Puts `el` in the tab order while its content overflows it sideways, and takes it out otherwise. With a
+ * `label`, the focusable container is also a region named by it (a screen reader then announces what the
+ * stop is, "Holdings, region"), and only while it is focusable, so fitting content adds no landmark.
+ */
+export function syncScrollFocus(el: Pick<HTMLElement, 'scrollWidth' | 'clientWidth' | 'setAttribute' | 'removeAttribute'>, label?: string): void {
+  if (el.scrollWidth > el.clientWidth + 1) {
+    el.setAttribute('tabindex', '0');
+    if (label) {
+      el.setAttribute('role', 'region');
+      el.setAttribute('aria-label', label);
+    }
+  } else {
+    el.removeAttribute('tabindex');
+    if (label) {
+      el.removeAttribute('role');
+      el.removeAttribute('aria-label');
+    }
+  }
 }
 
 /**
  * A container that scrolls sideways takes keyboard focus (tabindex 0) while its content is wider than
- * it is, so the keyboard can scroll it too; otherwise it stays out of the tab order.
+ * it is, so the keyboard can scroll it too, named by `label` (syncScrollFocus); otherwise it stays out of
+ * the tab order. Checked on mount, then whenever the container or its content changes size.
  */
-export function useFocusWhenScrolling<E extends HTMLElement>() {
+export function useFocusWhenScrolling<E extends HTMLElement>(label?: string) {
   const ref = useRef<E | null>(null);
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const update = (): void => syncScrollFocus(el);
+    if (!el) return undefined;
+    const update = (): void => syncScrollFocus(el, label);
     update();
+    if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(update);
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
     return () => observer.disconnect();
-  }, []);
+  }, [label]);
   return ref;
 }
 
@@ -104,7 +121,7 @@ export function TableRow<T>({ columns, row, index, className }: { readonly colum
 
 export function DataTable<T>(props: DataTableProps<T>) {
   const { columns, rows, rowKey, loading, error, empty, caption, mobile = 'stack', dense, rowClass, label, after } = props;
-  const wrap = useFocusWhenScrolling<HTMLDivElement>();
+  const wrap = useFocusWhenScrolling<HTMLDivElement>(label ?? 'Table');
   const stateRow = (content: ReactNode) => (
     <tbody data-state="">
       <tr>

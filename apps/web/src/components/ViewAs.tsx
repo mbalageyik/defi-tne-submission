@@ -10,20 +10,21 @@ import { DEMO_ACCOUNTS, DEMO_GROUPS, demoAccountAt, demoAccountOf, isDemoConnect
 import { explainError } from '../lib/errors.js';
 import { useActAs } from '../lib/useActAs.js';
 import { useDisclosure } from '../lib/useDisclosure.js';
-import { AccountButton, focusFirstItem, MENU_GROUP, MENU_ITEM, MENU_PANEL, MENU_RULE, MENU_TEXT, MenuMeta, menuKeyDown } from './AccountMenu.js';
+import {
+  AccountButton,
+  closeOnFocusOut,
+  focusFirstItem,
+  MENU_GROUP,
+  MENU_ITEM,
+  MENU_PANEL,
+  MENU_RULE,
+  MENU_TEXT,
+  MenuMeta,
+  menuKeyDown,
+  roleWord,
+} from './AccountMenu.js';
 import { buttonClass, cx, INSET } from './atlas/classes.js';
 import { useToasts } from './Toast.js';
-
-const ROLE_WORD: Readonly<Record<string, string>> = {
-  ops: 'admin',
-  attestor: 'oracle',
-  consentAuthority: 'simulated',
-  treasury: 'fees',
-  provider: 'provider',
-  buyer: 'buyer',
-  liquidityProvider: 'fund LP',
-  corporateSeller: 'desk seller',
-};
 
 /** Opens the snapshot as the demo account at `index`; says so in a toast when it cannot. */
 function useViewAs(): (index: number) => Promise<boolean> {
@@ -41,8 +42,13 @@ function useViewAs(): (index: number) => Promise<boolean> {
   };
 }
 
+export interface ViewAsControlProps {
+  /** Called when the menu opens: the shell closes its phone menu, so one popover is open at a time. */
+  readonly onOpen?: (() => void) | undefined;
+}
+
 /** The header control on the Demo snapshot, in place of the wallet control. */
-export function ViewAsControl() {
+export function ViewAsControl({ onOpen }: ViewAsControlProps = {}) {
   const { address, connector, isConnected } = useAccount();
   const { disconnect } = useDisconnect();
   const viewAs = useViewAs();
@@ -55,14 +61,18 @@ export function ViewAsControl() {
     if (isConnected && connector && !isDemoConnector(connector)) disconnect({ connector });
   }, [isConnected, connector, disconnect]);
 
-  // Focus the account being viewed (or the first one) when the menu opens, as a menu button does.
+  // Focus the account being viewed (or the first one) when the menu opens, as a menu button does; any
+  // other popover closes.
   const { open, ref, close } = menu;
   useEffect(() => {
     if (open) focusFirstItem(ref.current);
   }, [open, ref]);
+  useEffect(() => {
+    if (open) onOpen?.();
+  }, [open, onOpen]);
 
   return (
-    <div className="relative min-w-0" ref={menu.ref}>
+    <div className="relative min-w-0" ref={menu.ref} onBlur={closeOnFocusOut(open, close)}>
       <AccountButton
         buttonRef={button}
         open={open}
@@ -88,13 +98,14 @@ export function ViewAsControl() {
                   key={a.index}
                   type="button"
                   role="menuitemradio"
+                  tabIndex={-1}
                   aria-checked={viewing?.index === a.index}
                   className={MENU_ITEM}
                   onClick={() => void viewAs(a.index).then((ok) => (ok ? close() : undefined))}
                 >
                   <span className="min-w-0">{a.name}</span>
                   <MenuMeta>
-                    #{a.index} · {ROLE_WORD[a.role] ?? a.role}
+                    #{a.index} · {roleWord(a.role)}
                   </MenuMeta>
                 </button>
               ))}
@@ -107,6 +118,7 @@ export function ViewAsControl() {
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   className={buttonClass('secondary', 'sm')}
                   onClick={() => {
                     disconnect({ connector });
@@ -124,18 +136,6 @@ export function ViewAsControl() {
     </div>
   );
 }
-
-/** The role of a seed account in words, on the buttons of the in-page prompts ("Fjord Health · buyer"). */
-const PROMPT_ROLE_WORD: Readonly<Record<string, string>> = {
-  ops: 'ops',
-  attestor: 'attestor',
-  consentAuthority: 'consent authority',
-  treasury: 'treasury',
-  provider: 'provider',
-  buyer: 'buyer',
-  liquidityProvider: 'liquidity provider',
-  corporateSeller: 'commitment seller',
-};
 
 /**
  * A seed-account button in a prompt: from 640 px one line, "Fjord Health · buyer"; below, the role moves
@@ -155,7 +155,7 @@ export function SeedAccountLabel({ index, verb }: { readonly index: number; read
       <span>{verb ? `${verb} ${shortDemoName(a.name)}` : shortDemoName(a.name)}</span>
       <span className="sm:-ml-1 max-sm:font-normal max-sm:text-fg-3">
         <span className="max-sm:hidden">{'· '}</span>
-        {PROMPT_ROLE_WORD[a.role] ?? a.role}
+        {roleWord(a.role)}
       </span>
     </>
   );

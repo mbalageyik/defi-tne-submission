@@ -10,14 +10,17 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { listDeployments } from '@tne/sdk';
 import { AccountButton } from '../src/components/AccountMenu.js';
-import { Footer, FOOTER_COLUMNS, testNetworkText } from '../src/components/Footer.js';
+import { Footer, FOOTER_COLUMNS, footerActivityText, testNetworkText } from '../src/components/Footer.js';
 import { gluedLine, networkStatusText, type NetworkStatusInput } from '../src/components/NetworkStatus.js';
 import { Page, PageHeader } from '../src/components/Page.js';
 import { Command } from '../src/components/States.js';
+import { ToastRegion } from '../src/components/Toast.js';
+import { activityDisclosure } from '../src/lib/disclosure.js';
 import { MODE_TEXT } from '../src/lib/networkInfo.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
 import { SNAPSHOT_CHAIN_ID } from '../src/lib/snapshot.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
+import { deployment } from './fixtures.js';
 
 const text = (markup: string): string =>
   markup
@@ -133,6 +136,12 @@ describe('page frame', () => {
     assert.equal(out.match(/<h1/g)?.length, 1);
   });
 
+  it('makes each breadcrumb link a 44 px tap target on phones, pulled back so the label line keeps its rhythm', () => {
+    const out = render(<PageHeader kicker="Slice #1" title="PTU" crumbs={[{ to: '/desk', label: 'Desk' }]} />);
+    const cls = out.match(/<a [^>]*class="([^"]+)"[^>]*href="\/desk"/)?.[1] ?? out.match(/<a [^>]*href="\/desk"[^>]*class="([^"]+)"/)?.[1] ?? '';
+    for (const c of ['max-md:min-h-11', 'max-md:-my-3.5', 'max-md:px-2', 'max-md:-mx-2']) assert.ok(cls.split(' ').includes(c), `${c} in ${cls}`);
+  });
+
   it('places a title that brings its own h1 as it is', () => {
     const out = render(<PageHeader kicker="Series #18" title={<h1 className="type-key">DGT.G1</h1>} ownHeading />);
     assert.equal(out.match(/<h1/g)?.length, 1);
@@ -186,6 +195,26 @@ describe('footer', () => {
     assert.match(testNetworkText(SNAPSHOT_CHAIN_ID), /^The Demo snapshot is a recording of a test network on a developer's machine; tUSDC and every balance here are test tokens with no value\.$/);
   });
 
+  it('discloses demo activity only on a network where the market runs', () => {
+    const local = [deployment(31337)];
+    assert.equal(footerActivityText(31337, local), activityDisclosure(31337));
+    assert.ok(footerActivityText(31337, local));
+    // Fuji and the T&E L1 have activity disclosures, but without the market there are no trades to disclose.
+    assert.equal(footerActivityText(43113, local), null);
+    assert.equal(footerActivityText(202612, []), null);
+    assert.equal(footerActivityText(43113, [...local, deployment(43113)]), activityDisclosure(43113));
+  });
+
+  it('keeps every footer link a 44 px row below 768 px', () => {
+    const out = footer();
+    const links = [...out.matchAll(/<a [^>]*class="([^"]+)"[^>]*href="\/(?:markets|desk|provide|use|assurance|index|network)"/g)].map((m) => m[1] ?? '');
+    assert.equal(links.length, 7);
+    for (const cls of links) {
+      assert.ok(cls.split(' ').includes('min-h-11'), cls);
+      assert.ok(cls.split(' ').includes('md:min-h-9') && !cls.includes('sm:min-h-9'), cls);
+    }
+  });
+
   it('keeps the footer columns to the three groups of the design', () => {
     assert.deepEqual(
       FOOTER_COLUMNS.map((c) => c.title),
@@ -214,6 +243,23 @@ describe('account button', () => {
     const on = renderToStaticMarkup(<AccountButton buttonRef={ref} open onToggle={() => undefined} name="0x1CBd…C9Ec" connected caution />);
     assert.match(on, /border-edge/);
     assert.match(on, /rotate-45 bg-caution-mark/, 'a wallet on another chain: the caution diamond');
+  });
+});
+
+describe('toasts on phones', () => {
+  it('makes the explorer link and the Details summary 44 px tap targets below 768 px', () => {
+    const hash = `0x${'cd'.repeat(32)}`;
+    const out = renderToStaticMarkup(
+      <ToastRegion
+        onDismiss={() => undefined}
+        toasts={[{ id: 1, kind: 'error', title: 'Buy failed', detail: 'execution reverted', hash, href: `https://testnet.snowtrace.io/tx/${hash}` }]}
+      />,
+    );
+    const link = out.match(/<a [^>]*class="([^"]+)"/)?.[1] ?? '';
+    const summary = out.match(/<summary class="([^"]+)"/)?.[1] ?? '';
+    assert.ok(link.split(' ').includes('max-md:min-h-11'), link);
+    assert.ok(summary.split(' ').includes('max-md:min-h-11'), summary);
+    assert.match(out, new RegExp(`<a [^>]*title="${hash}"`), 'the full hash as the title of the short one');
   });
 });
 

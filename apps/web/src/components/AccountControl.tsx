@@ -14,26 +14,32 @@ import { explainError } from '../lib/errors.js';
 import { useSelectedChainId } from '../lib/network.js';
 import { useActAs } from '../lib/useActAs.js';
 import { useDisclosure } from '../lib/useDisclosure.js';
-import { AccountButton, focusFirstItem, MENU_GROUP, MENU_ITEM, MENU_PANEL, MENU_RULE, MENU_TEXT, MenuMeta, menuKeyDown } from './AccountMenu.js';
+import {
+  AccountButton,
+  closeOnFocusOut,
+  focusFirstItem,
+  MENU_GROUP,
+  MENU_ITEM,
+  MENU_PANEL,
+  MENU_RULE,
+  MENU_TEXT,
+  MenuMeta,
+  menuKeyDown,
+  roleWord,
+} from './AccountMenu.js';
 import { buttonClass } from './atlas/classes.js';
 import { ExternalMark } from './atlas/icons.js';
 import { useToasts } from './Toast.js';
-import { AddNetworkButton, chainOf, CORE_WALLET_URL, FUJI_AVAX_FAUCET, METAMASK_URL, shortNetworkName, useBrowserWallets } from './Wallet.js';
-
-const ROLE_META: Readonly<Record<string, string>> = {
-  ops: 'admin',
-  attestor: 'oracle',
-  consentAuthority: 'simulated',
-  treasury: 'fees',
-  provider: 'provider',
-  buyer: 'buyer',
-  liquidityProvider: 'fund LP',
-  corporateSeller: 'desk seller',
-};
+import { AddNetworkButton, chainOf, CORE_WALLET_URL, FUJI_AVAX_FAUCET, METAMASK_URL, shortNetworkName, useBrowserWallets, walletName } from './Wallet.js';
 
 export { nextMenuIndex } from './AccountMenu.js';
 
-export function AccountControl() {
+export interface AccountControlProps {
+  /** Called when the menu opens: the shell closes its phone menu, so one popover is open at a time. */
+  readonly onOpen?: (() => void) | undefined;
+}
+
+export function AccountControl({ onOpen }: AccountControlProps = {}) {
   const chainId = useSelectedChainId();
   const local = isLocalChain(chainId);
   const { address, connector, chainId: walletChainId, isConnected } = useAccount();
@@ -52,11 +58,14 @@ export function AccountControl() {
 
   const label = !isConnected ? (local ? 'Act as…' : 'Connect wallet') : demoAccount ? demoAccount.name : address ? shortAddress(address) : 'Wallet';
 
-  // Focus the selected (or first) item when the menu opens, as a menu button does.
+  // Focus the selected (or first) item when the menu opens, as a menu button does; any other popover closes.
   const { open, ref, close } = menu;
   useEffect(() => {
     if (open) focusFirstItem(ref.current);
   }, [open, ref]);
+  useEffect(() => {
+    if (open) onOpen?.();
+  }, [open, onOpen]);
 
   const actAs = async (index: number): Promise<void> => {
     try {
@@ -79,7 +88,7 @@ export function AccountControl() {
   };
 
   return (
-    <div className="relative min-w-0" ref={menu.ref}>
+    <div className="relative min-w-0" ref={menu.ref} onBlur={closeOnFocusOut(open, close)}>
       <AccountButton
         buttonRef={button}
         open={open}
@@ -101,7 +110,7 @@ export function AccountControl() {
                 <span className="block break-code font-mono text-label text-fg" title={address}>
                   {address}
                 </span>
-                <span className="mt-1 block">{demoAccount ? 'Demo account on the local devnet (fictional)' : `${connector?.name ?? 'Wallet'}`}</span>
+                <span className="mt-1 block">{demoAccount ? 'Demo account on the local devnet (fictional)' : connector ? walletName(connector) : 'Wallet'}</span>
                 {wrongChain ? (
                   <span className="mt-1 flex items-start gap-1.5 text-caution">
                     <span aria-hidden="true" className="mt-1.5 inline-block size-1.5 shrink-0 rotate-45 bg-caution-mark" />
@@ -113,13 +122,14 @@ export function AccountControl() {
               </div>
               <div className="flex flex-wrap gap-2 px-2.5 py-1.5" role="presentation">
                 {wrongChain ? (
-                  <button type="button" role="menuitem" className={buttonClass('ink', 'sm')} onClick={() => void switchWallet()}>
+                  <button type="button" role="menuitem" tabIndex={-1} className={buttonClass('ink', 'sm')} onClick={() => void switchWallet()}>
                     Switch to {shortNetworkName(chainId)}
                   </button>
                 ) : null}
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   className={buttonClass('secondary', 'sm')}
                   onClick={() => {
                     disconnect({ connector: connector as never });
@@ -147,13 +157,14 @@ export function AccountControl() {
                       key={a.index}
                       type="button"
                       role="menuitemradio"
+                      tabIndex={-1}
                       aria-checked={demoAccount?.index === a.index}
                       className={MENU_ITEM}
                       onClick={() => void actAs(a.index)}
                     >
                       <span className="min-w-0">{a.name}</span>
                       <MenuMeta>
-                        #{a.index} · {ROLE_META[a.role] ?? a.role}
+                        #{a.index} · {roleWord(a.role)}
                       </MenuMeta>
                     </button>
                   ))}
@@ -171,13 +182,13 @@ export function AccountControl() {
                 <div className={MENU_TEXT} role="presentation">
                   No browser wallet found. Install one, then reload:
                 </div>
-                <a className={MENU_ITEM} role="menuitem" href={CORE_WALLET_URL} target="_blank" rel="noreferrer">
+                <a className={MENU_ITEM} role="menuitem" tabIndex={-1} href={CORE_WALLET_URL} target="_blank" rel="noreferrer">
                   <span>Core</span>
                   <MenuMeta>
                     core.app <ExternalMark className="align-[-0.125em]" />
                   </MenuMeta>
                 </a>
-                <a className={MENU_ITEM} role="menuitem" href={METAMASK_URL} target="_blank" rel="noreferrer">
+                <a className={MENU_ITEM} role="menuitem" tabIndex={-1} href={METAMASK_URL} target="_blank" rel="noreferrer">
                   <span>MetaMask</span>
                   <MenuMeta>
                     metamask.io <ExternalMark className="align-[-0.125em]" />
@@ -190,6 +201,7 @@ export function AccountControl() {
                   key={c.uid}
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   className={MENU_ITEM}
                   // the wallet already connected: nothing to do but close the menu
                   onClick={() => (connector?.uid === c.uid ? close() : void connect(c).then((ok) => (ok ? close() : undefined)))}
@@ -207,8 +219,8 @@ export function AccountControl() {
                 <div className={MENU_GROUP} role="presentation">
                   {chain.name}
                 </div>
-                <AddNetworkButton chain={chain} className={MENU_ITEM} role="menuitem" />
-                <a className={MENU_ITEM} role="menuitem" href={FUJI_AVAX_FAUCET} target="_blank" rel="noreferrer">
+                <AddNetworkButton chain={chain} className={MENU_ITEM} role="menuitem" tabIndex={-1} />
+                <a className={MENU_ITEM} role="menuitem" tabIndex={-1} href={FUJI_AVAX_FAUCET} target="_blank" rel="noreferrer">
                   <span>Test AVAX for gas</span>
                   <MenuMeta>
                     Fuji faucet <ExternalMark className="align-[-0.125em]" />

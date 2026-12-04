@@ -1412,9 +1412,10 @@ describe('code blocks and the connect prompt', () => {
     // The copy button names what it copies; the block takes focus so the keyboard can scroll long lines.
     assert.match(out, /<span class="[^"]*">1 · Serve<\/span><button type="button" class="[^"]*" title="Copy to the clipboard" aria-label="Copy 1 · Serve" aria-live="polite">Copy<\/button>/);
     assert.match(out, /<p class="[^"]*">runs in the foreground<\/p>/);
-    // A night inset; long lines scroll inside the block, which takes focus so the keyboard can scroll it.
+    // A night inset; long lines scroll inside the block. It joins the tab order (a region named by the
+    // label) only once mounted and measured to overflow (syncScrollFocus), never statically.
     assert.match(out, /^<div class="night /);
-    assert.match(out, /<pre class="[^"]*overflow-x-auto[^"]*" tabindex="0"><code>echo &quot;&lt;hi&gt;&quot; &amp;&amp; exit<\/code><\/pre>/);
+    assert.match(out, /<pre class="[^"]*overflow-x-auto[^"]*"><code>echo &quot;&lt;hi&gt;&quot; &amp;&amp; exit<\/code><\/pre>/);
     assert.ok(!inApp(<CodeBlock label="x" code="y" />).includes('runs in the foreground'));
     assert.equal(inApp(<CodeBlock label="x" code="y" />).match(/<p /g), null);
   });

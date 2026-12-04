@@ -4,7 +4,7 @@
  * the hook reads `serverValue`, false unless the caller says otherwise.
  */
 import { useCallback, useSyncExternalStore } from 'react';
-import { minWidth, type Breakpoint } from './tokens.js';
+import { minWidth, type Breakpoint } from './basics.js';
 
 const matches = (query: string): boolean => typeof globalThis.matchMedia === 'function' && globalThis.matchMedia(query).matches;
 

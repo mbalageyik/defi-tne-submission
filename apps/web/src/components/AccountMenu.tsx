@@ -5,9 +5,28 @@
  * and given in full as the title) and the menu's look: a day panel that pops over the page, 40 px items
  * (44 on phones), group labels in the label face, the meta of an item (#13 · buyer) in mono.
  */
-import type { KeyboardEvent, ReactNode, RefObject } from 'react';
+import type { FocusEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 import { buttonClass, cx, PANEL } from './atlas/classes.js';
 import { Chevron } from './atlas/icons.js';
+
+/**
+ * The role of a seed account in words, one form everywhere (docs/DESIGN.md §6.8): the meta of the account
+ * and View as menus ("#13 · buyer") and the seed-account buttons of the prompts ("Fjord Health · buyer").
+ * The consent authority's name already says it is simulated.
+ */
+export const ROLE_WORD: Readonly<Record<string, string>> = {
+  ops: 'ops',
+  attestor: 'attestor',
+  consentAuthority: 'consent authority',
+  treasury: 'treasury',
+  provider: 'provider',
+  buyer: 'buyer',
+  liquidityProvider: 'liquidity provider',
+  corporateSeller: 'commitment seller',
+};
+
+/** A seed account's role in words (ROLE_WORD), or the role's own name for one it does not know. */
+export const roleWord = (role: string): string => ROLE_WORD[role] ?? role;
 
 /** The menu panel: under the button, right-aligned (on phones the width of the screen under the header); scrolls when long. */
 export const MENU_PANEL = cx(
@@ -35,6 +54,9 @@ export function MenuMeta({ children }: { readonly children: ReactNode }) {
 
 const ITEMS = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
 
+/** The keys that move between the items. */
+const MOVE_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End']);
+
 /** Index of the item to focus after `key` from `current` among `count` items (arrows wrap). */
 export function nextMenuIndex(key: string, current: number, count: number): number | undefined {
   if (count === 0) return undefined;
@@ -45,19 +67,37 @@ export function nextMenuIndex(key: string, current: number, count: number): numb
   return undefined;
 }
 
-/** Arrow keys, Home and End move between the items; Escape closes the menu and gives focus back to its button. */
+/**
+ * Arrow keys, Home and End move between the items; Escape and Shift+Tab close the menu and give focus back
+ * to its button. The items are out of the tab order (`tabIndex={-1}`, the arrows move between them), so Tab
+ * leaves the menu in one press, to the next control after it, and `closeOnFocusOut` closes it behind.
+ */
 export function menuKeyDown(e: KeyboardEvent<HTMLElement>, close: () => void, button: RefObject<HTMLButtonElement | null>): void {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' || (e.key === 'Tab' && e.shiftKey)) {
     e.preventDefault();
     close();
     button.current?.focus();
     return;
   }
+  if (!MOVE_KEYS.has(e.key)) return;
   const items = [...e.currentTarget.querySelectorAll<HTMLElement>(ITEMS)];
   const next = nextMenuIndex(e.key, items.indexOf(document.activeElement as HTMLElement), items.length);
   if (next === undefined) return;
   e.preventDefault();
   items[next]?.focus();
+}
+
+/**
+ * The `onBlur` of a menu's wrapper (the button and the panel): closes the open menu once focus moves to
+ * something outside it (Tab out of the menu, a click on another control), so a focused control is never
+ * left hidden under the panel (WCAG 2.4.11). Focus leaving the page (no related target) keeps it open.
+ */
+export function closeOnFocusOut(open: boolean, close: () => void): (e: FocusEvent<HTMLElement>) => void {
+  return (e) => {
+    // A focus event's related target is the element that gains focus (a Node), or null.
+    const next = e.relatedTarget as Node | null;
+    if (open && next && !e.currentTarget.contains(next)) close();
+  };
 }
 
 /** Focuses the checked item (or the first) of the menu inside `root`, as a menu button does when it opens. */

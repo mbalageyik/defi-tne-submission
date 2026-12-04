@@ -63,13 +63,20 @@ export interface PageHeaderProps {
   readonly className?: string | undefined;
 }
 
+/**
+ * A breadcrumb link: on phones its box is 44 px tall and 8 px wider on each side (a tap target, docs/DESIGN.md
+ * §6.9), pulled back by the same negative margins so the label line keeps its 16 px rhythm.
+ */
+export const CRUMB_LINK =
+  'inline-flex items-center text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg hover:decoration-fg max-md:-mx-2 max-md:-my-3.5 max-md:min-h-11 max-md:px-2';
+
 function Breadcrumb({ crumbs, current }: { readonly crumbs: readonly Crumb[]; readonly current: ReactNode }) {
   return (
     <nav aria-label="Breadcrumb">
       <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 type-label text-fg-3">
         {crumbs.map((c) => (
           <li key={c.to} className="flex items-center gap-x-2">
-            <Link to={c.to} className="text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg hover:decoration-fg">
+            <Link to={c.to} className={CRUMB_LINK}>
               {c.label}
             </Link>
             <span aria-hidden="true">/</span>

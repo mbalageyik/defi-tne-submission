@@ -10,7 +10,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { listDeployments } from '@tne/sdk';
-import { ProtocolGate } from '../src/components/ProtocolGate.js';
+import { networkWithId, ProtocolGate } from '../src/components/ProtocolGate.js';
 import { autoDismisses, placeToast, ToastProvider, ToastRegion, type ToastData } from '../src/components/Toast.js';
 import { CHAINS } from '../src/lib/chains.js';
 import { getSelectedChainId, setSelectedChainId } from '../src/lib/network.js';
@@ -135,12 +135,17 @@ describe('ProtocolGate', () => {
     }
     setSelectedChainId(bare.id);
     const t = text(inApp(<ProtocolGate>{<p>market page</p>}</ProtocolGate>));
-    const head = `Network Not deployed on ${bare.name} (${bare.id}) This build carries no deployment for chain ${bare.id}.`;
+    const head = `Network Not deployed on ${networkWithId(bare.name, bare.id)} This build carries no deployment for chain ${bare.id}.`;
     assert.ok(t.startsWith(head), `${JSON.stringify(t.slice(0, 160))} starts with ${JSON.stringify(head)}`);
     assert.doesNotMatch(t, /market page/);
     const elsewhere = listDeployments().filter((d) => d.chainId !== bare.id && d.contracts['CapacityExchange']);
     if (elsewhere.some((d) => d.chainId === 31337)) assert.match(t, /Switch to Local devnet/);
     else assert.match(t, /No network in this build has a deployment yet\./);
+  });
+
+  it('names the network with its chain id, never with two pairs of brackets', () => {
+    assert.equal(networkWithId('Avalanche Fuji', 43113), 'Avalanche Fuji (43113)');
+    assert.equal(networkWithId('T&E Compute L1 (local)', 202612), 'T&E Compute L1 (local) \u00b7 chain 202612');
   });
 
   it('renders the page on a network with a deployment while its liveness is being read', (ctx) => {
