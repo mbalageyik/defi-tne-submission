@@ -7,13 +7,15 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { Provenance } from '../components/atlas/Figure.js';
-import { SheetHeader } from '../components/atlas/SheetHeader.js';
+import { buttonClass, cx, PANEL } from '../components/atlas/classes.js';
+import { SectionHead as Head } from '../components/SectionHead.js';
+import { UseSummary } from '../components/use/UseSummary.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { ErrorState, Loading } from '../components/States.js';
 import { ApiKeyPanel } from '../components/use/ApiKeyPanel.js';
-import { HoldingsStrip, HoldingsTable } from '../components/use/Holdings.js';
+import { HoldingsTable } from '../components/use/Holdings.js';
 import { GatewaySourceLine, glueDek, glueLast, LINK, SourceLine } from '../components/use/parts.js';
 import { TryIt } from '../components/use/TryIt.js';
 import { Quickstart, UsagePanel } from '../components/use/Usage.js';
@@ -85,20 +87,14 @@ function UseView() {
     return (
       <>
         <section aria-labelledby="holdings-head" className="min-w-0">
-          <SheetHeader sheet={1} label="Units" title="Holdings" id="holdings-head" dek={holdingsDek(undefined, symbol)} />
-          <div className="mt-8 min-w-0">
+          <Head id="holdings-head" title="Holdings" dek={holdingsDek(undefined, symbol)} />
+          <div className="mt-6 min-w-0">
             <ConnectPrompt chainId={protocol.chainId} purpose="see your units, sign an API key and draw throughput" accounts={USE_DEMO_ACCOUNTS} />
           </div>
         </section>
         <section aria-labelledby="key-head" className="min-w-0">
-          <SheetHeader
-            sheet={2}
-            label="Access"
-            title="API key"
-            id="key-head"
-            dek="Connect a wallet to sign a key: the gateway speaks the OpenAI API, so any OpenAI SDK calls it with that key."
-          />
-          <div className="mt-8 grid min-w-0 lg:grid-cols-12">
+          <Head id="key-head" title="API key" dek="Connect a wallet to sign a key: the gateway speaks the OpenAI API, so any OpenAI SDK calls it with that key." />
+          <div className="mt-6 grid min-w-0 lg:grid-cols-12">
             <div className="min-w-0 lg:col-span-8">
               <Quickstart chainId={protocol.chainId} seriesId={undefined} />
             </div>
@@ -108,18 +104,45 @@ function UseView() {
     );
   }
 
+  const go = (id: string): void => document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  const ACTION = cx(buttonClass('secondary', 'md'), 'no-underline hover:no-underline');
+
   return (
     <>
+      {view ? (
+        <div className="lg:-mt-10">
+          <UseSummary
+            protocol={protocol}
+            view={view}
+            symbol={symbol}
+            apiKey={held}
+            nowSeconds={Math.floor(Date.now() / 1000)}
+            actions={
+              <>
+                <button type="button" className={ACTION} onClick={() => go('key-head')}>
+                  API key
+                </button>
+                <button type="button" className={ACTION} onClick={() => go('try-head')}>
+                  Try it
+                </button>
+                <Link to="/markets" className={ACTION}>
+                  Buy more
+                </Link>
+              </>
+            }
+          />
+        </div>
+      ) : null}
+
       <section aria-labelledby="holdings-head" className="min-w-0">
-        <SheetHeader sheet={1} label="Units" title="Holdings" id="holdings-head" dek={holdingsDek(view, symbol)} aside={view ? <SourceLine source="CapacityToken" chainId={protocol.chainId} block={view.head.number} at={view.now} /> : undefined} />
-        <div className="mt-8 flex min-w-0 flex-col gap-8">
+        <Head id="holdings-head" title="Holdings" dek={holdingsDek(view, symbol)} aside={view ? <SourceLine source="CapacityToken" chainId={protocol.chainId} block={view.head.number} at={view.now} /> : undefined} />
+        <div className="mt-6 min-w-0">
           {query.isError && !view ? (
             <ErrorState label="Could not read your holdings" error={query.error} onRetry={() => void query.refetch()} />
           ) : view ? (
-            <>
-              {view.holdings.length > 0 ? <HoldingsStrip view={view} symbol={symbol} /> : null}
+            <div className={cx(PANEL, 'min-w-0 p-5 sm:p-6')}>
               <HoldingsTable protocol={protocol} view={view} symbol={symbol} />
-            </>
+            </div>
           ) : (
             <Loading chainId={protocol.chainId} />
           )}
@@ -127,8 +150,8 @@ function UseView() {
       </section>
 
       <section aria-labelledby="key-head" className="min-w-0">
-        <SheetHeader sheet={2} label="Access" title="API key" id="key-head" dek="Signed by your wallet for this gateway and chain, and never stored: no transaction, no fee." />
-        <div className="mt-8 grid min-w-0 gap-6 lg:grid-cols-12">
+        <Head id="key-head" title="API key" dek="Signed by your wallet for this gateway and chain, and never stored: no transaction, no fee." />
+        <div className="mt-6 grid min-w-0 gap-6 lg:grid-cols-12">
           <div className="min-w-0 lg:col-span-5">
             <ApiKeyPanel account={address} protocol={protocol} />
           </div>
@@ -140,22 +163,20 @@ function UseView() {
       </section>
 
       <section aria-labelledby="try-head" className="min-w-0">
-        <SheetHeader sheet={3} label="Console" title="Try it" id="try-head" dek="One streamed request through the gateway, metered against your units." />
-        <div className="mt-8 min-w-0">
+        <Head id="try-head" title="Try it" dek="One streamed request through the gateway, metered against your units." />
+        <div className="mt-6 min-w-0">
           <TryIt protocol={protocol} apiKey={usable} holdings={holdings} names={names} />
         </div>
       </section>
 
       <section aria-labelledby="usage-head" className="min-w-0">
-        <SheetHeader
-          sheet={4}
-          label="Metering"
-          title="Usage"
+        <Head
           id="usage-head"
+          title="Usage"
           dek="What the gateway metered for the key in use: what you may draw now, what you drew, request by request."
           aside={gatewayBase(protocol.chainId) !== null ? <GatewaySourceLine address={live} /> : undefined}
         />
-        <div className="mt-8 min-w-0">
+        <div className="mt-6 min-w-0">
           <UsagePanel protocol={protocol} apiKey={usable} names={names} tickers={tickers} />
         </div>
       </section>

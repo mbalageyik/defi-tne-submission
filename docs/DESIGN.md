@@ -1082,6 +1082,17 @@ PageHeader "Your capacity". Data: `useHoldings`, `useNames`, `useTokenSymbol`, `
   full-width Redeem); the API key panel before Quickstart; the key wraps anywhere (`break-code`) with Copy key
   under it; the Try it console full width with the answer in a scrolling box; usage tables stack.
 
+**Use as an account head (revision).** For a connected wallet the page opens with the panel "Capacity
+summary":
+- the throughput its units draw now as the lead figure, with the series in delivery and the API key's
+  state ("active · expires in 29 d", "none signed in this tab");
+- redeemable now, settling, upcoming (with the next start) and units held;
+- a row of actions (group "Capacity actions"): **Redeem all** (ink; one redeem per finalized series with a
+  payout, run in order), and API key, Try it and Buy more.
+
+Holdings (inside a panel), API key, Try it and Usage follow under compact headings (`SectionHead`). Their
+region names stay for the e2e journeys and the video. "Sign an API key" stays the page's one magenta.
+
 ### 4.8 Desk `/desk` and `/desk/:id` (desk-assurance group)
 
 Desk — PageHeader "Commitment slices" (glossary slice, ptu, corridor, consent). Data: `useDesk`, `useNames`,

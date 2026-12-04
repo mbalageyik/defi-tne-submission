@@ -16,6 +16,7 @@ import { Eligibility, EMPTY_REGISTRATION, RegisterForm, RegistryRecordView } fro
 import { Provenance } from '../components/atlas/Figure.js';
 import { buttonClass, cx } from '../components/atlas/classes.js';
 import { SellerSummary, SellerTabs } from '../components/provide/SellerDesk.js';
+import { SectionHead as Head } from '../components/SectionHead.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
@@ -159,21 +160,6 @@ export function positionsDek(data: ProviderConsole): string {
   const short = outcomes.filter((k) => k === 'short').length;
   const sold = data.positions.reduce((t, p) => t + p.lots, 0n);
   return `${plural(n, 'series', 'series')}, ${lotsText(sold)} sold: ${countText(open)} open, ${countText(n - open)} settled${short > 0 ? `, ${countText(short)} short` : ', none short'}.`;
-}
-
-/** A compact section head: the title, one line under it, and the source on the right. */
-function Head({ id, title, dek, aside }: { readonly id: string; readonly title: string; readonly dek?: ReactNode; readonly aside?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-rule pb-3">
-      <div className="min-w-0 max-w-3xl">
-        <h2 id={id} className="type-display text-h3 text-fg">
-          {title}
-        </h2>
-        {dek ? <p className="mt-1 text-pretty text-ui text-fg-2">{dek}</p> : null}
-      </div>
-      {aside ? <div className="min-w-0 text-caption text-fg-3">{aside}</div> : null}
-    </div>
-  );
 }
 
 function ProvideView() {
