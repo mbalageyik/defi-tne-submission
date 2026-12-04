@@ -56,7 +56,7 @@ import {
 import { explainError } from '../../lib/errors.js';
 import { useSelectedChainId } from '../../lib/network.js';
 import { isSnapshotChain, SNAPSHOT_READ_ONLY } from '../../lib/snapshot.js';
-import { bpsText, durationText, moneyText, timeText } from '../../lib/format.js';
+import { bpsText, moneyText, timeText } from '../../lib/format.js';
 import { parseDecimalInput, parseIntegerInput } from '../../lib/input.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { wagmiConfig } from '../../lib/wagmi.js';
@@ -66,7 +66,7 @@ import { Empty } from '../States.js';
 import { TextField } from '../TextField.js';
 import { TxButton } from '../TxButton.js';
 import { CorridorBar } from './Corridor.js';
-import { keepLast } from './glue.js';
+import { keepLast, spanText } from './glue.js';
 import { Choice } from './Intake.js';
 
 const ROLE_LABELS: Readonly<Record<DeskRole, string>> = {
@@ -104,7 +104,7 @@ function Step({ role, title, label, note, children }: { readonly role: string; r
         <h3 className="mt-1.5 type-display text-h3 text-fg">{keepLast(title)}</h3>
       </header>
       <div className="flex min-w-0 flex-col gap-4 lg:col-span-9">
-        {note ? <p className="max-w-prose text-body text-fg-2">{note}</p> : null}
+        {note ? <p className="max-w-prose text-pretty text-body text-fg-2">{note}</p> : null}
         {children}
       </div>
     </article>
@@ -129,6 +129,16 @@ function HashLine({ label, hash }: { readonly label: string; readonly hash: Hex 
 }
 
 const plain = (amount: bigint): string => moneyText(amount).replace(/^\$/, '').replace(/,/g, '');
+
+/**
+ * What a match escrows, in words: "ask $60,000.00 + buyer fee $120.00", or, in a mode without a buyer
+ * fee, "the ask; no buyer fee in RFQ mode" (never a fee of $0.00, which reads like a missing value).
+ */
+export function escrowParts(slice: { readonly askPrice: bigint; readonly mode: number }, buyerFee: bigint): string {
+  if (buyerFee > 0n) return `ask ${moneyText(slice.askPrice)} + buyer fee ${moneyText(buyerFee)}`;
+  const mode = SALE_MODE_LABELS[slice.mode as keyof typeof SALE_MODE_LABELS];
+  return mode ? `the ask; no buyer fee in ${mode} mode` : 'the ask; no buyer fee';
+}
 
 function AttestForm({ protocol, detail, action, symbol, mode }: ActionProps) {
   const s = detail.slice;
@@ -221,9 +231,9 @@ function ListForm({ protocol, detail, action, symbol, mode }: ActionProps) {
           error={days.error}
           hint={
             transferBy
-              ? `${timeText(transferBy)}: consent and execution must land by then${detail.maxTransferWindow !== undefined ? ` (at most ${durationText(detail.maxTransferWindow)} out)` : ''}`
+              ? `${timeText(transferBy)}: consent and execution must land by then${detail.maxTransferWindow !== undefined ? ` (at most ${spanText(detail.maxTransferWindow)} out)` : ''}`
               : detail.maxTransferWindow !== undefined
-                ? `at most ${durationText(detail.maxTransferWindow)} out`
+                ? `at most ${spanText(detail.maxTransferWindow)} out`
                 : undefined
           }
         />
@@ -246,7 +256,7 @@ function MatchPanel({ protocol, detail, action, symbol, mode }: ActionProps) {
     <Card
       action={action}
       mode={mode}
-      note={`Escrows ${moneyText(cash.escrowed)} ${symbol} (ask ${moneyText(s.askPrice)} + buyer fee ${moneyText(cash.buyerFee)}); refunded in full if consent is refused, execution fails or the slice expires.`}
+      note={`Escrows ${moneyText(cash.escrowed)} ${symbol} (${escrowParts(s, cash.buyerFee)}); refunded in full if consent is refused, execution fails or the slice expires.`}
     >
       <TxButton protocol={protocol} label={decision.plan && decision.plan.steps.length > 1 ? 'Approve and match' : 'Match'} plan={decision.plan} reason={action.reason ?? decision.reason} />
     </Card>
@@ -488,7 +498,7 @@ function SimpleAction({ protocol, detail, action, symbol, mode }: ActionProps) {
 export function HeldPayments({ protocol, amount, symbol }: { readonly protocol: DeployedProtocol; readonly amount: bigint; readonly symbol: string }) {
   return (
     <Step role="You" title="Payments held for you" label="Payments held for you">
-      <p className="max-w-prose text-body text-fg-2">
+      <p className="max-w-prose text-pretty text-body text-fg-2">
         <span className="type-figure text-fig-s text-fg">
           {moneyText(amount)} {symbol}
         </span>

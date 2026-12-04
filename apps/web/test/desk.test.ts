@@ -9,14 +9,34 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { sha256, stringToHex, zeroAddress, zeroHash, type Address, type Hex, type TypedDataDefinition } from 'viem';
+import {
+  CallExecutionError,
+  ContractFunctionExecutionError,
+  ContractFunctionRevertedError,
+  createPublicClient,
+  custom,
+  encodeErrorResult,
+  ExecutionRevertedError,
+  http,
+  HttpRequestError,
+  RpcRequestError,
+  sha256,
+  stringToHex,
+  zeroAddress,
+  zeroHash,
+  type Address,
+  type Hex,
+  type Transport,
+  type TypedDataDefinition,
+} from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { instrumentId, Roles, SaleMode, sliceIndexKey, SliceState } from '@tne/sdk';
+import { commitmentDeskAbi, instrumentId, Roles, SaleMode, sliceIndexKey, SliceState } from '@tne/sdk';
 import { roleLabel } from '../src/components/desk/Actions.js';
+import { NBSP } from '../src/components/atlas/tokens.js';
 import { askTone, isOpenSlice } from '../src/components/desk/SliceTable.js';
 import { bytes32Text } from '../src/lib/bytes.js';
 import { authorityMode, isSimulatedAuthority, nodeSigner, signConsentDecision, signExecutionConfirmation, WrongSignerError, type TypedDataSigner } from '../src/lib/consent.js';
-import { SNAPSHOT_CHAIN_ID } from '../src/lib/snapshotReplay.js';
+import { SNAPSHOT_CHAIN_ID, SnapshotMissError } from '../src/lib/snapshotReplay.js';
 import {
   authorityChanged,
   checkIntake,
@@ -29,6 +49,7 @@ import {
   floorOf,
   floorText,
   instrumentNameOf,
+  isFunctionAbsent,
   loadDesk,
   loadSliceDetail,
   noteText,
@@ -431,7 +452,7 @@ describe('desk plans', () => {
     assert.equal(planList(P, detail({}, { indexValue: 1_600_000n }), input).reason, 'Below the stolen-inventory floor: at least $64,000.00 (40% of the official slice index value)');
     assert.equal(planList(P, detail({ bestAlternative: 95_000_000_000n }), input).reason, 'The corridor is empty in this mode: the floor is above the ceiling');
     assert.equal(planList(P, detail(), { ...input, ask: 40_000_000_000n }).reason, 'The ask must be between $50,000.00 and $100,000.00');
-    assert.equal(planList(P, detail({}, { account: { balance: 1n, allowance: 0n } }), input).reason, 'The listing bond is $250.00 tUSDC; balance $0.00');
+    assert.equal(planList(P, detail({}, { account: { balance: 1n, allowance: 0n } }), input).reason, `The listing bond is $250.00${NBSP}tUSDC; balance $0.00${NBSP}tUSDC`);
     const list = [DESK, 'list', [3n, 60_000_000_000n, SaleMode.Desk, TRANSFER_BY]];
     assert.deepEqual(calls(planList(P, detail(), input).plan), [[CONTRACTS.USDC, 'approve', [DESK, 250_000_000n]], list]);
     assert.deepEqual(calls(planList(P, detail({}, { account: { balance: 1_000_000_000n, allowance: 250_000_000n } }), input).plan), [list]);
@@ -442,7 +463,7 @@ describe('desk plans', () => {
 
   it('matches by escrowing the ask plus the buyer fee', () => {
     const posted = slice({ mode: SaleMode.Posted });
-    assert.equal(planMatch(P, posted, { balance: 1n, allowance: 0n }, 'tUSDC').reason, 'Matching escrows $61,200.00 tUSDC; balance $0.00');
+    assert.equal(planMatch(P, posted, { balance: 1n, allowance: 0n }, 'tUSDC').reason, `Matching escrows $61,200.00${NBSP}tUSDC; balance $0.00${NBSP}tUSDC`);
     assert.deepEqual(calls(planMatch(P, posted, { balance: 70_000_000_000n, allowance: 0n }, 'tUSDC').plan), [
       [CONTRACTS.USDC, 'approve', [DESK, 61_200_000_000n]],
       [DESK, 'matchSlice', [3n]],
@@ -526,8 +547,10 @@ describe('consent signatures', () => {
     assert.equal(isSimulatedAuthority(authorityMode(31337, AUTHORITY, BUYER)), true);
     assert.deepEqual(authorityMode(31337, AUTHORITY, undefined), { kind: 'simulated', name: 'Provider consent desk (simulated)', index: 2 });
     assert.deepEqual(authorityMode(43113, AUTHORITY, BUYER), { kind: 'external', reason: `Only the consent authority ${AUTHORITY} signs; anyone can relay its signature` });
-    // the Demo snapshot records a local devnet: its authority is labelled simulated there too
+    // the Demo snapshot records a local devnet: its authority is labelled simulated there too, and stays the
+    // simulated one when it is the account viewed (a viewed account is not a wallet: nothing signs there)
     assert.equal(authorityMode(SNAPSHOT_CHAIN_ID, AUTHORITY, BUYER).kind, 'simulated');
+    assert.deepEqual(authorityMode(SNAPSHOT_CHAIN_ID, AUTHORITY, AUTHORITY), { kind: 'simulated', name: 'Provider consent desk (simulated)', index: 2 });
     assert.equal(authorityMode(31337, ADDR.atlas, BUYER).kind, 'external');
     assert.deepEqual(authorityMode(31337, null, BUYER), { kind: 'external', reason: 'No consent authority is set for this instrument' });
   });
@@ -591,6 +614,75 @@ describe('consent signatures', () => {
   });
 });
 
+/**
+ * What viem throws for a view the contract does not have, as the Hardhat node answers it: the call reverts
+ * with no data ("function selector was not recognized and there's no fallback function").
+ */
+const noSuchFunction = (functionName: string) => (): never => {
+  const message = "Transaction reverted: function selector was not recognized and there's no fallback function";
+  const rpc = new RpcRequestError({ body: { method: 'eth_call' }, url: 'http://127.0.0.1:8545', error: { code: 3, message, data: '0x' } });
+  const call = new CallExecutionError(new ExecutionRevertedError({ cause: rpc, message }), {});
+  throw new ContractFunctionExecutionError(new ContractFunctionRevertedError({ abi: [], data: '0x', functionName, message, cause: call }), { abi: [], functionName, args: [] });
+};
+
+describe('reads of views an older desk lacks', () => {
+  // A JSON-RPC endpoint that answers every eth_call with the reply under test, read through viem's own pipeline.
+  let server: Server;
+  let url: string;
+  let reply: Readonly<Record<string, unknown>> = {};
+  before(async () => {
+    server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => (body += c.toString()));
+      req.on('end', () => {
+        const rpc = JSON.parse(body) as { id: number };
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, ...reply }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  const failure = async (answer: Readonly<Record<string, unknown>>, transport?: Transport): Promise<unknown> => {
+    reply = answer;
+    const client = createPublicClient({ transport: transport ?? http(url, { retryCount: 0 }) });
+    try {
+      await client.readContract({ address: DESK, abi: commitmentDeskAbi, functionName: 'stolenInventoryFloor' });
+    } catch (e) {
+      return e;
+    }
+    throw new Error('the read succeeded');
+  };
+
+  it('treat only a missing function as absent: a revert with no data, or no data back', async () => {
+    // Hardhat: the selector is not recognized and there is no fallback
+    assert.equal(isFunctionAbsent(await failure({ error: { code: 3, message: "Transaction reverted: function selector was not recognized and there's no fallback function", data: '0x' } })), true);
+    // geth and coreth answer an empty revert with a plain "execution reverted" and no data
+    assert.equal(isFunctionAbsent(await failure({ error: { code: -32000, message: 'execution reverted' } })), true);
+    // an address without code answers with no data at all
+    assert.equal(isFunctionAbsent(await failure({ result: '0x' })), true);
+    assert.equal(isFunctionAbsent((() => { try { return noSuchFunction('claimable')(); } catch (e) { return e; } })()), true);
+  });
+
+  it('treat every other failure as a failure: a custom error, a reason, the RPC, a read the Demo snapshot did not record', async () => {
+    assert.equal(isFunctionAbsent(await failure({ error: { code: 3, message: 'execution reverted', data: '0x7c946ed7' } })), false);
+    const reason = encodeErrorResult({ abi: [{ type: 'error', name: 'Error', inputs: [{ type: 'string', name: 'message' }] }], errorName: 'Error', args: ['paused'] });
+    assert.equal(isFunctionAbsent(await failure({ error: { code: 3, message: 'execution reverted: paused', data: reason } })), false);
+    assert.equal(isFunctionAbsent(await failure({ error: { code: -32603, message: 'internal error' } })), false);
+    assert.equal(isFunctionAbsent(await failure({}, http('http://127.0.0.1:1', { retryCount: 0 }))), false);
+    const unrecorded = custom({
+      request: async ({ method }: { method: string }) => {
+        throw new SnapshotMissError(method);
+      },
+    });
+    assert.equal(isFunctionAbsent(await failure({}, unrecorded)), false);
+    assert.equal(isFunctionAbsent(new Error('Not in the demo snapshot')), false);
+    assert.equal(isFunctionAbsent(undefined), false);
+  });
+});
+
 describe('desk loaders', () => {
   beforeEach(() => resetLogCache());
 
@@ -602,7 +694,7 @@ describe('desk loaders', () => {
   const transition = (block: bigint, sliceId: bigint, from: number, to: number, note: Hex = zeroHash) =>
     eventLog(DESK, 'SliceTransition', block, { sliceId, from, to, actor: ADDR.ops, note });
   let indexKeyAsked: unknown;
-  const script = (authority: Address) =>
+  const script = (authority: Address, desk: Readonly<Record<string, unknown>> = {}) =>
     scriptedClient({
       head,
       reads: {
@@ -616,12 +708,21 @@ describe('desk loaders', () => {
           consentAuthority: authority,
           hasRole: ([role]: readonly unknown[]) => role === Roles.OPERATOR_ROLE,
           kybCleared: true,
+          // a desk deployed before these views: each read answers that the function does not exist
+          claimable: noSuchFunction('claimable'),
+          sliceAuthority: noSuchFunction('sliceAuthority'),
+          stolenInventoryFloor: noSuchFunction('stolenInventoryFloor'),
+          MAX_TRANSFER_WINDOW: noSuchFunction('MAX_TRANSFER_WINDOW'),
+          ...desk,
         },
         ComputePriceIndex: {
           latest: ([key]: readonly unknown[]) => {
             indexKeyAsked = key;
             return { period: 10n, value: 600_000n, vwap: 600_000n, publishedAt: START, n: 3, pairs: 2, flags: 1, volume: 1n };
           },
+          keyInfo: noSuchFunction('keyInfo'),
+          currentPeriod: noSuchFunction('currentPeriod'),
+          periodLength: noSuchFunction('periodLength'),
         },
         USDC: { balanceOf: 5_000_000n, allowance: 7n },
       },
@@ -648,6 +749,7 @@ describe('desk loaders', () => {
     assert.deepEqual(d.account, { address: SELLER, roles: { attestor: false, kyb: false, operator: true }, kybCleared: true, balance: 5_000_000n, allowance: 7n, claimable: 0n });
     assert.deepEqual([d.total, d.read, d.hiddenIntake], [2, 2, 0]);
     assert.equal(d.floorParams, undefined, 'a desk without floor parameters');
+    assert.equal(d.maxTransferWindow, undefined, 'a desk without the transfer cap');
     const { client: anonymous, calls } = script(AUTHORITY);
     assert.equal((await loadDesk(anonymous, P)).account, undefined);
     assert.ok(!calls.includes('CommitmentDesk.hasRole'));
@@ -719,9 +821,30 @@ describe('desk loaders', () => {
     assert.deepEqual(floorOf(params, { value: 600_000n, ageSeconds: 91n * DAY }), { ...params, reference: 0n, why: 'stale' });
     assert.deepEqual(floorOf(params, { value: 0n, ageSeconds: 0n }), { ...params, reference: 0n, why: 'no-value' });
     assert.deepEqual(floorOf({ ...params, bps: 0n }, { value: 600_000n, ageSeconds: 0n }), { bps: 0n, maxReferenceAge: 90n * DAY, reference: 0n, why: 'off' });
-    assert.equal(floorText(floorOf(params, { value: 600_000n, ageSeconds: 0n })), 'Stolen-inventory floor: asks at least 40% of the official slice index value while it is at most 90 d old');
+    assert.equal(floorText(floorOf(params, { value: 600_000n, ageSeconds: 0n })), `Stolen-inventory floor: asks at least 40% of the official slice index value while it is at most 90${NBSP}days old`);
     assert.match(floorText(floorOf(params, { value: 600_000n, ageSeconds: 91n * DAY })), /the value is older than that, so no floor applies$/);
     assert.equal(stolenInventoryMinAsk(100_000_000_000n, 600_000n, 2_000n), 12_000_000_000n, 'a lower governance floor');
+  });
+
+  it("reads an older desk's slice with the rules it had: the constant floor on any value, no recorded authority", async () => {
+    const d = await loadSliceDetail(script(AUTHORITY).client, P, 2n, undefined);
+    assert.deepEqual(d.floor, { bps: 4_000n, maxReferenceAge: undefined, reference: 600_000n, why: 'applies' });
+    assert.equal(d.sliceAuthority, undefined);
+    assert.equal(d.maxTransferWindow, undefined);
+  });
+
+  it('fails the read when the desk does not answer a view, rather than assume its default rules', async () => {
+    const down = (): never => {
+      throw new ContractFunctionExecutionError(new CallExecutionError(new HttpRequestError({ url: 'http://127.0.0.1:1', details: 'fetch failed' }), {}), {
+        abi: [],
+        functionName: 'stolenInventoryFloor',
+        args: [],
+      });
+    };
+    await assert.rejects(loadDesk(script(AUTHORITY, { stolenInventoryFloor: down }).client, P), ContractFunctionExecutionError);
+    await assert.rejects(loadSliceDetail(script(AUTHORITY, { stolenInventoryFloor: down }).client, P, 2n, undefined), ContractFunctionExecutionError);
+    await assert.rejects(loadSliceDetail(script(AUTHORITY, { sliceAuthority: down }).client, P, 2n, undefined), ContractFunctionExecutionError);
+    await assert.rejects(loadDesk(script(AUTHORITY, { claimable: down }).client, P, undefined, SELLER), ContractFunctionExecutionError);
   });
 
   it('says when a slice does not exist', async () => {

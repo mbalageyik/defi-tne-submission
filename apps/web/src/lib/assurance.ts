@@ -12,6 +12,7 @@
  */
 import { encodeAbiParameters, keccak256, type Address, type Hex, type PublicClient } from 'viem';
 import { assuranceVaultAbi, capacityExchangeAbi, capacityTokenAbi, coverCap, mockUsdcAbi, seriesTicker } from '@tne/sdk';
+import { spanText } from '../components/desk/glue.js';
 import { bytes32Text } from './bytes.js';
 import { moneyText, relativeText, timeText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
@@ -296,21 +297,8 @@ export function exitStatus(view: Pick<VaultView, 'exitRules'>, account: Pick<Vau
 /** No-break spaces in a short phrase (a date, a countdown, a span), so a line never splits it (DESIGN §6.5). */
 const unbroken = (text: string): string => text.replace(/ /g, '\u00a0');
 
-/**
- * A span of chain time in words, the one form the fund's pages use for the exit rules: "1 day",
- * "2 days", "6 hours"; the number and its unit never apart.
- */
-export function spanText(seconds: bigint): string {
-  const [n, unit] =
-    seconds > 0n && seconds % 86_400n === 0n
-      ? [seconds / 86_400n, 'day']
-      : seconds > 0n && seconds % 3_600n === 0n
-        ? [seconds / 3_600n, 'hour']
-        : seconds > 0n && seconds % 60n === 0n
-          ? [seconds / 60n, 'minute']
-          : [seconds, 'second'];
-  return unbroken(`${n} ${unit}${n === 1n ? '' : 's'}`);
-}
+/** A span of chain time in words ("1 day", "2 days"): one form for the fund's and the desk's pages. */
+export { spanText };
 
 /** Where the exit stands, in a sentence with its times (chain time, UTC) and the next step. */
 export function exitText(status: ExitStatus, rules: ExitRules | null, now: bigint): string {

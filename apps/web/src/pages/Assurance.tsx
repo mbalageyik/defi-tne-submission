@@ -12,7 +12,7 @@ import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { StatStrip } from '../components/atlas/StatStrip.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
 import { CopyButton } from '../components/CopyButton.js';
-import { unbroken } from '../components/desk/glue.js';
+import { keepLast, unbroken } from '../components/desk/glue.js';
 import { INK_LINK } from '../components/desk/SliceTable.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
@@ -30,7 +30,7 @@ export function AssurancePage() {
       <PageHeader
         kicker="Assurance"
         title="Delivery Assurance Fund"
-        lede="When a seller delivers short and its collateral does not cover the imbalance, the fund pays the rest to the series' buyers, up to a cap per claim. A levy on trade fees and deposits fill it."
+        lede="When a seller delivers short and its collateral does not cover the imbalance, the fund pays the rest to the series' buyers, up to a cap per claim. Deposits and a levy on trade fees fill it."
         glossary={['imbalance', 'levy', 'cover', 'exit']}
       />
       <ProtocolGate inline>
@@ -120,7 +120,7 @@ function AssuranceView() {
           }
           aside={
             <span className="flex min-w-0 flex-col items-start gap-2 lg:items-end">
-              <span>ERC-4626 shares of {v.name}</span>
+              <span className="max-w-full text-balance">{keepLast(`ERC-4626 shares of ${v.name}`)}</span>
               <span className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-2 lg:justify-end">
                 <AddressText address={v.address} />
                 <CopyButton text={v.address} what="fund address" />
@@ -157,7 +157,7 @@ function AssuranceView() {
             <h3 className="type-display text-h3 text-fg">The cap</h3>
             <p className="night m-0 max-w-none break-code rounded-md border border-night-line bg-night-3 px-4 py-3 font-mono text-code text-fg">{capText(v)}</p>
             <CapFigure view={v} symbol={symbol} />
-            <p className="max-w-prose text-body text-fg-2">
+            <p className="max-w-prose text-pretty text-body text-fg-2">
               One claim is one seller in one series. When a seller delivers short, buyers get the undelivered notional back plus an imbalance payment:
               the seller's collateral pays first, then the fund pays the rest, at most the cap and never more than it holds idle. A claim is covered
               once. Any part neither covers is shown as uncovered in the series' settlement, on its page under{' '}

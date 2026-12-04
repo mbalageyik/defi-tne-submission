@@ -27,7 +27,7 @@ export function NotFoundPage() {
         title="No page at this address"
         lede={
           <>
-            Nothing of Exchange of AI lives at{' '}
+            Nothing lives at{' '}
             {/* a short address stays on one line; a long one may break anywhere rather than run off the page */}
             <span className={cx(pathname.length <= 24 ? 'whitespace-nowrap' : 'break-code', 'type-key text-[0.92em] text-fg')}>{pathname}</span>; the two pages below
             are good places to pick up the route.
@@ -43,7 +43,7 @@ export function NotFoundPage() {
                 <Link to={p.to} className="inline-flex min-h-11 items-center type-display text-h3 text-fg underline decoration-rule-2 underline-offset-[6px] hover:decoration-fg">
                   <LinkArrow>{p.label}</LinkArrow>
                 </Link>
-                <p className="mt-1 max-w-prose text-caption text-fg-2">{p.what}</p>
+                <p className="mt-1 max-w-prose text-pretty text-caption text-fg-2">{p.what}</p>
               </li>
             ))}
           </ul>

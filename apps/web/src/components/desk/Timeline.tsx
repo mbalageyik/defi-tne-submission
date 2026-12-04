@@ -59,7 +59,7 @@ function StepDetail({ step, chainId, names }: { readonly step: TimelineStep; rea
   return (
     <>
       {step.actor ? (
-        <p className="mt-0.5 text-caption text-fg-2">
+        <p className="mt-0.5 text-balance text-caption text-fg-2">
           <Who address={step.actor} names={names} chainId={chainId} />
         </p>
       ) : null}
@@ -93,8 +93,9 @@ function Station({
         : step.status === 'upcoming'
           ? 'border-2 border-edge bg-ground'
           : 'border-2 border-dotted border-edge bg-ground';
+  // from 1024 px each station is an eleventh of the sheet: a 6 px gap leaves room for a name's last two words
   return (
-    <li aria-current={current ? 'step' : undefined} className="relative min-w-0 pb-5 pl-9 last:pb-0 lg:pb-0 lg:pl-0 lg:pr-2 lg:pt-8">
+    <li aria-current={current ? 'step' : undefined} className="relative min-w-0 pb-5 pl-9 last:pb-0 lg:pb-0 lg:pl-0 lg:pr-1.5 lg:pt-8">
       {segment ? <span aria-hidden="true" className={cx('absolute', SEGMENT[segment])} /> : null}
       <span aria-hidden="true" className={cx('absolute left-0 top-0.5 inline-flex size-[15px] items-center justify-center rounded-full lg:top-0', ring)}>
         {current ? <span className={cx('size-[5px] rounded-full', live ? 'bg-live-mark' : 'bg-fg')} /> : null}

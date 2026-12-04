@@ -9,6 +9,7 @@
 import { deskRoute, type SliceRecord } from '../../lib/desk.js';
 import { cx } from '../atlas/classes.js';
 import { StatusDot } from '../atlas/StatusDot.js';
+import { keepLast } from './glue.js';
 import { sliceStatus } from './status.js';
 
 function Ring({ filled }: { readonly filled: boolean }) {
@@ -20,8 +21,17 @@ function Ring({ filled }: { readonly filled: boolean }) {
   );
 }
 
-export function DeskRoute({ slices, className }: { readonly slices: readonly Pick<SliceRecord, 'state'>[]; readonly className?: string | undefined }) {
-  const { stations, exits } = deskRoute(slices);
+export function DeskRoute({
+  slices,
+  unlisted = 0,
+  className,
+}: {
+  readonly slices: readonly Pick<SliceRecord, 'state'>[];
+  /** Intake slices of other sellers the list leaves out until review: they stand In review all the same. */
+  readonly unlisted?: number | undefined;
+  readonly className?: string | undefined;
+}) {
+  const { stations, exits } = deskRoute(slices, unlisted);
   const closed = exits.reduce((n, e) => n + e.count, 0);
   return (
     <figure className={cx('m-0 min-w-0 max-lg:hidden', className)}>
@@ -34,6 +44,7 @@ export function DeskRoute({ slices, className }: { readonly slices: readonly Pic
               <Ring filled={s.count > 0} />
             </div>
             <p className={cx('mt-2.5 type-label text-balance', s.count > 0 ? 'text-fg' : 'text-fg-3')}>{s.label}</p>
+            {s.unlisted > 0 ? <p className="mt-1 text-caption text-fg-3">{keepLast(`${s.unlisted} of them not listed`)}</p> : null}
           </li>
         ))}
         <li className="min-w-0 border-l border-rule pl-5">
@@ -56,7 +67,7 @@ export function DeskRoute({ slices, className }: { readonly slices: readonly Pic
           ) : null}
         </li>
       </ol>
-      <figcaption className="mt-4 max-w-prose text-caption text-fg-3">
+      <figcaption className="mt-4 max-w-prose text-pretty text-caption text-fg-3">
         Slices by where they stand on the route every slice travels; a filled ring holds at least one. Each slice's own route, with its times, is on its page.
       </figcaption>
     </figure>

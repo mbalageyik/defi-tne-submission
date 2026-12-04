@@ -6,7 +6,17 @@
  * listing and matching plans, and the hashes and codes the desk records (SHA-256 of documents, short
  * reason codes). The contract stays the judge: every write is simulated before the wallet opens.
  */
-import { sha256, stringToBytes, stringToHex, type Address, type Hex, type PublicClient } from 'viem';
+import {
+  BaseError,
+  ContractFunctionZeroDataError,
+  ExecutionRevertedError,
+  sha256,
+  stringToBytes,
+  stringToHex,
+  type Address,
+  type Hex,
+  type PublicClient,
+} from 'viem';
 import {
   commitmentDeskAbi,
   computePriceIndexAbi,
@@ -28,13 +38,48 @@ import {
   type Corridor,
   type Deployment,
 } from '@tne/sdk';
+import { spanText, unbroken } from '../components/desk/glue.js';
 import { bytes32Text } from './bytes.js';
-import { optionalRead } from './chainReads.js';
-import { durationText, moneyText, timeText } from './format.js';
+import { moneyText, timeText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
 import { readHead, type ChainHead } from './market.js';
 import type { DeployedProtocol } from './protocol.js';
 import type { TxPlan, TxStep } from './tx.js';
+
+/**
+ * Whether a failed read says the contract has no such function: no data came back (an address without
+ * that code), or the call reverted with no data at all (a contract without the function and without a
+ * fallback). A failing RPC, a revert with a reason or a custom error, and a read the Demo snapshot did
+ * not record are not that.
+ */
+export function isFunctionAbsent(error: unknown): boolean {
+  if (!(error instanceof BaseError)) return false;
+  if (error.walk((e) => e instanceof ContractFunctionZeroDataError)) return true;
+  // the node said the call reverted (code 3, or "execution reverted"); an internal error or a timeout is not a revert
+  if (!error.walk((e) => e instanceof ExecutionRevertedError)) return false;
+  // revert data anywhere in the chain (a reason string or a custom error) means the function exists and ran
+  const carriesData = (e: unknown): boolean => {
+    const { raw, data } = e as { raw?: unknown; data?: unknown };
+    const inner = typeof data === 'object' && data !== null ? (data as { data?: unknown }).data : undefined;
+    return [raw, data, inner].some((x) => typeof x === 'string' && x !== '' && x !== '0x');
+  };
+  return !error.walk(carriesData);
+}
+
+/**
+ * A view that desks deployed before a review fix lack (the floor parameters, the transfer cap, the
+ * authority recorded at listing, held payments): undefined where the desk has no such function, so the
+ * page reads older deployments as they are. Any other failure fails the read, and the page shows its
+ * error state with Retry rather than a default the desk may not use.
+ */
+async function viewIfPresent<T>(read: Promise<T>): Promise<T | undefined> {
+  try {
+    return await read;
+  } catch (e) {
+    if (isFunctionAbsent(e)) return undefined;
+    throw e;
+  }
+}
 
 /** Instrument families the desk knows by name (the seed lists Azure OpenAI provisioned throughput units). */
 export const KNOWN_INSTRUMENTS: readonly string[] = ['PTU.AZURE-OPENAI'];
@@ -243,8 +288,8 @@ export async function loadDesk(
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'executionWindow' }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'paused' }),
     account ? readDeskAccount(client, protocol, account) : Promise.resolve(undefined),
-    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'stolenInventoryFloor' })),
-    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'MAX_TRANSFER_WINDOW' })),
+    viewIfPresent(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'stolenInventoryFloor' })),
+    viewIfPresent(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'MAX_TRANSFER_WINDOW' })),
   ]);
   const total = Number(count);
   const read = Math.min(total, Math.max(0, limit));
@@ -281,7 +326,7 @@ export async function readDeskAccount(client: PublicClient, protocol: DeployedPr
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'kybCleared', args: [account] }),
     client.readContract({ address: protocol.addresses.usdc, abi: mockUsdcAbi, functionName: 'balanceOf', args: [account] }),
     client.readContract({ address: protocol.addresses.usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [account, desk] }),
-    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'claimable', args: [account] })),
+    viewIfPresent(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'claimable', args: [account] })),
   ]);
   return { address: account, roles: { attestor, kyb, operator }, kybCleared, balance, allowance, claimable: claimable ?? 0n };
 }
@@ -365,10 +410,10 @@ export function floorOf(params: { readonly bps: bigint; readonly maxReferenceAge
   return { ...params, reference: official.value, why: 'applies' };
 }
 
-/** The floor in words for the slice page: "40% of the official slice index value while it is at most 90 d old". */
+/** The floor in words for the slice page: "40% of the official slice index value while it is at most 90 days old". */
 export function floorText(f: StolenInventoryFloor): string {
   const share = `${Number(f.bps) / 100}%`;
-  const age = f.maxReferenceAge !== undefined ? ` while it is at most ${durationText(f.maxReferenceAge)} old` : '';
+  const age = f.maxReferenceAge !== undefined ? ` while it is at most ${spanText(f.maxReferenceAge)} old` : '';
   switch (f.why) {
     case 'off':
       return 'Stolen-inventory floor: off (governance switched it off)';
@@ -410,15 +455,16 @@ export async function loadSliceDetail(
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'listingBond' }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'executionWindow' }),
     client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'paused' }),
-    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'sliceAuthority', args: [sliceId] })),
-    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'kybCleared', args: [slice.seller] })),
-    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'stolenInventoryFloor' })),
-    optionalRead(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'MAX_TRANSFER_WINDOW' })),
-    optionalRead(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'keyInfo', args: [key] })),
-    optionalRead(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'currentPeriod' })),
-    optionalRead(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'periodLength' })),
+    viewIfPresent(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'sliceAuthority', args: [sliceId] })),
+    viewIfPresent(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'kybCleared', args: [slice.seller] })),
+    viewIfPresent(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'stolenInventoryFloor' })),
+    viewIfPresent(client.readContract({ address: desk, abi: commitmentDeskAbi, functionName: 'MAX_TRANSFER_WINDOW' })),
+    viewIfPresent(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'keyInfo', args: [key] })),
+    viewIfPresent(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'currentPeriod' })),
+    viewIfPresent(client.readContract({ address: index, abi: computePriceIndexAbi, functionName: 'periodLength' })),
   ]);
-  // the floor uses the official value while it is young enough (a desk without the parameters: 40% of any value)
+  // the floor uses the official value while it is young enough; a desk deployed before the floor became a
+  // governance parameter applied its constant 40% to any value, so that is the rule read for such a desk
   const officialValue = info ? BigInt(info.officialValue) : BigInt(latest.value);
   const ageSeconds = info && current !== undefined && periodLength !== undefined ? (BigInt(current) - BigInt(info.officialPeriod)) * BigInt(periodLength) : 0n;
   const floor = floorOf(
@@ -870,7 +916,7 @@ export function planList(
   if (input.transferBy === undefined) return deny('Pick the transfer deadline');
   if (input.transferBy <= now) return deny('The transfer deadline must be in the future');
   if (detail.maxTransferWindow !== undefined && input.transferBy > now + detail.maxTransferWindow) {
-    return deny(`The transfer deadline can be at most ${durationText(detail.maxTransferWindow)} after listing`);
+    return deny(`The transfer deadline can be at most ${spanText(detail.maxTransferWindow)} after listing`);
   }
   if (slicePricePerFace(input.ask, slice.faceValue) === 0n) return deny('The ask is too small for this face value');
   if (belowFloor(input.ask, slice.faceValue, floor.reference, floor.bps)) {
@@ -882,7 +928,9 @@ export function planList(
   if (input.ask < c.floor || input.ask > c.ceiling) return deny(`The ask must be between ${moneyText(c.floor)} and ${moneyText(c.ceiling)}`);
   const steps: TxStep[] = [];
   if (listingBond > 0n) {
-    if (account && account.balance < listingBond) return deny(`The listing bond is ${moneyText(listingBond)} ${input.symbol}; balance ${moneyText(account.balance)}`);
+    if (account && account.balance < listingBond) {
+      return deny(`The listing bond is ${unbroken(`${moneyText(listingBond)} ${input.symbol}`)}; balance ${unbroken(`${moneyText(account.balance)} ${input.symbol}`)}`);
+    }
     if (!account || account.allowance < listingBond) steps.push(approve(protocol, listingBond, input.symbol));
   }
   steps.push(step(protocol, `List slice #${slice.id} at ${moneyText(input.ask)}`, 'list', [slice.id, input.ask, input.mode, input.transferBy]));
@@ -897,7 +945,7 @@ export function planMatch(
   symbol: string,
 ): DeskDecision {
   const { escrowed } = deskSettlement(slice.askPrice, slice.mode);
-  if (account && account.balance < escrowed) return deny(`Matching escrows ${moneyText(escrowed)} ${symbol}; balance ${moneyText(account.balance)}`);
+  if (account && account.balance < escrowed) return deny(`Matching escrows ${unbroken(`${moneyText(escrowed)} ${symbol}`)}; balance ${unbroken(`${moneyText(account.balance)} ${symbol}`)}`);
   const steps: TxStep[] = [];
   if (!account || account.allowance < escrowed) steps.push(approve(protocol, escrowed, symbol));
   steps.push(step(protocol, `Match slice #${slice.id}`, 'matchSlice', [slice.id]));
@@ -973,7 +1021,10 @@ export interface DeskStation {
   readonly label: string;
   /** The slice states the station holds (In review holds the four before listing). */
   readonly states: readonly number[];
+  /** Slices at the station, the ones not listed for this viewer included. */
   readonly count: number;
+  /** Of `count`, the intake slices of other sellers the list leaves out until review (In review only). */
+  readonly unlisted: number;
 }
 
 /** An exit some slices took off the route, with how many. */
@@ -997,11 +1048,15 @@ const ROUTE: readonly { readonly key: string; readonly label: string; readonly s
 /**
  * Where the slices on the desk stand, as the stations of the route every slice travels (the four review
  * states before listing make one station) and the exits taken off it, in lifecycle order; an exit with no
- * slice is left out.
+ * slice is left out. `unlisted` intake slices (other sellers', left out of the list until review) still
+ * stand In review, so they count there.
  */
-export function deskRoute(slices: readonly Pick<SliceRecord, 'state'>[]): { readonly stations: DeskStation[]; readonly exits: DeskExit[] } {
+export function deskRoute(slices: readonly Pick<SliceRecord, 'state'>[], unlisted = 0): { readonly stations: DeskStation[]; readonly exits: DeskExit[] } {
   const count = (state: number): number => slices.filter((s) => s.state === state).length;
-  const stations = ROUTE.map((r) => ({ ...r, count: r.states.reduce((n, state) => n + count(state), 0) }));
+  const stations = ROUTE.map((r) => {
+    const hidden = r.key === 'review' ? unlisted : 0;
+    return { ...r, count: r.states.reduce((n, state) => n + count(state), hidden), unlisted: hidden };
+  });
   const onRoute = new Set(ROUTE.flatMap((r) => r.states));
   const exitStates = [...new Set(slices.map((s) => s.state).filter((state) => !onRoute.has(state)))].sort((a, b) => a - b);
   const exits = exitStates.map((state) => ({ state, label: label(state), count: count(state) }));

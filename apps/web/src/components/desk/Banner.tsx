@@ -13,7 +13,7 @@ export function CautionBanner({ label, children, className }: { readonly label: 
       <span className="shrink-0 text-ui font-semibold">
         <StatusDot tone="caution" label={label} size="md" />
       </span>
-      <span className="min-w-0 max-w-prose text-ui text-fg">{children}</span>
+      <span className="min-w-0 max-w-prose text-pretty text-ui text-fg">{children}</span>
     </div>
   );
 }

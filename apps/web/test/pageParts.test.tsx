@@ -54,7 +54,7 @@ import type { CoverEntry, VaultView } from '../src/lib/assurance.js';
 import { CHAINS } from '../src/lib/chains.js';
 import { demoAccountAt, demoAccountOf, shortDemoName } from '../src/lib/demoAccounts.js';
 import { checkIntake, consentDeadline, corridorView, sliceTimeline, toSliceRecord, type DeskAccount, type DeskSnapshot, type SliceDetail, type SliceRecord, type SliceTransitionEvent } from '../src/lib/desk.js';
-import { durationText, lotsText, timeCell, timeText } from '../src/lib/format.js';
+import { lotsText, timeCell, timeText } from '../src/lib/format.js';
 import { parsePlace } from '../src/lib/geo.js';
 import { keyOfLabel, SDK_THRESHOLDS, type IndexKeyRow, type IndexKeysView } from '../src/lib/indexData.js';
 import type { IndexPointData, SeriesBookData } from '../src/lib/market.js';
@@ -542,6 +542,14 @@ describe('slice actions by role', () => {
     assert.ok(t.includes(`Anyone Expire After transfer-by (${timeText(TRANSFER_BY)}): full refund to the buyer, bond back to the seller. Expire Opens after the transfer deadline, ${timeText(TRANSFER_BY)}`), t);
   });
 
+  it('keeps the simulated wording on the Demo snapshot when the account viewed is the authority: a viewed account is no wallet', () => {
+    const d = sliceDetail(slice(3n, { ...MATCHED, state: SliceState.ConsentRequested }));
+    const t = text(inApp(<SliceActions protocol={{ ...LOCAL, chainId: SNAPSHOT_CHAIN_ID }} detail={d} symbol={SYM} account={AUTHORITY} />));
+    assert.match(t, /Consent authority · simulated Sign consent decision Simulated: Provider consent desk \(simulated\) is a demo key/);
+    assert.match(t, /Sign as the authority \(simulated\)/);
+    assert.ok(!t.includes('Sign with your wallet') && !t.includes('this wallet is'), t);
+  });
+
   it('asks for the real authority off the local devnet, where nothing signs for it', () => {
     const d = sliceDetail(slice(3n, { ...MATCHED, state: SliceState.ConsentRequested }));
     const out = inApp(<SliceActions protocol={FUJI} detail={d} symbol={SYM} account={undefined} />);
@@ -553,7 +561,10 @@ describe('slice actions by role', () => {
 
   it('offers the buyer the match with its escrow, the seller the withdrawal and anyone the expiry on a listed slice', () => {
     const t = text(inApp(<SliceActions protocol={LOCAL} detail={sliceDetail(slice(3n))} symbol={SYM} account={undefined} />));
-    assert.match(t, /Buyer Match Escrows \$60,000\.00 tUSDC \(ask \$60,000\.00 \+ buyer fee \$0\.00\); refunded in full if consent is refused, execution fails or the slice expires\. Approve and match Connect a wallet/);
+    assert.match(t, /Buyer Match Escrows \$60,000\.00 tUSDC \(the ask; no buyer fee in Desk mode\); refunded in full if consent is refused, execution fails or the slice expires\. Approve and match Connect a wallet/);
+    // a mode with a buyer fee names it
+    const posted = text(inApp(<SliceActions protocol={LOCAL} detail={sliceDetail(slice(3n, { mode: SaleMode.Posted }))} symbol={SYM} account={undefined} />));
+    assert.match(posted, /Escrows \$61,200\.00 tUSDC \(ask \$60,000\.00 \+ buyer fee \$1,200\.00\)/);
     assert.match(t, /Seller Delist Delists before a match: the listing bond comes back\. If a buyer matches first, the delisting fails and nothing moves; you can then back out of the match instead\. Delist Connect a wallet/);
     assert.match(t, /Anyone Expire/);
   });
@@ -621,7 +632,8 @@ describe('desk intake, KYB and rules', () => {
 
   it('states the bond, the execution window, the fees of each sale mode and whether trading is paused', () => {
     const open = text(inApp(<DeskParams snapshot={snapshot([])} symbol={SYM} />));
-    assert.ok(open.includes(`Listing bond $250.00 tUSDC Execution window ${durationText(7n * DAY)} after consent`));
+    // spans in words, the one form of the desk's and the fund's pages
+    assert.ok(open.includes('Listing bond $250.00 tUSDC Execution window 7 days after consent'), open);
     assert.match(open, /Fees by sale mode, charged only on success Mode Seller fee Buyer fee Desk 10\.00% 0\.00% RFQ 8\.00% 0\.00% Posted 8\.00% 2\.00%/);
     assert.match(open, /Trading open/);
     const paused = inApp(<DeskParams snapshot={snapshot([], { paused: true })} symbol={SYM} />);

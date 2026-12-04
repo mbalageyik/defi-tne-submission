@@ -18,7 +18,7 @@ import { Kv } from '../components/desk/Kv.js';
 import { ProvenanceLine } from '../components/desk/ProvenanceLine.js';
 import { DeskRoute } from '../components/desk/Route.js';
 import { Words } from '../components/desk/Words.js';
-import { askTone, INK_LINK, isOpenSlice, SliceStateDot, SliceTable, Who } from '../components/desk/SliceTable.js';
+import { askTone, INK_LINK, isOpenSlice, SliceStateDot, SliceTable, TAP_LINK, Who } from '../components/desk/SliceTable.js';
 import { finalText, sliceStatus } from '../components/desk/status.js';
 import { SliceTimelineView } from '../components/desk/Timeline.js';
 import { buttonClass, cx, LABEL, SEGMENT, SEGMENT_ITEM } from '../components/atlas/classes.js';
@@ -119,7 +119,8 @@ function DeskView() {
   if (!protocol.addresses.desk) return <NoDesk chainId={protocol.chainId} />;
   if (query.isError) return <ErrorState label="Could not read the desk" error={query.error} onRetry={() => void query.refetch()} />;
   const d = query.data;
-  const counts = d ? stageCounts(d.slices) : null;
+  // the dek and the route count every slice on the desk: the intake slices the list leaves out stand in review
+  const counts = d ? stageCounts([...d.slices, ...Array.from({ length: d.hiddenIntake }, () => ({ state: SliceState.Intake }))]) : null;
   return (
     <>
       {d?.paused ? (
@@ -142,7 +143,7 @@ function DeskView() {
           dek={d ? (counts ? `On the desk: ${counts}.` : 'No slice is on the desk yet.') : 'Every slice offered on the desk, newest first.'}
           aside={d ? <ProvenanceLine chainId={protocol.chainId} block={d.head.number} at={d.now} /> : undefined}
         />
-        {d && d.slices.length > 0 ? <DeskRoute slices={d.slices} className="mt-10" /> : null}
+        {d && d.slices.length + d.hiddenIntake > 0 ? <DeskRoute slices={d.slices} unlisted={d.hiddenIntake} className="mt-10" /> : null}
         <div className="mt-8 flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <span className="flex flex-wrap items-center gap-3">
             <span className={LABEL} id="which-slices">
@@ -167,10 +168,12 @@ function DeskView() {
         {d && (d.hiddenIntake > 0 || d.read < d.total) ? (
           <div className="mt-4 flex min-w-0 flex-wrap items-center gap-x-6 gap-y-3">
             {d.hiddenIntake > 0 ? (
-              <p className="max-w-prose text-caption text-fg-2">
-                {d.hiddenIntake === 1
-                  ? '1 slice in intake is not shown: anyone can open one, so only desk staff and its seller see it until an attestor has reviewed the documents.'
-                  : `${d.hiddenIntake} slices in intake are not shown: anyone can open one, so only desk staff and each slice's seller see them until an attestor has reviewed the documents.`}
+              <p className="max-w-prose text-pretty text-caption text-fg-2">
+                {keepLast(
+                  d.hiddenIntake === 1
+                    ? '1 slice in intake is not listed here until an attestor has reviewed its documents.'
+                    : `${d.hiddenIntake} slices in intake are not listed here until an attestor has reviewed their documents.`,
+                )}
               </p>
             ) : null}
             {d.read < d.total ? (
@@ -221,6 +224,17 @@ function DeskView() {
 
 const BACK = [{ to: '/desk', label: 'Desk' }] as const;
 
+/** The way on from an address that is not a slice: its own line, at least 44 px tall below 768 px and on touch screens. */
+function AllSlices() {
+  return (
+    <span className="mt-2 block">
+      <Link to="/desk" className={cx(INK_LINK, TAP_LINK, 'whitespace-nowrap')}>
+        <LinkArrow>All slices</LinkArrow>
+      </Link>
+    </span>
+  );
+}
+
 export function SlicePage() {
   const { id } = useParams();
   const sliceId = parseSliceId(id);
@@ -234,10 +248,8 @@ export function SlicePage() {
             title="No such slice"
             lede={
               <>
-                {`"${id ?? ''}" is not a slice id. `}
-                <Link to="/desk" className={cx(INK_LINK, 'whitespace-nowrap')}>
-                  <LinkArrow>All slices</LinkArrow>
-                </Link>
+                {`"${id ?? ''}" is not a slice id.`}
+                <AllSlices />
               </>
             }
           />
@@ -328,10 +340,8 @@ function SliceView({ sliceId }: { readonly sliceId: bigint }) {
         <SliceHeader sliceId={sliceId} />
         {query.error instanceof SliceNotFoundError ? (
           <Empty label="No such slice">
-            Slice #{String(sliceId)} is not on the desk on chain {protocol.chainId}.{' '}
-            <Link to="/desk" className={cx(INK_LINK, 'whitespace-nowrap')}>
-              <LinkArrow>All slices</LinkArrow>
-            </Link>
+            Slice #{String(sliceId)} is not on the desk on chain {protocol.chainId}.
+            <AllSlices />
           </Empty>
         ) : (
           <ErrorState label="Could not read the slice" error={query.error} onRetry={() => void query.refetch()} />
@@ -406,7 +416,13 @@ function SliceDetailView({
             size="m"
             value={moneyText(s.escrowed)}
             unit={symbol}
-            note={keepLast(cash && s.escrowed > 0n ? `ask + buyer fee ${moneyText(cash.buyerFee)}` : 'held from match until settlement or refund')}
+            note={keepLast(
+              cash && s.escrowed > 0n
+                ? cash.buyerFee > 0n
+                  ? `ask + buyer fee ${moneyText(cash.buyerFee)}`
+                  : `the ask; no buyer fee in ${modeName} mode`
+                : 'held from match until settlement or refund',
+            )}
           />
           <Stat label="Bond" size="m" value={moneyText(s.bond)} unit={symbol} note={keepLast(s.bond > 0n ? 'returned at settlement' : `listing bond ${moneyText(d.listingBond)}`)} />
           <Stat
@@ -488,7 +504,7 @@ function SliceDetailView({
                 {corridor ? (
                   <>
                     <CorridorBar view={corridor} symbol={symbol} askKind={tone === 'transacted' ? 'transacted' : 'posted'} />
-                    <p className="mt-4 max-w-prose text-caption text-fg-2">{floorText(d.floor)}.</p>
+                    <p className="mt-4 max-w-prose text-pretty text-caption text-fg-2">{floorText(d.floor)}.</p>
                   </>
                 ) : (
                   <Empty label="No corridor yet">{keepLast("The attestor records face value, provider billing and the seller's best alternative first.")}</Empty>

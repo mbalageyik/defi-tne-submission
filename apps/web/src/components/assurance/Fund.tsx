@@ -118,7 +118,7 @@ export function ExitPreview({ view, chainId }: { readonly view: VaultView; reado
         </span>
       </div>
       <ExitRail view={view} status={status} now={now} chainId={chainId} />
-      <p className="max-w-prose text-caption text-fg-2">
+      <p className="max-w-prose text-pretty text-caption text-fg-2">
         A depositor requests an exit, waits out a cooldown of {spanText(rules.cooldown)}, then withdraws inside a window of {spanText(rules.window)}. The rail
         shows a request made now; a window that passes unused needs a new{'\u00a0'}request.
       </p>
@@ -231,7 +231,7 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
               {twoStep && status ? (
                 <>
                   <ExitRail view={view} status={status} now={now} chainId={protocol.chainId} />
-                  <p className="max-w-prose text-ui text-fg" role="status">
+                  <p className="max-w-prose text-pretty text-ui text-fg" role="status">
                     {exitText(status, view.exitRules, now)}
                   </p>
                   <TxButton
@@ -282,7 +282,7 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
           )}
         </div>
       </div>
-      <p className="max-w-prose text-caption text-fg-2">
+      <p className="max-w-prose text-pretty text-caption text-fg-2">
         Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it. Withdrawals are limited to assets the
         fund holds idle
         {view.exitRules

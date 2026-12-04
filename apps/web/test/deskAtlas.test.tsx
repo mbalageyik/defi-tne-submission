@@ -14,7 +14,9 @@ import { CapFigure, exitRailProps } from '../src/components/assurance/Fund.js';
 import { SheetHeader } from '../src/components/atlas/SheetHeader.js';
 import { TimeRail } from '../src/components/atlas/TimeRail.js';
 import { NBSP } from '../src/components/atlas/tokens.js';
-import { keepLast, unbroken } from '../src/components/desk/glue.js';
+import { escrowParts } from '../src/components/desk/Actions.js';
+import { Choice } from '../src/components/desk/Intake.js';
+import { keepLast, spanText, unbroken } from '../src/components/desk/glue.js';
 import { TokenHead, Words } from '../src/components/desk/Words.js';
 import { corridorGeometry } from '../src/components/desk/Corridor.js';
 import { Kv } from '../src/components/desk/Kv.js';
@@ -75,6 +77,18 @@ describe('where the slices stand', () => {
     assert.ok(deskRoute([]).stations.every((s) => s.count === 0));
   });
 
+  it('counts the intake slices the list leaves out at In review, where they stand', () => {
+    const r = deskRoute(at(SliceState.Listed), 2);
+    assert.deepEqual(r.stations.map((s) => [s.label, s.count, s.unlisted]).slice(0, 2), [
+      ['In review', 2, 2],
+      ['Listed', 1, 0],
+    ]);
+    assert.ok(r.stations.slice(1).every((s) => s.unlisted === 0));
+    const t = text(renderToStaticMarkup(<DeskRoute slices={at(SliceState.Listed)} unlisted={1} />));
+    assert.match(t, /^1 In review 1 of them not listed 1 Listed/);
+    assert.ok(!text(renderToStaticMarkup(<DeskRoute slices={at(SliceState.Listed)} />)).includes('not listed'));
+  });
+
   it('draws the route as an ordered list: each station its count and name, filled where a slice stands, and the exits with their words', () => {
     const out = renderToStaticMarkup(<DeskRoute slices={at(SliceState.Listed, SliceState.Printed, SliceState.Refused)} />);
     assert.match(out, /<ol aria-label="Where the slices stand"/);
@@ -120,7 +134,7 @@ describe('glued text', () => {
     assert.equal(keepLast('its history stays on chain.'), `its history stays on${NBSP}chain.`);
     assert.equal(keepLast('Times from the desk\'s records, in UTC'), `Times from the desk's records, in${NBSP}UTC`);
     assert.equal(keepLast('alone'), 'alone');
-    assert.equal(unbroken('90 d'), `90${NBSP}d`);
+    assert.equal(unbroken('90 days'), `90${NBSP}days`);
     assert.equal(unbroken('4 Feb 2027 03:02 UTC'), `4${NBSP}Feb${NBSP}2027${NBSP}03:02${NBSP}UTC`);
   });
 
@@ -133,6 +147,41 @@ describe('glued text', () => {
     assert.equal(out, '<span class="whitespace-nowrap">Ostrava</span> <span class="whitespace-nowrap">GPU</span> <span class="whitespace-nowrap">Co-op</span>');
     assert.equal(text(out), 'Ostrava GPU Co-op');
     assert.equal(renderToStaticMarkup(<Words text="Kestrel" />), '<span class="whitespace-nowrap">Kestrel</span>');
+    // a trailing parenthetical stays with the word before it: "desk (simulated)" never leaves "(simulated)" alone
+    const simulated = renderToStaticMarkup(<Words text="Provider consent desk (simulated)" />);
+    assert.ok(simulated.endsWith(`<span class="whitespace-nowrap">desk${NBSP}(simulated)</span>`), simulated);
+    assert.equal(text(simulated), 'Provider consent desk (simulated)');
+    // in a table cell, a name of three words or more keeps its last two together; a two-word name is left as it is
+    assert.equal(renderToStaticMarkup(<Words text="Quarry Lane Logistics" keepLast />), `<span class="whitespace-nowrap">Quarry</span> <span class="whitespace-nowrap">Lane${NBSP}Logistics</span>`);
+    assert.equal(renderToStaticMarkup(<Words text="Fjord Health" keepLast />), '<span class="whitespace-nowrap">Fjord</span> <span class="whitespace-nowrap">Health</span>');
+  });
+
+  it('says a span of chain time in words, one form for the desk and the fund, the number never apart from its unit', () => {
+    assert.deepEqual([86_400n, 7n * 86_400n, 90n * 86_400n, 3_600n, 120n, 1n].map(spanText), ['1 day', '7 days', '90 days', '1 hour', '2 minutes', '1 second'].map(unbroken));
+  });
+
+  it('says what a match escrows, and never a buyer fee of $0.00', () => {
+    assert.equal(escrowParts({ askPrice: 60_000_000_000n, mode: SaleMode.Posted }, 1_200_000_000n), 'ask $60,000.00 + buyer fee $1,200.00');
+    assert.equal(escrowParts({ askPrice: 60_000_000_000n, mode: SaleMode.RFQ }, 0n), 'the ask; no buyer fee in RFQ mode');
+    assert.equal(escrowParts({ askPrice: 60_000_000_000n, mode: 9 }, 0n), 'the ask; no buyer fee');
+  });
+
+  it('glues each option of a choice: the label to its separator, the last two words of its note, and 44 px on phones and touch screens', () => {
+    const out = renderToStaticMarkup(
+      <Choice
+        legend="Decision"
+        name="consent-7"
+        value="approve"
+        onChange={() => undefined}
+        options={[
+          { value: 'approve', label: 'Approve', note: 'the assignment may execute' },
+          { value: 'refuse', label: 'Refuse', note: 'full refund to the buyer, bond back to the seller' },
+        ]}
+      />,
+    );
+    assert.ok(out.includes(`Refuse${NBSP}<span class="text-fg-3">· full refund to the buyer, bond back to the${NBSP}seller</span>`), out);
+    assert.equal((out.match(/max-md:min-h-11 pointer-coarse:min-h-11/g) ?? []).length, 2);
+    assert.ok(!out.includes('sm:min-h-0'));
   });
 });
 
@@ -244,7 +293,7 @@ describe('not found', () => {
   it('names the address asked for and the two places to go, on an empty stretch of the map', () => {
     const out = html(<NotFoundPage />);
     const t = text(out);
-    assert.match(t, /^Off the map No page at this address Nothing of Exchange of AI lives at \/nowhere\/at-all ?; the two pages below are good places to pick up the route\./);
+    assert.match(t, /^Off the map No page at this address Nothing lives at \/nowhere\/at-all ?; the two pages below are good places to pick up the route\./);
     assert.match(t, /Where to go Overview .+ Markets /);
     assert.match(out, /href="\/"/);
     assert.match(out, /href="\/markets"/);

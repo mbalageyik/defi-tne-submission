@@ -10,14 +10,15 @@ import { isAddress, type Address } from 'viem';
 import { useAccount } from 'wagmi';
 import { DESK_FEES, REGION_INFO, SALE_MODE_LABELS } from '@tne/sdk';
 import { checkIntake, KNOWN_INSTRUMENTS, planIntake, planSetKyb, type DeskSnapshot, type IntakeCheck, type IntakeForm } from '../../lib/desk.js';
-import { bpsText, durationText, moneyText } from '../../lib/format.js';
+import { bpsText, moneyText } from '../../lib/format.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { cx, FIELD_LABEL, LABEL, PANEL } from '../atlas/classes.js';
 import { StatusDot } from '../atlas/StatusDot.js';
+import { NBSP } from '../atlas/tokens.js';
 import { SelectField, TextField } from '../TextField.js';
 import { TxButton } from '../TxButton.js';
 import { Missing } from '../Value.js';
-import { keepLast, unbroken } from './glue.js';
+import { keepLast, spanText } from './glue.js';
 import { Kv } from './Kv.js';
 
 export const EMPTY_INTAKE: IntakeForm = { instrument: KNOWN_INSTRUMENTS[0] ?? '', region: 0, units: '', unit: 'PTU', termMonths: '', billing: 'prepaid' };
@@ -27,7 +28,12 @@ export function intakeReason(connected: boolean, errors: IntakeCheck['errors']):
   return connected ? Object.values(errors)[0] : 'Connect a wallet';
 }
 
-/** A choice between a few options with a line of meaning each: native radios, sentence-case labels. */
+/**
+ * A choice between a few options with a line of meaning each: native radios, sentence-case labels. The
+ * label is glued to the separator after it and the note's last two words to each other, so a line never
+ * starts with the separator or ends on one word (DESIGN §6.5). Each option is at least 44 px tall below
+ * 768 px and on touch screens (§6.9).
+ */
 export function Choice<V extends string>({
   legend,
   name,
@@ -46,10 +52,12 @@ export function Choice<V extends string>({
       <legend className={FIELD_LABEL}>{legend}</legend>
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-x-6">
         {options.map((o) => (
-          <label key={o.value} className="flex min-h-11 cursor-pointer items-start gap-2.5 py-1 sm:min-h-0">
+          <label key={o.value} className="flex cursor-pointer items-start gap-2.5 py-1 max-md:min-h-11 pointer-coarse:min-h-11">
             <input type="radio" name={name} checked={value === o.value} onChange={() => onChange(o.value)} className="mt-0.5 size-4 shrink-0 accent-fg" />
-            <span className="min-w-0 text-ui text-fg">
-              {o.label} <span className="text-fg-3">· {o.note}</span>
+            <span className="min-w-0 text-pretty text-ui text-fg">
+              {o.label}
+              {NBSP}
+              <span className="text-fg-3">· {keepLast(o.note)}</span>
             </span>
           </label>
         ))}
@@ -129,7 +137,7 @@ export function KybPanel({ protocol, snapshot }: { readonly protocol: DeployedPr
               a.kybCleared ? (
                 <StatusDot tone="ink" label="KYB-cleared" />
               ) : (
-                'not KYB-cleared: buyers are cleared by the desk before matching'
+                keepLast('not KYB-cleared: buyers are cleared by the desk before matching')
               )
             ) : (
               'no wallet connected'
@@ -155,15 +163,15 @@ export function DeskParams({ snapshot, symbol }: { readonly snapshot: DeskSnapsh
         wide
         items={[
           { label: 'Listing bond', value: `${moneyText(snapshot.listingBond)} ${symbol}` },
-          { label: 'Execution window', value: `${unbroken(durationText(snapshot.executionWindow))} after consent` },
-          snapshot.maxTransferWindow !== undefined ? { label: 'Transfer by', value: `at most ${unbroken(durationText(snapshot.maxTransferWindow))} after listing` } : null,
+          { label: 'Execution window', value: `${spanText(snapshot.executionWindow)} after consent` },
+          snapshot.maxTransferWindow !== undefined ? { label: 'Transfer by', value: `at most ${spanText(snapshot.maxTransferWindow)} after listing` } : null,
           snapshot.floorParams
             ? {
                 label: 'Stolen-inventory floor',
                 value:
                   snapshot.floorParams.bps === 0n
                     ? 'off'
-                    : `asks at least ${Number(snapshot.floorParams.bps) / 100}% of the official slice index value, while it is at most ${unbroken(durationText(snapshot.floorParams.maxReferenceAge))} old`,
+                    : `asks at least ${Number(snapshot.floorParams.bps) / 100}% of the official slice index value, while it is at most ${spanText(snapshot.floorParams.maxReferenceAge)} old`,
               }
             : null,
           {

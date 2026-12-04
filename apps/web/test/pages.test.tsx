@@ -159,6 +159,8 @@ describe('pages before their data arrives, with no wallet', () => {
     const s = page('/desk/abc', '/desk/:id', <SlicePage />);
     assert.match(text(s), /No such slice "abc" is not a slice id\. All slices/);
     assert.match(s, /href="\/desk"/);
+    // the way back is a 44 px target on phones and touch screens
+    assert.match(s, /<a class="[^"]*max-md:min-h-11[^"]*pointer-coarse:min-h-11[^"]*" href="\/desk"/);
     const km = page('/index/%E0%A4%A', '/index/:label', <IndexKeyPage />);
     assert.match(text(km), /No such key This address does not name an index key: a key reads like DGT\.G1\.USE\.D2\. All keys/);
     assert.match(km, /href="\/index"/);
@@ -196,9 +198,22 @@ describe('Desk pages with the chain read', () => {
     assert.match(t, /Open a slice A seller offers part of a commitment\. The terms go on chain as public JSON; the documents stay off chain until an attestor reviews them\./);
     assert.match(t, /Instrument family/);
     assert.ok(t.includes(`Desk rules Listing bond $250.00 ${SYM}`));
-    assert.match(t, /Transfer by at most 180 d after listing Stolen-inventory floor asks at least 40% of the official slice index value, while it is at most 90 d old/);
+    assert.match(t, /Transfer by at most 180 days after listing Stolen-inventory floor asks at least 40% of the official slice index value, while it is at most 90 days old/);
     assert.match(t, /KYB KYB-role holders clear accounts This account no wallet connected/);
     assert.ok(!t.includes('Paused'));
+  });
+
+  it("counts the intake slices it does not list in review, and says why they are not listed", () => {
+    const one = text(page('/desk', '/desk', <DeskPage />, seedDesk(snapshot({ hiddenIntake: 1, total: 3, read: 3 }))));
+    assert.match(one, /On the desk: 1 in review, 1 listed and 1 printed\./);
+    assert.match(one, /1 In review 1 of them not listed 1 Listed/);
+    assert.match(one, /2 of 2 slices shown/);
+    assert.match(one, /1 slice in intake is not listed here until an attestor has reviewed its documents\./);
+    const only = text(page('/desk', '/desk', <DeskPage />, seedDesk(snapshot({ slices: [], hiddenIntake: 2, total: 2, read: 2 }))));
+    assert.match(only, /On the desk: 2 in review\./);
+    assert.match(only, /No slices listed Every slice on the desk is still in intake; a slice is listed once an attestor has reviewed its documents\./);
+    assert.match(only, /2 slices in intake are not listed here until an attestor has reviewed their documents\./);
+    assert.ok(!only.includes('No commitment has been offered'));
   });
 
   it('says when governance has paused listing and matching', () => {
@@ -245,7 +260,7 @@ describe('Desk pages with the chain read', () => {
     );
     assert.ok(t.includes(`Seller ${shortDemoName(demoAccountAt(15).name)} Buyer ${shortDemoName(demoAccountAt(13).name)} Hub US East`), t);
     // Escrow and bond with what they are for; the ask is posted until printed.
-    assert.ok(t.includes(`Face value $100,000.00 ${SYM} the commitment's remaining value Ask $60,000.00 ${SYM} posted Escrow $60,000.00 ${SYM} ask + buyer fee $0.00 Bond $250.00 ${SYM} returned at settlement`), t);
+    assert.ok(t.includes(`Face value $100,000.00 ${SYM} the commitment's remaining value Ask $60,000.00 ${SYM} posted Escrow $60,000.00 ${SYM} the ask; no buyer fee in Desk mode Bond $250.00 ${SYM} returned at settlement`), t);
     // the lifecycle's dek: the state, since when, and what it means, as sentences; the aside says where the times come from
     assert.ok(t.includes(`Lifecycle Consent requested since ${timeCell(START + 6n * HOUR)} UTC. Waiting for the instrument's consent authority to sign.`), t);
     assert.match(t, /Times from the desk's records, in UTC/);
@@ -260,7 +275,7 @@ describe('Desk pages with the chain read', () => {
     assert.match(out, /title="a demo key on the local devnet stands in for the provider&#x27;s consent desk"/);
     // hashes in full (they wrap, never cut)
     assert.ok(t.includes(`Consent Simulated Authority Provider consent desk (simulated) At listing the same: it signs for this slice Letter hash ${LETTER}`), t);
-    assert.match(t, /Stolen-inventory floor: 40% of the official slice index value while it is at most 90 d old; no official value yet, so no floor applies\./);
+    assert.match(t, /Stolen-inventory floor: 40% of the official slice index value while it is at most 90 days old; no official value yet, so no floor applies\./);
     assert.ok(out.includes(dash('no consent yet')));
     assert.ok(out.includes(dash('set at consent')));
     assert.ok(out.includes(dash('not executed yet')));

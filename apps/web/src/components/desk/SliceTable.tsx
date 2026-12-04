@@ -53,11 +53,24 @@ export function SliceStateDot({ state, size }: { readonly state: number; readonl
  * An account by name: the short form of a demo account's name ("Corporate holder"), the full name and
  * the address as the tooltip; the short address when the name is unknown.
  */
-export function Who({ address, names, chainId, you = false }: { readonly address: string; readonly names: ReadonlyMap<string, string>; readonly chainId: number; readonly you?: boolean }) {
+export function Who({
+  address,
+  names,
+  chainId,
+  you = false,
+  keepLast = false,
+}: {
+  readonly address: string;
+  readonly names: ReadonlyMap<string, string>;
+  readonly chainId: number;
+  readonly you?: boolean;
+  /** Keep the last two words of a name of three or more together (a table cell with room for them). */
+  readonly keepLast?: boolean;
+}) {
   const full = nameOf(names, chainId, address);
   return (
     <span title={full ? `${full} · ${address}` : address}>
-      {full ? <Words text={shortDemoName(full)} /> : <span className="type-key">{shortAddress(address)}</span>}
+      {full ? <Words text={shortDemoName(full)} keepLast={keepLast} /> : <span className="type-key">{shortAddress(address)}</span>}
       {you ? <span className="text-fg-3"> · you</span> : null}
     </span>
   );
@@ -160,7 +173,13 @@ export function SliceTable({
       key: 'seller',
       header: 'Seller',
       hidePhone: true,
-      render: (s) => <Who address={s.seller} names={names} chainId={protocol.chainId} you={s.seller.toLowerCase() === me} />,
+      // a name that wraps breaks into even lines ("Solenne / Retail Group"), and a longer one keeps its last two
+      // words together ("Quarry / Lane Logistics") rather than leave one alone
+      render: (s) => (
+        <span className="block text-balance">
+          <Who address={s.seller} names={names} chainId={protocol.chainId} you={s.seller.toLowerCase() === me} keepLast />
+        </span>
+      ),
     },
   ];
   return (
@@ -173,6 +192,8 @@ export function SliceTable({
       empty={
         snapshot.slices.length > 0 ? (
           <Empty label="No open slice">{keepLast('No open slice: show all to see settled and closed ones.')}</Empty>
+        ) : snapshot.hiddenIntake > 0 ? (
+          <Empty label="No slices listed">{keepLast('Every slice on the desk is still in intake; a slice is listed once an attestor has reviewed its documents.')}</Empty>
         ) : (
           <Empty label="No slices">
             {keepLast(
