@@ -17,6 +17,7 @@ import { SheetHeader } from '../atlas/SheetHeader.js';
 import { CopyButton } from '../CopyButton.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Missing } from '../Value.js';
+import { TAP_LINK } from './Parts.js';
 
 interface RoleRow {
   readonly role: string;
@@ -49,7 +50,7 @@ export function sampleBase(chainId: number, base: string | null = liveGatewayBas
   return 'https://<your-gateway>';
 }
 
-export function StartHere() {
+export function StartHere({ sheet = 3 }: { readonly sheet?: number } = {}) {
   const chainId = useSelectedChainId();
   const demo = isDemoChain(chainId);
   const snapshot = isSnapshotChain(chainId);
@@ -61,44 +62,51 @@ export function StartHere() {
       key: 'role',
       header: 'Role',
       primary: true,
+      // the role on one line, what you do under it in balanced lines: no word is left alone on a line
       render: (r) => (
-        <span className="inline-flex items-center gap-2.5 font-medium text-fg">
-          <Symbol kind={r.symbol} className="text-fg" />
-          {r.role}
+        <span className="flex items-start gap-2.5 py-1">
+          <Symbol kind={r.symbol} className="mt-1 text-fg" />
+          <span className="min-w-0">
+            <span className="block font-medium text-fg sm:whitespace-nowrap">{r.role}</span>
+            <span className="sr-only">: </span>
+            <span className="mt-0.5 block text-balance text-fg-2">{r.what}</span>
+          </span>
         </span>
       ),
     },
-    { key: 'what', header: 'What you do here', block: true, render: (r) => <span className="text-fg-2">{r.what}</span> },
     {
       key: 'page',
       header: 'Page',
       nowrap: true,
       render: (r) => (
-        <Link to={r.to} className="font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+        <Link to={r.to} className={cx('font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg', TAP_LINK)}>
           <LinkArrow>{r.page}</LinkArrow>
         </Link>
       ),
     },
   ];
   if (demo) {
+    const verb = snapshot ? 'View as' : 'Act as';
     columns.push({
       key: 'demo',
-      header: snapshot ? 'View as (read-only)' : 'Act as (local devnet)',
+      // the dek says what the demo accounts are (read-only on the recording, no wallet on the devnet)
+      header: verb,
       nowrap: true,
-      render: (r) =>
-        r.demo === null ? (
-          <Missing why="no wallet needed to read" />
-        ) : (
-          <button type="button" className={buttonClass('secondary', 'sm')} onClick={() => void actAs(r.demo!)}>
-            {shortDemoName(demoAccountAt(r.demo).name)}
+      render: (r) => {
+        if (r.demo === null) return <Missing why="no wallet needed to read" />;
+        const name = shortDemoName(demoAccountAt(r.demo).name);
+        return (
+          <button type="button" aria-label={`${verb} ${name}`} className={buttonClass('secondary', 'sm')} onClick={() => void actAs(r.demo!)}>
+            {name}
           </button>
-        ),
+        );
+      },
     });
   }
   return (
     <section aria-labelledby="start-head">
       <SheetHeader
-        sheet={3}
+        sheet={sheet}
         label="Start here"
         id="start-head"
         title="Where to start, by what you do"
@@ -130,7 +138,7 @@ export function StartHere() {
               ? 'The local gateway of this devnet; sign a key on Use and draw on the units you hold.'
               : 'Point base_url at a gateway that serves this deployment; sign a key on Use and draw on the units you hold.'}
           </p>
-          <Link to="/use" className="mt-3 inline-flex text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+          <Link to="/use" className={cx('mt-3 inline-flex items-center text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg', TAP_LINK)}>
             <LinkArrow>Sign an API key on Use</LinkArrow>
           </Link>
         </div>

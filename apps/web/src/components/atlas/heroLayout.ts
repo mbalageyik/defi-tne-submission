@@ -4,7 +4,7 @@
  * a meridian, clear of the headline column and of both hubs), every label plate (no overlap with
  * anything), the flows from the providers into the board's rows, and the phone's numbered markers.
  */
-import { fitBox, HUBS, kmToPx, mercatorY, placeLabels, placeText, polylineHitsRect, project, rectsOverlap, routeFlow, sampleCubic, spreadSymbols, type GeoBounds, type HubCode, type LabelItem, type LabelPlacement, type MapView, type Place, type Rect } from '../../lib/geo.js';
+import { fitBox, HUBS, kmToPx, mercatorY, placeLabels, placeText, polylineHitsRect, project, rectsOverlap, routeFlow, sampleCubic, segmentCrossesLine, spreadSymbols, type GeoBounds, type HubCode, type LabelItem, type LabelPlacement, type MapView, type Place, type Rect } from '../../lib/geo.js';
 import { boardHeight, boardRowCentre, BOARD_HERO } from './IndexBoard.js';
 import { LABEL_STYLE, NAME_STYLE, TICK_STYLE, type TextStyle } from './text.js';
 
@@ -194,7 +194,8 @@ export interface HeroLayout {
   readonly labels: readonly LabelPlacement[];
   readonly flows: readonly HeroFlow[];
   readonly trunks: readonly HeroTrunk[];
-  readonly ports: readonly { readonly row: number; readonly side: 'l' | 'r' }[];
+  /** The board's ports (desktop): the row and side a flow ends at, live when a live flow does. */
+  readonly ports: readonly { readonly row: number; readonly side: 'l' | 'r'; readonly live: boolean }[];
   readonly regions: readonly RegionLabel[];
   /** Ids of providers whose label did not fit, in list order (numbered markers). */
   readonly listed: readonly string[];
@@ -204,6 +205,10 @@ export interface HeroLayout {
   readonly masks: readonly Rect[];
   /** Scale bar: 1,000 km at 50 degrees north (px). */
   readonly scale: { readonly x: number; readonly y: number; readonly length: number };
+  /** Leader lines that cross a flow (0 in a clean layout; the layout keeps a label rather than list it). */
+  readonly crossings: number;
+  /** Tablet: where the inset's frame went (see TabletFrame). */
+  readonly frame?: TabletFrame | undefined;
 }
 
 export interface HeroInput {
@@ -221,6 +226,11 @@ export interface HeroInput {
   readonly measure: Measure;
   /** Board height when it is not the hero board of `boardRows` (a notice in its place). */
   readonly boardHeight?: number | undefined;
+  /**
+   * Keep the room of a crowded hub's inset although no provider is known yet (desktop): the providers are
+   * being read, and the map must not grow under the reader when they arrive.
+   */
+  readonly reserveInset?: boolean | undefined;
 }
 
 /** Desktop and tablet map bounds: the North Atlantic from 97 W to 35 E. */
@@ -283,6 +293,9 @@ export const BOARD_GUTTER = 64;
 /** The board's neatline sits 4 px outside its edge (a 1 px outline 3 px out): its edge is 4 px in from the graticule line. */
 export const NEATLINE = 4;
 
+/** How far the board's corner ticks reach out of its edges (px; IndexBoard's CornerTicks). */
+export const BOARD_TICKS = 17;
+
 /** The parallel the board's top edge sits on (degrees north). */
 export const BOARD_PARALLEL = 60;
 
@@ -335,7 +348,8 @@ export function placeBoard(view: MapView, symbols: readonly HeroSymbol[], provid
       if (text.some((t) => rectsOverlap(t, r, 14))) continue;
       // a text block to the left that shares the board's height leaves a gutter for the flows
       if (text.some((t) => t.x < r.x && t.y < r.y + r.h && t.y + t.h > r.y && r.x - (t.x + t.w) < BOARD_GUTTER)) continue;
-      if (legend && rectsOverlap(legend, r, 12)) continue;
+      // the neatline's corner ticks reach 17 px out of the board: the legend keeps clear of them
+      if (legend && rectsOverlap(legend, r, BOARD_TICKS + 5)) continue;
       if (symbols.some((s) => rectsOverlap({ x: s.x - s.r, y: s.y - s.r, w: 2 * s.r, h: 2 * s.r }, r, 24))) continue;
       return r;
     }
@@ -346,13 +360,19 @@ export function placeBoard(view: MapView, symbols: readonly HeroSymbol[], provid
 // ── The enlarged inset of a crowded hub ───────────────────────────────────────────────────────────
 
 /** The inset's frame: padding around the land, room for the name plate on top (px). */
-export const INSET = { padX: 10, padTop: 28, padBottom: 10, height: 232, minWidth: 300, maxWidth: 440, gap: 22 } as const;
+export const INSET = { padX: 10, padTop: 28, padBottom: 10, height: 232, minWidth: 300, maxWidth: 440, gap: 18 } as const;
 
 /** Room between the inset's right edge and the board, for the hub's flow that turns up into the board's left port (px). */
 const INSET_FLOW_GAP = 56;
 
 /** Tablet: room kept between an inset and the map's bottom edge, where the flows run to their ports (px). */
 const TABLET_FLOW_BAND = 48;
+
+/** Tablet: room between an inset's side and the nearest port on the bottom edge, for the flows that turn down into it (px). */
+const TABLET_PORT_GAP = 36;
+
+/** Tablet: the distance between two ports on the bottom edge (px). */
+const TABLET_PORT_STEP = 28;
 
 /**
  * The hub whose providers crowd the main map: at least three of them within 180 by 110 px (the most
@@ -426,19 +446,21 @@ export function heroLayout(input: HeroInput, variant: 'desktop' | 'tablet'): Her
   const crowded = crowdedHub(heroSymbols(variant === 'tablet' ? tabletView(input) : heroView(input.width, 900, 730), input.providers), input.providers);
   const tries =
     variant === 'tablet'
-      ? (['beside', 'free', 'band'] as const).map((frame) => composeLayout(input, 'tablet', crowded, frame)).concat(composeLayout(input, 'tablet', null, 'free'))
+      ? (['beside', 'free', 'narrow', 'band'] as const).map((frame) => composeLayout(input, 'tablet', crowded, frame)).concat(composeLayout(input, 'tablet', null, 'free'))
       : [composeLayout(input, 'desktop', crowded, 'free'), composeLayout(input, 'desktop', null, 'free')];
+  // the fewest providers in the numbered list, then the fewest leaders across a flow
+  const better = (l: HeroLayout | null, than: HeroLayout | null): boolean => l !== null && (than === null || l.listed.length < than.listed.length || (l.listed.length === than.listed.length && l.crossings < than.crossings));
   let best: HeroLayout | null = null;
-  for (const l of tries) if (l && (!best || l.listed.length < best.listed.length)) best = l;
-  // an inset whose labels did not all fit: its flows may leave the cluster lower or higher instead
-  if (best && best.insets.length > 0 && best.listed.length > 0) {
-    const frame = best.insets[0]!;
-    for (const exit of ['low', 'high'] as const) {
-      const l =
-        variant === 'tablet'
-          ? (['beside', 'free', 'band'] as const).map((f) => composeLayout(input, 'tablet', crowded, f, exit)).reduce<HeroLayout | null>((a, b) => (b && (!a || b.listed.length < a.listed.length) ? b : a), null)
-          : composeLayout(input, 'desktop', frame.hub, 'free', exit);
-      if (l && l.listed.length < best.listed.length) best = l;
+  for (const l of tries) if (better(l, best)) best = l;
+  // an inset whose labels did not all fit, or whose leaders cross a feeder: its flows may leave the
+  // cluster lower or higher instead
+  if (best && best.insets.length > 0 && (best.listed.length > 0 || best.crossings > 0)) {
+    const hub = best.insets[0]!.hub;
+    // the frame that won keeps its place; only where its flows leave the cluster changes
+    const tabletFrame: TabletFrame = best.frame ?? 'free';
+    for (const exit of ['low', 'high', 'far'] as const) {
+      const l: HeroLayout | null = variant === 'tablet' ? composeLayout(input, 'tablet', crowded, tabletFrame, exit) : composeLayout(input, 'desktop', hub, 'free', exit);
+      if (better(l, best)) best = l;
     }
   }
   return best;
@@ -448,12 +470,14 @@ const tabletView = (input: HeroInput): MapView => heroView(input.width, input.he
 
 /**
  * Where a tablet inset goes: `beside` the flows' ports in the middle of the bottom edge, over the hub's
- * own place (`free`), or above a `band` kept clear for the flows that pass under it.
+ * own place (`free`, as wide as it can be; `narrow`, about two fifths of the map, so the ports beside it
+ * stay near the middle), or above a `band` kept clear for the flows that pass under it. Outside a band
+ * frame the ports move beside the inset, so no flow from elsewhere crosses its land.
  */
-type TabletFrame = 'beside' | 'free' | 'band';
+type TabletFrame = 'beside' | 'free' | 'narrow' | 'band';
 
 /** Where an inset's feeders meet, beside its cluster: level with its middle, or by its lower or upper edge. */
-type InsetExit = 'mid' | 'low' | 'high';
+type InsetExit = 'mid' | 'low' | 'high' | 'far';
 
 function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded: HubCode | null, tabletFrame: TabletFrame, exit: InsetExit = 'mid'): HeroLayout | null {
   const { width, providers, boardRows, measure } = input;
@@ -484,9 +508,9 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
       const free = placed.filter((_, i) => !inInset(i));
       const lowest = free.length ? Math.max(...free.map((sy) => sy.y)) : 0;
       let need = Math.max(input.height, Math.ceil(lowest + LABEL_ROOM + 12 + legendH + legendBottom));
-      if (crowded) need = Math.max(need, Math.ceil(textBottom + INSET.gap + INSET.height + 16 + legendH + legendBottom));
+      if (crowded || input.reserveInset) need = Math.max(need, Math.ceil(textBottom + INSET.gap + INSET.height + 16 + legendH + legendBottom));
       // the legend sits under the board where they share columns: try without it first, then under it
-      for (const h of [need, Math.max(need, Math.ceil(top + bh + 12 + legendH + legendBottom))]) {
+      for (const h of [need, Math.max(need, Math.ceil(top + bh + BOARD_TICKS + 5 + legendH + legendBottom))]) {
         if (h > max) continue;
         const v = viewWithParallel(width, h, BOARD_PARALLEL, top - NEATLINE);
         const b = placeBoard(v, free, outside, text, boardRows.length, top, input.boardHeight, legendAt(h));
@@ -517,14 +541,16 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
     const others = symbols.filter((_, i) => !inInset(i)).map((s) => ({ x: s.x - s.r, y: s.y - s.r, w: 2 * s.r, h: 2 * s.r }));
     // the flows run to ports in the middle of the bottom edge: a frame left (or right) of them lets the
     // hub's flow leave through its side; where there is no room for that, a band under the frame
-    const portsLeft = width / 2 - ((boardRows.length - 1) * 28) / 2 - 24;
-    const portsRight = width / 2 + ((boardRows.length - 1) * 28) / 2 + 24;
+    const portsLeft = width / 2 - ((boardRows.length - 1) * TABLET_PORT_STEP) / 2 - 24;
+    const portsRight = width / 2 + ((boardRows.length - 1) * TABLET_PORT_STEP) / 2 + 24;
     const frame = (w: number): Rect => {
       let x = Math.min(Math.max(cx - w / 2, 44), width - 8 - w);
       if (tabletFrame === 'beside') x = cx < width / 2 ? Math.min(x, portsLeft - w) : Math.max(x, portsRight);
       return { x: Math.round(x), y: Math.round(Math.min(Math.max(cy - h / 2, 8), legend.y - 12 - (tabletFrame === 'band' ? TABLET_FLOW_BAND : 0) - h)), w, h };
     };
-    for (let w = INSET.maxWidth; w >= INSET.minWidth; w -= 20) {
+    // `narrow`: a frame that leaves the middle of the bottom edge to the ports beside it
+    const widest = tabletFrame === 'narrow' ? Math.max(INSET.minWidth, Math.min(INSET.maxWidth, Math.floor((width * 0.42) / 20) * 20)) : INSET.maxWidth;
+    for (let w = widest; w >= INSET.minWidth; w -= 20) {
       const box = frame(w);
       if (box.x < 44 || box.x + box.w > width - 8) continue;
       if (others.some((o) => rectsOverlap(o, box, 16))) continue;
@@ -549,11 +575,22 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
   // ports and junctions: one per board row fed from each side
   const fed = providers.map((p) => (p.key ? boardRows.indexOf(p.key) : -1));
   const sideOf = (i: number): 'l' | 'r' | 'down' => (variant === 'tablet' ? 'down' : hubOf(providers[i]!) === 'USE' ? 'l' : 'r');
-  const portOf = (row: number, side: 'l' | 'r' | 'down'): Pt => {
-    if (side === 'down') {
-      const n = boardRows.length;
-      return [width / 2 + (row - (n - 1) / 2) * 28, height];
+  // tablet: the ports sit in the middle of the bottom edge, or beside an inset that would cover them (in
+  // a `band` frame the flows pass under the inset instead), so no flow from outside the inset has to
+  // cross its land to reach its port
+  const portSpan = (boardRows.length - 1) * TABLET_PORT_STEP;
+  let portStart = width / 2 - portSpan / 2;
+  if (variant === 'tablet' && inset && tabletFrame !== 'band') {
+    const b = inset.box;
+    if (portStart < b.x + b.w + TABLET_PORT_GAP && portStart + portSpan > b.x - TABLET_PORT_GAP) {
+      const after = b.x + b.w + TABLET_PORT_GAP;
+      const before = b.x - TABLET_PORT_GAP - portSpan;
+      if (after + portSpan <= width - 24) portStart = after;
+      else if (before >= 24) portStart = before;
     }
+  }
+  const portOf = (row: number, side: 'l' | 'r' | 'down'): Pt => {
+    if (side === 'down') return [portStart + row * TABLET_PORT_STEP, height];
     const b = board!;
     return [side === 'l' ? b.x : b.x + b.w, b.y + boardRowCentre(row)];
   };
@@ -587,7 +624,8 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
       const b = inset!.box;
       const east = side === 'l' || (side === 'down' && b.x + b.w / 2 < width / 2);
       const ky = exit === 'low' ? Math.max(...ys) + 24 : exit === 'high' ? Math.min(...ys) - 24 : cy;
-      k = east ? [Math.max(...xs) + (exit === 'mid' ? 30 : 24), ky] : [Math.min(...xs) - (exit === 'mid' ? 30 : 24), ky];
+      // `far`: level with the middle, by the frame's side, so the feeders can pass round the labels beside the cluster
+      k = exit === 'far' ? [east ? b.x + b.w - 14 : b.x + 14, ky] : east ? [Math.max(...xs) + (exit === 'mid' ? 30 : 24), ky] : [Math.min(...xs) - (exit === 'mid' ? 30 : 24), ky];
       k = [Math.min(Math.max(k[0], b.x + 12), b.x + b.w - 12), Math.min(Math.max(k[1], b.y + INSET.padTop + 6), b.y + b.h - 12)];
     }
     for (const i of idx) collectorOf.set(i, k);
@@ -627,8 +665,9 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
       }
     } else legs.push({ id: p.id, row, from: [sy.x, sy.y], to: junctionOf(row, side), side, self: sy, feeder: false, live: isLive(p), framed });
   });
-  // a feeder runs from a symbol to its collector: straight, or bowed around the cluster's other symbols
-  const feeder = (leg: Leg, plates: readonly Rect[]): { d: string; points: Pt[]; clear: boolean } => {
+  // a feeder runs from a symbol to its collector: straight, or bowed around the cluster's other symbols,
+  // the plates and the labels' leader lines
+  const feeder = (leg: Leg, plates: readonly Rect[], leaders: readonly (readonly [Pt, Pt])[]): { d: string; points: Pt[]; clear: boolean } => {
     const others = symbols.filter((o) => o !== leg.self).map(symbolBox);
     const [x0, y0] = leg.from;
     const [x1, y1] = leg.to;
@@ -642,16 +681,31 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
       const points = sampleCubic({ from: leg.from, c1, c2, to: leg.to }, 16);
       const inner = points.filter((pt) => Math.hypot(pt[0] - x0, pt[1] - y0) > 8);
       const score =
-        hard.filter((r) => polylineHitsRect(inner, r, 2)).length * 1e6 + others.filter((r) => polylineHitsRect(inner, r, 1)).length * 10 + plates.filter((r) => polylineHitsRect(inner, r, 1)).length * 100 + Math.abs(bow) / 100;
+        hard.filter((r) => polylineHitsRect(inner, r, 2)).length * 1e6 +
+        others.filter((r) => polylineHitsRect(inner, r, 1)).length * 10 +
+        plates.filter((r) => polylineHitsRect(inner, r, 1)).length * 100 +
+        leaders.filter(([a, b]) => segmentCrossesLine(a, b, inner)).length * 50 +
+        Math.abs(bow) / 100;
       const d = `M${x0.toFixed(1)} ${y0.toFixed(1)}C${c1[0].toFixed(1)} ${c1[1].toFixed(1)} ${c2[0].toFixed(1)} ${c2[1].toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`;
       if (!best || score < best.score) best = { d, points, score };
     }
     return { d: best!.d, points: best!.points, clear: best!.score < 1 };
   };
-  const route = (leg: Leg, plates: readonly Rect[]) =>
+  // desktop: the flow that leaves the inset keeps to its collector's band until it is out of the frame
+  // (the frame above and below the band counts as a plate), so the room around the cluster stays for its labels
+  const bandOf = (leg: Leg): Rect[] => {
+    if (!inset || !leg.framed || leg.feeder || leg.side === 'down') return [];
+    const b = inset.box;
+    const y = leg.from[1];
+    return [
+      { x: b.x, y: b.y, w: b.w, h: y - 10 - b.y },
+      { x: b.x, y: y + 10, w: b.w, h: b.y + b.h - y - 10 },
+    ].filter((r) => r.h > 0);
+  };
+  const route = (leg: Leg, plates: readonly Rect[], leaders: readonly (readonly [Pt, Pt])[] = []) =>
     leg.feeder
-      ? feeder(leg, plates)
-      : routeFlow(leg.from, leg.to, leg.side, { hard: leg.framed ? hard : [...hard, ...insetObstacle], plates, symbols: symbols.filter((o) => o !== leg.self).map(symbolBox) }, leg.side === 'down' ? 40 : 30);
+      ? feeder(leg, plates, leaders)
+      : routeFlow(leg.from, leg.to, leg.side, { hard: leg.framed ? hard : [...hard, ...insetObstacle], plates: [...plates, ...bandOf(leg)], symbols: symbols.filter((o) => o !== leg.self).map(symbolBox) }, leg.side === 'down' ? 40 : 30);
   // first pass: flows clear of the text and the board, for the region names and labels to avoid
   const draft = legs.map((leg) => route(leg, []));
   const lines = draft.map((r) => (r.points.length > 2 ? r.points.slice(2) : r.points));
@@ -673,34 +727,47 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
     { bounds, boxes: [...hard, ...insetObstacle, ...regions.map((r) => r.box), ...(variant === 'desktop' ? [scaleBox] : [])], lines },
   );
   // the inset's labels first keep clear of the flow that leaves the frame only; the feeders inside it
-  // are then routed around the plates, and a feeder that still crosses a plate becomes an obstacle for
-  // the next try (at worst every feeder is one, as on the main map). Inside the frame a thin leader may
-  // cross a dashed feeder; no plate ever sits on one.
+  // are then routed around the plates and the leader lines, and a feeder that still crosses a plate (or,
+  // strictly, a leader) becomes an obstacle for the next try (at worst every feeder is one, as on the main
+  // map). No plate ever sits on a feeder; no leader crosses one either, unless keeping every leader clear
+  // would send a provider's label to the numbered list.
   let framedLabels: LabelPlacement[] = [];
   if (inset) {
     const framedItems = items.filter((_, i) => inInsetNow(i));
     const frameBounds: Rect = { x: inset.box.x + 4, y: inset.box.y + 4, w: inset.box.w - 8, h: inset.box.h - 8 };
     const feeders = legs.map((leg, k) => ({ leg, k })).filter(({ leg }) => leg.framed && leg.feeder);
-    const blocking = new Set<number>();
-    for (let attempt = 0; attempt <= feeders.length; attempt++) {
-      const insetLines = lines.filter((_, k) => !(legs[k]!.framed && legs[k]!.feeder) || blocking.has(k));
-      framedLabels = placeLabels(framedItems, { bounds: frameBounds, boxes: [inset.title, inset.note], lines: insetLines });
-      const insetPlates = [...framedLabels.flatMap((l) => (l.box ? [l.box] : [])), inset.title, inset.note];
-      const crossing = feeders.filter(({ leg, k }) => {
-        if (blocking.has(k)) return false;
-        const pts = route(leg, insetPlates).points.filter((pt) => Math.hypot(pt[0] - leg.from[0], pt[1] - leg.from[1]) > 12);
-        return insetPlates.some((pl) => polylineHitsRect(pts, pl, 1));
-      });
-      if (crossing.length === 0) break;
-      for (const { k } of crossing) blocking.add(k);
+    const placeFramed = (strict: boolean): LabelPlacement[] => {
+      let out: LabelPlacement[] = [];
+      const blocking = new Set<number>();
+      for (let attempt = 0; attempt <= feeders.length; attempt++) {
+        const insetLines = lines.filter((_, k) => !(legs[k]!.framed && legs[k]!.feeder) || blocking.has(k));
+        out = placeLabels(framedItems, { bounds: frameBounds, boxes: [inset.title, inset.note], lines: insetLines });
+        const insetPlates = [...out.flatMap((l) => (l.box ? [l.box] : [])), inset.title, inset.note];
+        const insetLeaders = out.flatMap((l) => (l.leader ? [l.leader] : []));
+        const crossing = feeders.filter(({ leg, k }) => {
+          if (blocking.has(k)) return false;
+          const pts = route(leg, insetPlates, strict ? insetLeaders : []).points.filter((pt) => Math.hypot(pt[0] - leg.from[0], pt[1] - leg.from[1]) > 12);
+          return insetPlates.some((pl) => polylineHitsRect(pts, pl, 1)) || (strict && insetLeaders.some(([a, b]) => segmentCrossesLine(a, b, pts)));
+        });
+        if (crossing.length === 0) break;
+        for (const { k } of crossing) blocking.add(k);
+      }
+      return out;
+    };
+    const cost = (r: readonly LabelPlacement[]): number => r.filter((l) => l.mode === 'list').length * 1000 + r.filter((l) => l.mode === 'name').length;
+    framedLabels = placeFramed(true);
+    if (cost(framedLabels) > 0) {
+      const lenient = placeFramed(false);
+      if (cost(lenient) < cost(framedLabels)) framedLabels = lenient;
     }
   }
   const byId = new Map([...mainLabels, ...framedLabels].map((l) => [l.id, l] as const));
   const labels = providers.map((p) => byId.get(p.id)!);
   // second pass: flows around the plates
   const plates = [...labels.flatMap((l) => (l.box ? [l.box] : [])), ...regions.map((r) => r.box), ...(inset ? [inset.title, inset.note] : [])];
+  const leaders = labels.flatMap((l) => (l.leader ? [l.leader] : []));
   const flows: HeroFlow[] = legs.map((leg) => {
-    const r = route(leg, plates);
+    const r = route(leg, plates, leaders);
     return { id: leg.id, row: leg.row, d: r.d, points: r.points, clear: r.clear, live: leg.live };
   });
   const trunkRows = new Map<string, { row: number; side: 'l' | 'r' | 'down'; live: boolean }>();
@@ -713,10 +780,12 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
     const p = portOf(row, side);
     return { row, side, live, d: `M${j[0].toFixed(1)} ${j[1].toFixed(1)}L${p[0].toFixed(1)} ${p[1].toFixed(1)}` };
   });
-  const ports = [...trunkRows.values()].filter((t) => t.side !== 'down').map((t) => ({ row: t.row, side: t.side as 'l' | 'r' }));
+  const ports = [...trunkRows.values()].filter((t) => t.side !== 'down').map((t) => ({ row: t.row, side: t.side as 'l' | 'r', live: t.live }));
   const listed = labels.filter((l) => l.mode === 'list').map((l) => l.id);
   const markers = placeNumberMarkers(listed, symbols, plates);
   const length = scaleLength;
+  let crossings = 0;
+  for (const [a, b] of leaders) for (const f of flows) if (segmentCrossesLine(a, b, f.points.slice(1, -1))) crossings += 1;
   return {
     variant,
     height,
@@ -733,10 +802,10 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
     markers,
     masks: [...text.map((t) => grow(t, 20)), grow(legend, 4), ...(inset ? [inset.box] : [])],
     scale: { x: width - 40 - length, y: legend.y - 14, length },
+    crossings,
+    ...(variant === 'tablet' ? { frame: tabletFrame } : {}),
   };
 }
-
-// ── Phone: the hub map with numbered markers ──────────────────────────────────────────────────────
 
 export interface PhoneMarker {
   readonly id: string;
@@ -744,26 +813,6 @@ export interface PhoneMarker {
   readonly x: number;
   readonly y: number;
   readonly at: Pt;
-}
-
-/** The crop around every provider (with a margin), for the phone's hub map. */
-export function hubBounds(providers: readonly MapProvider[]): GeoBounds {
-  if (providers.length === 0) return { west: -85, east: 25, north: 62, south: 32 };
-  const lons = providers.map((p) => p.place.lon);
-  const lats = providers.map((p) => p.place.lat);
-  return { west: Math.min(...lons) - 10, east: Math.max(...lons) + 10, north: Math.min(70, Math.max(...lats) + 6), south: Math.max(20, Math.min(...lats) - 6) };
-}
-
-/** Numbered markers on the phone map: projected, then spread so that their rings (22 px) never touch. */
-export function phoneMarkers(providers: readonly MapProvider[], width: number, height: number): { view: MapView; markers: PhoneMarker[] } {
-  const view = fitBox(hubBounds(providers), width, height);
-  const at = providers.map((p) => project(view, p.place.lon, p.place.lat));
-  const spread = spreadSymbols(at, 28, { x: 12, y: 12, w: width - 24, h: height - 24 });
-  const markers = providers.map((p, i) => {
-    const [x, y] = spread[i]!;
-    return { id: p.id, n: i + 1, x, y, at: at[i]! };
-  });
-  return { view, markers };
 }
 
 // ── Phone: one inset map per hub, numbered markers on plates ──────────────────────────────────────
@@ -799,16 +848,27 @@ export function insetBounds(group: readonly MapProvider[]): GeoBounds {
 }
 
 /**
+ * The crop of a hub whose providers are not known yet (the phone while they are read): the region its
+ * providers usually fall in.
+ */
+export const HUB_CROP: Readonly<Record<HubCode, GeoBounds>> = {
+  USE: { west: -86, east: -71, north: 43, south: 35.5 },
+  EUW: { west: -11, east: 21, north: 60, south: 37 },
+  TRC: { west: 25, east: 45, north: 43, south: 35 },
+};
+
+/**
  * The phone's hub maps (docs/DESIGN.md §4.1): one inset per hub that has providers (US East, EU West,
  * then Turkiye), each `width` px wide and 180 to 280 px tall, its providers as numbered markers spread so
- * that no two plates touch, numbered like the list under the maps.
+ * that no two plates touch, numbered like the list under the maps. The hubs in `always` are drawn even
+ * without providers, from their usual crop (their land while the providers are read).
  */
-export function phoneInsets(providers: readonly MapProvider[], width: number): PhoneInset[] {
+export function phoneInsets(providers: readonly MapProvider[], width: number, always: readonly HubCode[] = []): PhoneInset[] {
   const out: PhoneInset[] = [];
   for (const hub of ['USE', 'EUW', 'TRC'] as const) {
     const group = providers.map((p, i) => ({ p, n: i + 1 })).filter(({ p }) => hubOf(p) === hub);
-    if (group.length === 0) continue;
-    const b = insetBounds(group.map((g) => g.p));
+    if (group.length === 0 && !always.includes(hub)) continue;
+    const b = group.length > 0 ? insetBounds(group.map((g) => g.p)) : HUB_CROP[hub];
     const spanX = (b.east - b.west) * RAD;
     const spanY = mercatorY(b.north) - mercatorY(b.south);
     const height = Math.round(Math.min(280, Math.max(180, (width * spanY) / spanX)));

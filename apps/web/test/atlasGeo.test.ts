@@ -32,7 +32,7 @@ import {
   type LabelItem,
   type Rect,
 } from '../src/lib/geo.js';
-import { heroLayout, hubBounds, labelSizes, mapName, phoneMarkers, subLine, type MapProvider } from '../src/components/atlas/heroLayout.js';
+import { HUB_CROP, heroLayout, labelSizes, mapName, phoneInsets, subLine, type MapProvider } from '../src/components/atlas/heroLayout.js';
 import { estimateTextWidth } from '../src/components/atlas/text.js';
 import { decodeRuns, isLand, landDots } from '../src/components/atlas/landMask.js';
 import { LAND } from '../src/assets/atlas/land.js';
@@ -285,14 +285,22 @@ describe('flows', () => {
 });
 
 describe('the phone map', () => {
-  it('numbers every provider and keeps the markers apart inside the crop', () => {
-    const { markers } = phoneMarkers(providers(), 350, 240);
-    assert.deepEqual(markers.map((m) => m.n), [...Array(11).keys()].map((i) => i + 1));
-    for (const m of markers) assert.ok(m.x >= 10 && m.x <= 340 && m.y >= 10 && m.y <= 230);
-    for (let i = 0; i < markers.length; i++)
-      for (let j = i + 1; j < markers.length; j++) assert.ok(Math.hypot(markers[i]!.x - markers[j]!.x, markers[i]!.y - markers[j]!.y) >= 20, `${markers[i]!.id} ${markers[j]!.id}`);
-    const b = hubBounds(providers());
-    assert.ok(b.west < -83 && b.east > 18);
+  it('draws the hubs from their usual crop while the providers are read, then from the providers', () => {
+    // before the providers arrive: US East and EU West, land only, no markers
+    const reading = phoneInsets([], 350, ['USE', 'EUW']);
+    assert.deepEqual(reading.map((i) => [i.hub, i.markers.length]), [['USE', 0], ['EUW', 0]]);
+    for (const inset of reading) assert.ok(inset.height >= 180 && inset.height <= 280, `${inset.hub} ${inset.height}`);
+    // every crop holds its hub's centre
+    for (const hub of ['USE', 'EUW', 'TRC'] as const) {
+      const b = HUB_CROP[hub];
+      const c = { USE: [-79.2, 39.4], EUW: [7.4, 48.6], TRC: [31.6, 39.3] }[hub];
+      assert.ok(c[0]! > b.west && c[0]! < b.east && c[1]! > b.south && c[1]! < b.north, hub);
+    }
+    // with the providers: every one numbered, each in its hub's inset, nothing drawn for an empty hub
+    const insets = phoneInsets(providers(), 350);
+    assert.deepEqual(insets.map((i) => i.hub), ['USE', 'EUW']);
+    assert.deepEqual(insets.flatMap((i) => i.markers.map((m) => m.n)).sort((a, b) => a - b), [...Array(11).keys()].map((i) => i + 1));
+    assert.deepEqual(phoneInsets([], 350), []);
   });
 });
 

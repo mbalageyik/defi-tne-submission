@@ -15,6 +15,10 @@ import { IndexFlag, indexKey, listDeployments, ProviderKind, ProviderStatus, Sou
 import type { Address, Hex } from 'viem';
 import { ToastProvider } from '../src/components/Toast.js';
 import { Parts, partsOf } from '../src/components/overview/Parts.js';
+import { withoutCaption } from '../src/components/overview/Hero.js';
+import { PhoneLayer } from '../src/components/atlas/HeroMap.js';
+import type { MapProvider } from '../src/components/atlas/heroLayout.js';
+import { parsePlace } from '../src/lib/geo.js';
 import { spanCell } from '../src/components/overview/SeriesStory.js';
 import { sampleBase } from '../src/components/overview/StartHere.js';
 import { buildBook } from '../src/lib/book.js';
@@ -36,6 +40,7 @@ import {
   partialSeries,
   pickStorySeries,
   printsIn,
+  providersSignature,
   recentTrades,
   shortSeries,
   storyFlow,
@@ -415,6 +420,63 @@ describe('the code card', () => {
   });
 });
 
+describe('the providers of the hero map', () => {
+  const p = (over: Partial<MapProvider> = {}): MapProvider => ({
+    id: '0xa',
+    name: 'Brightwater DC',
+    kind: 'dc',
+    grade: 2,
+    key: 'DGT.G2.EUW.D2',
+    place: parsePlace('H100 cluster, Frankfurt', 'Brightwater DC', 1)!,
+    status: 'active',
+    delivering: false,
+    live: false,
+    hardware: 'H100 cluster, Frankfurt',
+    ...over,
+  });
+
+  it('keep one signature while they read the same, so the map keeps its geometry between blocks', () => {
+    assert.equal(providersSignature([p()]), providersSignature([{ ...p() }]));
+    assert.notEqual(providersSignature([p()]), providersSignature([p({ delivering: true })]));
+    assert.notEqual(providersSignature([p()]), providersSignature([p({ live: true })]));
+    assert.notEqual(providersSignature([p()]), providersSignature([p({ key: 'DGT.G3.EUW.D1' })]));
+    assert.equal(providersSignature([]), '');
+  });
+
+  const phone = (read: Parameters<typeof PhoneLayer>[0]['read'], providers: readonly MapProvider[] = []): string =>
+    renderToStaticMarkup(<PhoneLayer width={390} providers={providers} board={<p>board</p>} legend={<p>legend</p>} recorded={false} read={read} />);
+
+  it('draw the hubs and say the chain is being read on a phone, never that no provider is registered', () => {
+    const out = phone({ state: 'loading', note: 'Reading chain 31337…' });
+    const t = text(out);
+    assert.ok(t.includes('Reading chain 31337…'), t);
+    assert.ok(!t.includes('No providers registered yet'), t);
+    // the land of US East and EU West, without markers
+    assert.match(out, /US EAST/);
+    assert.match(out, /EU WEST/);
+    assert.ok(!out.includes('aria-label="Providers on the map"'));
+  });
+
+  it('show the read error with its retry in place of the list, and the empty state only after a read', () => {
+    const failed = text(phone({ state: 'error', note: <button type="button">Retry</button> }));
+    assert.ok(failed.includes('Retry') && !failed.includes('No providers registered yet'), failed);
+    assert.ok(text(phone(undefined)).includes('No providers registered yet.'));
+    const listed = phone(undefined, [p()]);
+    assert.match(listed, /aria-label="Providers on the map"/);
+    assert.ok(text(listed).includes('Brightwater DC'));
+    // nothing to read on this network: a strip of land, no list and no hub maps
+    const none = phone({ state: 'none' });
+    assert.ok(!text(none).includes('No providers registered yet') && !none.includes('US EAST'), none);
+  });
+
+  it('say why a hero has no market: nothing deployed, the RPC down, a deployment record that does not match', () => {
+    assert.equal(withoutCaption(43113, { why: 'not-deployed' }), 'Chain 43113 · no market contracts deployed on this network');
+    assert.equal(withoutCaption(31337, { state: 'down', error: new Error('x') }), 'Chain 31337 · the RPC is not answering');
+    assert.equal(withoutCaption(31337, { state: 'stale', missing: [] }), 'Chain 31337 · the deployment record does not match the chain');
+    assert.equal(withoutCaption(31337, { state: 'wrong-chain', rpcChainId: 1 }), 'Chain 31337 · the RPC answers as chain 1');
+  });
+});
+
 describe('the Overview page', () => {
   const page = (seed?: (qc: QueryClient) => void, children: ReactNode = <OverviewPage />): string => {
     const qc = createQueryClient();
@@ -444,6 +506,9 @@ describe('the Overview page', () => {
     // the sheets: the market, one series, where to start
     assert.match(t, /Sheet 1 · Market .*Sheet 2 · One series, start to finish .*Sheet 3 · Start here/);
     assert.equal((out.match(/<h1/g) ?? []).length, 1);
+    // the demo buttons name their action and the account; the column head says the action in two words
+    assert.match(out, /aria-label="Act as Lisbon Homelab"[^>]*>Lisbon Homelab</);
+    assert.ok(!t.includes('(local devnet)') && !t.includes('READ-'), t);
   });
 
   it('says plainly when nothing has settled yet', () => {
@@ -461,6 +526,9 @@ describe('the Overview page', () => {
     assert.match(t, /Buy compute Sell capacity Read the index/);
     assert.match(t, /Not deployed on Avalanche Fuji/);
     assert.ok(!t.includes('Sheet 1 · Market') && !t.includes('Sheet 2'), 'no market sheets without contracts');
+    // where to start is then the first sheet, and the edition line says why nothing is read
+    assert.ok(t.includes('Sheet 1 · Start here'), t);
+    assert.ok(t.includes('no market contracts deployed on this network'), t);
     assert.ok(t.includes('Where to start, by what you do'));
     assert.ok(!t.includes('127.0.0.1'), 'the code sample never shows a local address off the local devnet');
     setSelectedChainId(31337);

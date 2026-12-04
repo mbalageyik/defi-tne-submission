@@ -9,13 +9,12 @@
  * Motion carries data and stops under reduced motion; the still map says the same.
  */
 import { cloneElement, Fragment, isValidElement, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { placeText, type Rect } from '../../lib/geo.js';
+import { fitBox, placeText, type GeoBounds, type HubCode, type Rect } from '../../lib/geo.js';
 import { cx } from './classes.js';
 import { DotLayer, Graticule, type Glow } from './DotMap.js';
 import { BOARD_HERO, boardRowCentre, type BoardPort } from './IndexBoard.js';
 import { hardwareShort, heroLayout, isLive, mapName, MARKER_PLATE, numberPlateSize, phoneInsets, PLATE_LINES, REGION_STYLE, subLine, type HeroInset, type HeroLayout, type MapProvider, type PhoneInset } from './heroLayout.js';
 import { Symbol } from './icons.js';
-import { DotLayer as PhoneDots } from './DotMap.js';
 import { StatusDot } from './StatusDot.js';
 import { textWidth } from './text.js';
 import { useElementWidth, useFontsReady, useIsoLayoutEffect } from './useMeasure.js';
@@ -31,9 +30,22 @@ export interface HeroMapProps {
   readonly boardRows: readonly string[];
   /** Provenance in corner brackets: chain, block, chain time, how positions are found, "Mercator". */
   readonly caption: ReactNode;
-  readonly variant?: 'auto' | 'desktop' | 'tablet' | 'phone' | undefined;
-  /** The headline column (kicker, headline, lede, buttons, note), set on the map's north-west. */
+  /** `auto`: desktop from 1280 px where it fits; `stacked`: never the desktop, the phone below 768 px. */
+  readonly variant?: 'auto' | 'stacked' | 'desktop' | 'tablet' | 'phone' | undefined;
+  /** The headline column (kicker, headline, lede, buttons), set on the map's north-west. */
   readonly children?: ReactNode | undefined;
+  /**
+   * What follows the headline column (the network note and the terms): in the column on the tablet and
+   * the phone; from 1280 px a row under the map, so the first screen holds the map with both hubs.
+   */
+  readonly notes?: ReactNode | undefined;
+  /**
+   * The providers' read when it has not succeeded (docs/DESIGN.md §4.1). `loading` and `error` draw the
+   * land at once (the phone's hub maps from the hubs alone) and keep the room of the providers' inset;
+   * `none` means there is nothing to read on this network (the phone draws a strip of land). `note` is
+   * said in the provider list's place: "Reading chain 31337…", or an ErrorState with Retry.
+   */
+  readonly providersRead?: { readonly state: 'loading' | 'error' | 'none'; readonly note?: ReactNode } | undefined;
   /** A note in the legend (no gateway in this build: no delivering marks). */
   readonly legendNote?: ReactNode | undefined;
   /**
@@ -79,7 +91,7 @@ type LegendBox = { readonly x: number; readonly w: number; readonly h: number };
  * so their boxes can be measured first and the layout chosen from them (no flip-flopping between a
  * desktop that does not fit and a tablet that would).
  */
-export function HeroMap({ providers, board, boardRows, caption, variant = 'auto', children, legendNote, recorded = false, className }: HeroMapProps) {
+export function HeroMap({ providers, board, boardRows, caption, variant = 'auto', children, notes, legendNote, recorded = false, providersRead, className }: HeroMapProps) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const heroRef = useRef<HTMLDivElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
@@ -88,12 +100,17 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
   const fonts = useFontsReady();
 
   const wantDesktop = variant === 'desktop' || (variant === 'auto' && width >= HERO_DESKTOP_MIN);
+  // while the providers are read, the desktop keeps the room their inset takes, so nothing jumps when they arrive
+  const reserveInset = providersRead?.state === 'loading' || providersRead?.state === 'error';
   const desktop = useMemo(() => {
     if (!wantDesktop || width === 0 || boxes.text.length === 0) return null;
-    const minHeight = Math.round(Math.min(760, Math.max(680, width * 0.5)));
-    return heroLayout({ width, height: minHeight, maxHeight: 1100, providers, boardRows, text: boxes.text, legend: boxes.legend ?? undefined, legendBottom: 20, measure: textWidth }, 'desktop');
-  }, [wantDesktop, width, boxes, providers, boardRows, fonts]);
-  const mode = desktop ? 'desktop' : width === 0 ? 'pending' : variant === 'phone' || (variant === 'auto' && width < 768) ? 'phone' : 'tablet';
+    const minHeight = Math.round(Math.min(720, Math.max(640, width * 0.46)));
+    return heroLayout({ width, height: minHeight, maxHeight: 1100, providers, boardRows, text: boxes.text, legend: boxes.legend ?? undefined, legendBottom: 20, measure: textWidth, reserveInset }, 'desktop');
+  }, [wantDesktop, width, boxes, providers, boardRows, fonts, reserveInset]);
+  const mode = desktop ? 'desktop' : width === 0 ? 'pending' : variant === 'phone' || ((variant === 'auto' || variant === 'stacked') && width < 768) ? 'phone' : 'tablet';
+  // from 1280 px the notes leave the column for a row under the map (decided on the width, so the column
+  // measured for the desktop layout is the one the desktop shows)
+  const notesBelow = wantDesktop;
   // measured again whenever the layout changes (the legend moves into another parent) or the fonts
   // arrive: an observer of an element no longer on the page would leave the layout on stale boxes
   useIsoLayoutEffect(() => {
@@ -117,10 +134,13 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
   }, [mode, fonts]);
   const listed = desktop?.listed ?? [];
   const fed = providers.filter((p) => p.key !== null && boardRows.includes(p.key));
+  const readNote = providersRead?.note ?? null;
   const legend = (
     <div ref={legendRef} className="w-fit max-w-full">
       <Legend
         caption={caption}
+        // the phone says it in the list's place
+        status={mode !== 'phone' && providersRead?.state === 'loading' ? readNote : null}
         note={legendNote}
         recorded={recorded}
         liveFlows={mode !== 'phone' && !recorded && fed.some(isLive)}
@@ -142,8 +162,9 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
       <div ref={heroRef} className={cx('relative', mode === 'desktop' && 'overflow-x-clip')} style={desktop ? { height: desktop.height } : undefined}>
         {desktop ? <DesktopLayer width={width} layout={desktop} providers={providers} recorded={recorded} /> : null}
         {column(
-          <div ref={textRef} className={cx('pointer-events-auto relative flex flex-col items-start', mode === 'phone' ? 'pt-8' : mode === 'desktop' ? 'pt-14' : 'pt-10')}>
+          <div ref={textRef} className={cx('pointer-events-auto relative flex flex-col items-start', mode === 'phone' ? 'pt-8' : 'pt-10')}>
             {children}
+            {notesBelow ? null : notes}
           </div>,
           'pointer-events-none relative',
         )}
@@ -154,13 +175,18 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
         ) : null}
         {mode === 'desktop' ? column(legend, 'absolute right-0 bottom-0 left-0 pb-5') : null}
       </div>
+      {/* the desktop composition did not fit (a very tall column): the notes right under the column */}
+      {notesBelow && notes && mode !== 'desktop' ? column(<div className="flex flex-col items-start">{notes}</div>) : null}
       {/* providers whose label found no room on the map, by their number (kept out of the legend, whose height the map depends on) */}
       {mode === 'desktop' && listed.length > 0 ? column(<ProviderList providers={providers} listed={listed} visible recorded={recorded} />, 'mt-1') : null}
-      {mode === 'tablet' ? <TabletLayer width={width} providers={providers} boardRows={boardRows} board={offMap(board)} legend={legend} column={column} recorded={recorded} /> : null}
-      {mode === 'phone' ? <PhoneLayer width={width} providers={providers} board={offMap(board)} legend={legend} recorded={recorded} /> : null}
+      {mode === 'desktop' && providersRead?.state === 'error' && readNote ? column(<div className="mt-4">{readNote}</div>) : null}
+      {mode === 'desktop' && notes ? column(<div className="flex flex-col items-start gap-x-10 lg:flex-row lg:items-start lg:[&>*]:mt-0">{notes}</div>, 'mt-6') : null}
+      {mode === 'tablet' ? <TabletLayer width={width} providers={providers} boardRows={boardRows} board={offMap(board)} legend={legend} column={column} recorded={recorded} readError={providersRead?.state === 'error' ? readNote : null} /> : null}
+      {mode === 'phone' ? <PhoneLayer width={width} providers={providers} board={offMap(board)} legend={legend} recorded={recorded} read={providersRead} /> : null}
       {/* before the first measurement (and on the server): the board and the legend under the headline */}
       {mode === 'pending' ? column(<div className="mt-8">{offMap(board)}<div className="mt-4">{legend}</div></div>) : null}
-      <ProviderList providers={providers} listed={listed} visible={false} recorded={recorded} />
+      {/* the phone's visible list already names every provider */}
+      {mode !== 'phone' ? <ProviderList providers={providers} listed={listed} visible={false} recorded={recorded} /> : null}
     </div>
   );
 }
@@ -195,6 +221,7 @@ const FlowMark = ({ live }: { live: boolean }) => (
 
 function Legend({
   caption,
+  status,
   note,
   recorded,
   liveFlows,
@@ -204,6 +231,8 @@ function Legend({
   approximate,
 }: {
   caption: ReactNode;
+  /** What the provider layer is doing ("Reading chain 31337…"). */
+  status?: ReactNode;
   note?: ReactNode;
   recorded: boolean;
   liveFlows: boolean;
@@ -231,6 +260,7 @@ function Legend({
         {atRisk ? <LegendItem mark={<RingMark stroke="var(--color-ochre-mark)" />}>At risk</LegendItem> : null}
         {liveFlows ? <LegendItem mark={<FlowMark live />}>Prints flowing into the index now</LegendItem> : null}
         {stillFlows ? <LegendItem mark={<FlowMark live={false} />}>{recorded ? 'Prints, at the recorded time' : 'Prints of earlier periods'}</LegendItem> : null}
+        {status ? <li className="text-fg-3">{status}</li> : null}
         {note ? <li className="text-fg-3">{note}</li> : null}
       </ul>
     </div>
@@ -379,7 +409,8 @@ function InsetFrame({ inset, glows }: { inset: HeroInset; glows: readonly Glow[]
   const east = (view.width - view.tx) / view.k / (Math.PI / 180);
   const lons: number[] = [];
   for (let lon = Math.ceil(west / 5) * 5; lon <= east; lon += 5) lons.push(lon);
-  const local = glows.map((g) => ({ x: g.x - origin[0], y: g.y - origin[1], r: g.r }));
+  // the inset's dots are laid out once per layout, not on every render
+  const local = useMemo(() => glows.map((g) => ({ x: g.x - origin[0], y: g.y - origin[1], r: g.r })), [glows, origin]);
   return (
     <g aria-hidden="true">
       <rect x={box.x + 0.5} y={box.y + 0.5} width={box.w - 1} height={box.h - 1} fill="var(--color-paper)" stroke="var(--color-ink)" strokeWidth={1} />
@@ -456,6 +487,7 @@ function ProviderList({ providers, listed, visible, recorded }: { providers: rea
 }
 
 function withPorts(board: ReactNode, ports: readonly BoardPort[]): ReactNode {
+  // each port says whether a live flow ends at it (magenta), else it is a grey ring
   if (isValidElement(board) && typeof board.type !== 'string') return cloneElement(board as ReactElement<{ ports?: readonly BoardPort[] }>, { ports });
   return board;
 }
@@ -503,6 +535,7 @@ function TabletLayer({
   legend,
   column,
   recorded,
+  readError,
 }: {
   width: number;
   providers: readonly MapProvider[];
@@ -511,6 +544,7 @@ function TabletLayer({
   legend: ReactNode;
   column: (inner: ReactNode, extra?: string) => ReactNode;
   recorded: boolean;
+  readError: ReactNode;
 }) {
   const height = width >= 1024 ? 480 : 440;
   const reduced = useReducedMotion();
@@ -547,6 +581,7 @@ function TabletLayer({
           <div className="mt-4">
             {legend}
             <ProviderList providers={providers} listed={layout?.listed ?? []} visible recorded={recorded} />
+            {readError ? <div className="mt-4">{readError}</div> : null}
           </div>
         </>,
       )}
@@ -575,7 +610,7 @@ function HubInset({ inset, providers, recorded }: { inset: PhoneInset; providers
       aria-label={`${inset.name}: ${inset.markers.length === 1 ? 'provider' : 'providers'} ${inset.markers.map((m) => m.n).join(', ')} of the list below.`}
       className="block"
     >
-      <PhoneDots view={inset.view} pitch={5} />
+      <DotLayer view={inset.view} pitch={5} />
       <g aria-hidden="true">
         <rect x={0} y={4} width={nameWidth} height={18} rx={2} fill="var(--color-paper)" />
         <text x={4} y={17} className="font-sans" fontSize={11} fontWeight={600} letterSpacing="0.32em" fill="var(--color-ink-2)">
@@ -613,48 +648,91 @@ function HubInset({ inset, providers, recorded }: { inset: PhoneInset; providers
   );
 }
 
-function PhoneLayer({ width, providers, board, legend, recorded }: { width: number; providers: readonly MapProvider[]; board: ReactNode; legend: ReactNode; recorded: boolean }) {
+/** The hubs drawn on a phone before the providers are known (their land, no markers). */
+const READING_HUBS: readonly HubCode[] = ['USE', 'EUW'];
+
+/** The phone's strip of land where there is nothing to read (no contracts here, no RPC): the North Atlantic. */
+const STRIP: GeoBounds = { west: -97, east: 35, north: 62, south: 28 };
+
+function LandStrip({ width }: { width: number }) {
+  const height = 150;
+  const view = useMemo(() => fitBox(STRIP, width, height), [width]);
+  return (
+    <svg width={width} height={height} aria-hidden="true" className="block">
+      <DotLayer view={view} pitch={5} />
+    </svg>
+  );
+}
+
+/** The phone's hero below the headline: the hub maps, the numbered list (or why there is none yet), the legend, the board. */
+export function PhoneLayer({
+  width,
+  providers,
+  board,
+  legend,
+  recorded,
+  read,
+}: {
+  width: number;
+  providers: readonly MapProvider[];
+  board: ReactNode;
+  legend: ReactNode;
+  recorded: boolean;
+  read: HeroMapProps['providersRead'];
+}) {
   const mapW = Math.max(280, width - 40);
-  const insets = useMemo(() => phoneInsets(providers, mapW), [providers, mapW]);
+  const state = read?.state ?? 'ready';
+  const insets = useMemo(() => (state === 'none' ? [] : phoneInsets(providers, mapW, state === 'ready' ? [] : READING_HUBS)), [providers, mapW, state]);
   const byId = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
   return (
     <div className="px-5">
       <figure className="mt-8">
+        {state === 'none' ? <LandStrip width={mapW} /> : null}
         {insets.length > 0 ? (
-          <div className="grid gap-3" aria-label={`${heroSummary(providers, 0)} The numbers match the list below.`} role="group">
+          <div className="grid gap-3" aria-label={state === 'ready' ? `${heroSummary(providers, 0)} The numbers match the list below.` : 'Map of the hubs; the providers are being read.'} role="group">
             {insets.map((inset) => (
               <HubInset key={inset.hub} inset={inset} providers={byId} recorded={recorded} />
             ))}
           </div>
         ) : null}
         <figcaption className="mt-3">
-          <ol aria-label="Providers on the map" className="divide-y divide-rule border-y border-rule">
-            {providers.map((p, i) => (
-              <li key={p.id} className="flex min-h-11 items-center gap-3 py-2">
-                <span className={cx('grid size-6 shrink-0 place-items-center rounded-xs font-mono text-label font-semibold', p.kind === 'dc' ? 'bg-fg text-ground' : 'border border-fg text-fg')}>{i + 1}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-ui font-semibold text-fg">{mapName(p.name, p.hardware)}</span>
-                  <span className="block text-caption text-pretty text-fg-3">
-                    {[`G${p.grade}`, p.kind === 'dc' ? 'Data center' : 'At home', placeText(p.place)].map((part, k) => (
-                      <Fragment key={k}>
-                        <span className="whitespace-nowrap">
-                          {part}
-                          {k < 2 ? '\u00a0\u00b7' : ''}
-                        </span>{' '}
-                      </Fragment>
-                    ))}
-                  </span>
-                </span>
-                <PhoneStatus p={p} recorded={recorded} />
-              </li>
-            ))}
-          </ol>
-          {providers.length === 0 ? <p className="py-3 text-caption text-fg-3">No providers registered yet.</p> : null}
+          {state === 'ready' ? null : read?.note ? <div className="border-y border-rule py-3 text-caption text-fg-3">{read.note}</div> : null}
+          {state === 'ready' ? (
+            <ProvidersOnPhone providers={providers} recorded={recorded} />
+          ) : null}
           <div className="mt-4">{legend}</div>
         </figcaption>
       </figure>
       <div className="mt-8">{board}</div>
     </div>
+  );
+}
+
+/** The phone's numbered list of providers (the numbers on the hub maps), or that there are none yet. */
+function ProvidersOnPhone({ providers, recorded }: { providers: readonly MapProvider[]; recorded: boolean }) {
+  if (providers.length === 0) return <p className="border-y border-rule py-3 text-caption text-fg-3">No providers registered yet.</p>;
+  return (
+    <ol aria-label="Providers on the map" className="divide-y divide-rule border-y border-rule">
+      {providers.map((p, i) => (
+        <li key={p.id} className="flex min-h-11 items-center gap-3 py-2">
+          <span className={cx('grid size-6 shrink-0 place-items-center rounded-xs font-mono text-label font-semibold', p.kind === 'dc' ? 'bg-fg text-ground' : 'border border-fg text-fg')}>{i + 1}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-ui font-semibold text-fg">{mapName(p.name, p.hardware)}</span>
+            <span className="block text-caption text-pretty text-fg-3">
+              {[`G${p.grade}`, p.kind === 'dc' ? 'Data center' : 'At home', placeText(p.place)].map((part, k) => (
+                <Fragment key={k}>
+                  <span className="whitespace-nowrap">
+                    {part}
+                    {k < 2 ? '\u00a0\u00b7' : ''}
+                  </span>{' '}
+                </Fragment>
+              ))}
+            </span>
+          </span>
+          <PhoneStatus p={p} recorded={recorded} />
+        </li>
+      ))}
+    </ol>
   );
 }
 

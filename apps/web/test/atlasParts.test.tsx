@@ -225,7 +225,7 @@ describe('the index board', () => {
   });
 
   it('links every row and shows a missing value as the em dash, never $0.000', () => {
-    const out = html(<IndexBoard rows={rows} caption="Official values · hourly" now="10:04 UTC" variant="hero" ports={[{ row: 0, side: 'l' }]} />);
+    const out = html(<IndexBoard rows={rows} caption="Official values · hourly" now="10:04 UTC" variant="hero" ports={[{ row: 0, side: 'l', live: true }]} />);
     assert.match(out, /<section aria-label="Compute Price Index"/);
     assert.equal((out.match(/<a [^>]*href="\/index\//g) ?? []).length, 2);
     assert.match(out, /aria-label="DGT.G1.USE.D2, G1 Frontier · US East, \$4.805 \/M dTok, up 0.31%, sufficient"/);
@@ -233,6 +233,10 @@ describe('the index board', () => {
     assert.match(out, /—/);
     assert.match(out, /Methodology/);
     assert.match(out, /border-live-mark/);
+    // a port is magenta only where a live flow ends, and never on a recording
+    const still = html(<IndexBoard rows={rows} caption="Official values · hourly" variant="hero" ports={[{ row: 0, side: 'l' }]} />);
+    assert.ok(!still.includes('border-live-mark') && still.includes('border-ink-3'));
+    assert.ok(!html(<IndexBoard rows={rows} caption="Official values · hourly" variant="hero" recorded ports={[{ row: 0, side: 'l', live: true }]} />).includes('border-live-mark'));
     const loading = html(<IndexBoard rows={rows} caption="Reading chain 31337…" loading />);
     assert.ok(!loading.includes('$4.805'));
     assert.match(loading, /Reading chain 31337…/);

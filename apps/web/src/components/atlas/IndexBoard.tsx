@@ -48,6 +48,8 @@ export interface BoardRow {
 export interface BoardPort {
   readonly row: number;
   readonly side: 'l' | 'r';
+  /** A live flow ends here (docs/DESIGN.md §2.2.1): the port is magenta; every other port is a grey ring. */
+  readonly live?: boolean | undefined;
 }
 
 export interface IndexBoardProps {
@@ -210,7 +212,12 @@ export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, 
               {port ? (
                 <span
                   aria-hidden="true"
-                  className={cx('absolute top-1/2 size-2 -translate-y-1/2 rounded-full border-[1.5px] border-live-mark bg-ground', port.side === 'l' ? '-left-1' : '-right-1')}
+                  className={cx(
+                    'absolute top-1/2 size-2 -translate-y-1/2 rounded-full border-[1.5px] bg-ground',
+                    // magenta only where a live flow ends (never on a recording): a still flow ends at a grey port
+                    port.live === true && !recorded ? 'border-live-mark' : 'border-ink-3',
+                    port.side === 'l' ? '-left-1' : '-right-1',
+                  )}
                 />
               ) : null}
             </li>
@@ -223,7 +230,7 @@ export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, 
             <StatusDot tone="ink" label="Sufficient" className="text-fg-2" />
             <StatusDot tone="ink" hollow label="Carried forward" className="text-fg-2" />
           </span>
-          <Link to={methodologyHref} className="inline-flex items-center gap-1 text-fg-2 no-underline hover:text-fg">
+          <Link to={methodologyHref} className="inline-flex items-center gap-1 text-fg-2 no-underline hover:text-fg max-md:-my-2 max-md:min-h-11 pointer-coarse:-my-2 pointer-coarse:min-h-11">
             Methodology <Arrow />
           </Link>
         </footer>
@@ -241,7 +248,15 @@ function StatusDotMark({ status }: { status: BoardRow['status'] }) {
   );
 }
 
+/**
+ * The row's recent official values, drawn small. Hidden from assistive technology: the row's link already
+ * names the value, its change and the period behind it, and the spark has no times of its own to read.
+ */
 function BoardSpark({ values, live }: { values: readonly (number | null)[]; live: boolean }) {
   const points = values.map((v, i) => ({ t: i * 3_600, value: v }));
-  return <StepLine spark sparkWidth={44} height={20} points={points} unit="" valueText={(v) => String(v)} timeText={() => ''} live={live} label="Recent official values" className="pointer-events-none" />;
+  return (
+    <span aria-hidden="true" className="contents">
+      <StepLine spark sparkWidth={44} height={20} points={points} unit="" valueText={(v) => String(v)} timeText={() => ''} live={live} label="Recent official values" className="pointer-events-none" />
+    </span>
+  );
 }

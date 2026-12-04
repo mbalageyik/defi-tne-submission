@@ -44,8 +44,12 @@ export interface DotLayerProps {
   readonly masks?: readonly Rect[] | undefined;
 }
 
+/** Defaults that keep their identity between renders: the dots are laid out again only when an input changes. */
+const NO_GLOWS: readonly Glow[] = [];
+const NO_MASKS: readonly Rect[] = [];
+
 /** The land as a group of three paths, for a map that composes its own SVG. */
-export function DotLayer({ view, pitch = 8, radius, hubs = [], glows = [], masks = [] }: DotLayerProps) {
+export function DotLayer({ view, pitch = 8, radius, hubs = NO_GLOWS, glows = NO_GLOWS, masks = NO_MASKS }: DotLayerProps) {
   const paths = useMemo(() => dotPaths(landDots(view, pitch, masks).dots, hubs, glows), [view, pitch, masks, hubs, glows]);
   const r = radius ?? Math.max(0.9, pitch * 0.21);
   return (

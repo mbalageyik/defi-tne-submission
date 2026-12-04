@@ -10,6 +10,9 @@ import { NBSP } from '../atlas/tokens.js';
 
 const SEP = ' · ';
 
+/** A text link at least 44 px tall where it is tapped (docs/DESIGN.md §6.9), unchanged under a mouse. */
+export const TAP_LINK = 'max-md:inline-flex max-md:min-h-11 max-md:items-center pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center';
+
 /** Parts at most this long never break inside (a date with its time, "n = 220 trades in 24 h"). */
 const WHOLE = 32;
 

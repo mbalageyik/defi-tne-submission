@@ -63,23 +63,22 @@ const mapped = (set: readonly Seed[], live: (s: Seed) => boolean = () => false):
     hardware: s.hardware,
   }));
 
-/** The headline column's boxes as the page measures them (kicker, headline, lede, buttons, note, terms). */
+/**
+ * The headline column's boxes as the page measures them (kicker, headline, lede, the buttons); from
+ * 1280 px the network note and the terms sit under the map.
+ */
 const TEXT: Readonly<Record<1280 | 1440, Rect[]>> = {
   1440: [
-    { x: 64, y: 56, w: 396, h: 16 },
-    { x: 64, y: 92, w: 1050, h: 188 },
-    { x: 64, y: 304, w: 384, h: 118 },
-    { x: 64, y: 445, w: 384, h: 100 },
-    { x: 64, y: 557, w: 384, h: 38 },
-    { x: 64, y: 615, w: 384, h: 44 },
+    { x: 64, y: 40, w: 396, h: 16 },
+    { x: 64, y: 76, w: 1050, h: 188 },
+    { x: 64, y: 288, w: 384, h: 88 },
+    { x: 64, y: 400, w: 374, h: 40 },
   ],
   1280: [
-    { x: 40, y: 56, w: 396, h: 16 },
-    { x: 40, y: 92, w: 978, h: 175 },
-    { x: 40, y: 291, w: 352, h: 147 },
-    { x: 40, y: 462, w: 352, h: 100 },
-    { x: 40, y: 574, w: 352, h: 38 },
-    { x: 40, y: 632, w: 352, h: 44 },
+    { x: 40, y: 40, w: 396, h: 16 },
+    { x: 40, y: 76, w: 978, h: 175 },
+    { x: 40, y: 275, w: 352, h: 118 },
+    { x: 40, y: 417, w: 352, h: 84 },
   ],
 };
 
@@ -152,6 +151,8 @@ describe('the hero map at 1280 and 1440', () => {
           if (lab.box) assert.equal(rectsOverlap(lab.box, inset.box), s.region === 0, `${s.id}'s label`);
         });
         if (set === SEED) assert.deepEqual(l.labels.filter((x) => x.mode === 'list' && SEED.find((s) => s.id === x.id)!.region === 0).map((x) => x.id), [], 'every US East provider is labelled');
+        // no leader line crosses a flow or a feeder (the US East cluster reads cleanly)
+        assert.equal(l.crossings, 0, 'leaders across flows');
         // the board is a map inset: its left edge 4 px right of a meridian, its top edge 4 px under the 60 degree parallel
         assert.ok(graticuleXs(l.view).includes(l.board!.x - NEATLINE), `board left ${l.board!.x}`);
         assert.ok(Math.abs(project(l.view, 0, 60)[1] - (l.board!.y - NEATLINE)) <= 1, `board top ${l.board!.y}`);
@@ -162,6 +163,7 @@ describe('the hero map at 1280 and 1440', () => {
       const l = desktop(width, RUN, (s) => LIVE_IN_RUN.has(s.id));
       assert.deepEqual(collisions(l, TEXT[width], width), []);
       assert.deepEqual(l.listed, [], 'no provider is left to the numbered list');
+      assert.equal(l.crossings, 0, 'leaders across flows');
       // at 1440 every label keeps its sub-line; the narrower inset at 1280 may set one name alone
       assert.ok(l.labels.filter((x) => x.mode === 'name').length <= (width === 1440 ? 0 : 1), l.labels.filter((x) => x.mode === 'name').map((x) => x.id).join(', '));
       assert.equal(l.flows.filter((f) => f.live).length > 0, true);
@@ -180,6 +182,13 @@ describe('the hero map on a tablet', () => {
       assert.deepEqual(collisions(l, [], width), []);
       // the estimate widths err wide: in the real faces 1024 lists one provider and 768 two
       assert.ok(l.listed.length <= (width >= 1024 ? 2 : 3), l.listed.join(', '));
+      // no flow from outside the inset crosses its frame: the ports sit beside it, or the flows pass under it
+      const inset = l.insets[0];
+      if (inset) {
+        const outside = l.flows.filter((f) => !rectsOverlap({ x: f.points[0]![0] - 1, y: f.points[0]![1] - 1, w: 2, h: 2 }, inset.box));
+        assert.ok(outside.length > 0);
+        for (const f of outside) assert.ok(!polylineHitsRect(f.points, inset.box), `flow ${f.id} crosses the inset at ${width}`);
+      }
     });
     it(`keeps labels apart at ${width}, US East in its inset`, () => {
       const l = tablet(width, SEED);

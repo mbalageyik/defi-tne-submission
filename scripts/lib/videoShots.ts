@@ -193,7 +193,7 @@ export async function playShots(d: Director, ctx: ShotContext, shots: readonly T
     await d.step('overview: the index tiles', () => d.scrollTo(tiles, { offset: -6 }));
     await d.say(c.overview[1]!);
     d.still();
-    await mark(tiles.getByRole('link', { name: plan.target.series.key, exact: true }).first(), 3_000);
+    await mark(tiles.getByRole('link', { name: new RegExp(`^${plan.target.series.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')},`) }).first(), 3_000);
   });
 
   await d.shot(shot('provide'), async () => {

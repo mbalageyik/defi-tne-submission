@@ -20,7 +20,7 @@ import { SheetHeader } from '../atlas/SheetHeader.js';
 import { StatStrip } from '../atlas/StatStrip.js';
 import { Stat } from '../Stat.js';
 import { ErrorState } from '../States.js';
-import { Parts } from './Parts.js';
+import { Parts, TAP_LINK } from './Parts.js';
 import { useBusiestBook, useHourly } from './queries.js';
 
 /** Dollars (a chart value) back to the money format of the page. */
@@ -83,7 +83,7 @@ export function MarketSheet({ protocol }: { readonly protocol: DeployedProtocol 
               label="Providers"
               value={list ? countText(qualified) : null}
               unit={list ? `qualified of ${countText(list.length)}` : undefined}
-              note={list ? `${countText(dc)} data center · ${countText(local)} local` : undefined}
+              note={list ? `${plural(dc, 'data center')} · ${countText(local)} at home` : undefined}
               missing={providers.isError ? 'the registry could not be read' : 'reading the registry'}
             />
             <Stat
@@ -141,7 +141,7 @@ function BusiestBook({ chainId, busiest, marketError }: { readonly chainId: numb
       title={b ? `Series #${b.row.id}: ${lotsText(lots)} resting` : 'The deepest open book'}
       aside={
         b ? (
-          <Link to={`/series/${b.row.id}`} className="text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+          <Link to={`/series/${b.row.id}`} className={cx('text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg', TAP_LINK)}>
             <LinkArrow>{`Open series #${b.row.id}`}</LinkArrow>
           </Link>
         ) : undefined

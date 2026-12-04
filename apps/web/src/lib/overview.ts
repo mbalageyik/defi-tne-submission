@@ -554,6 +554,17 @@ export function mapProviders(records: readonly ProviderRecord[], inputs: MapInpu
   return out.sort((x, y) => (HUB_ORDER[x.place.hub ?? 'EUW'] ?? 1) - (HUB_ORDER[y.place.hub ?? 'EUW'] ?? 1) || x.name.localeCompare(y.name, 'en'));
 }
 
+/**
+ * Everything the map draws of its providers, as one string: two lists with the same signature draw the
+ * same map, so the map keeps its geometry (docs/DESIGN.md §9: memoized on the provider list, not
+ * recomputed on every block or clock tick).
+ */
+export function providersSignature(list: readonly MapProvider[]): string {
+  return list
+    .map((p) => [p.id, p.name, p.kind, p.grade, p.key ?? '', p.place.lon, p.place.lat, p.place.label, p.place.hub ?? '', p.place.approximate ? 1 : 0, p.status, p.delivering ? 1 : 0, p.live === undefined ? '' : p.live ? 1 : 0, p.hardware ?? ''].join('|'))
+    .join('\n');
+}
+
 // ── The index board ───────────────────────────────────────────────────────────────────────────
 
 /** "G1 Frontier · US East", "Commitment slices · Desk". */

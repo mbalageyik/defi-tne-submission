@@ -25,6 +25,7 @@ import { SheetHeader } from '../atlas/SheetHeader.js';
 import { TimeRail, type RailStation } from '../atlas/TimeRail.js';
 import { NBSP } from '../atlas/tokens.js';
 import { ErrorState } from '../States.js';
+import { TAP_LINK } from './Parts.js';
 import { useStory } from './queries.js';
 
 const usd = (v: number): string => moneyText(BigInt(Math.round(v * 1e6)));
@@ -41,7 +42,7 @@ function TxLink({ protocol, hash, children = 'Transaction' }: { readonly protoco
   const url = explorerUrl(protocol.chainId, 'tx', hash, protocol.explorer);
   if (!url) return null;
   return (
-    <a href={url} target="_blank" rel="noreferrer" className="mt-1.5 inline-flex text-caption text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg">
+    <a href={url} target="_blank" rel="noreferrer" className={cx('mt-1.5 inline-flex text-caption text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg', TAP_LINK)}>
       <LinkArrow external>{children}</LinkArrow>
     </a>
   );
@@ -201,7 +202,7 @@ export function SeriesStory({ protocol }: { readonly protocol: DeployedProtocol 
         dek={dek}
         aside={
           s ? (
-            <Link to={`/series/${s.id}`} className="text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+            <Link to={`/series/${s.id}`} className={cx('text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg', TAP_LINK)}>
               <LinkArrow>{`Open series #${s.id}`}</LinkArrow>
             </Link>
           ) : undefined

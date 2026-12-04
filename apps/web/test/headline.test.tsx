@@ -143,6 +143,9 @@ describe('Overview index tile', () => {
     assert.match(out, /aria-label="DGT\.G2\.EUW\.D2, G2 Workhorse · EU West, \$2\.460 \/M dTok, up 2\.50%, carried forward, official 4 Dec 09:00–10:00 UTC · 1 h 30 min ago · n = 14 · 4 pairs"/);
     assert.ok(!out.includes('n = 0'), 'the empty period never captions the value');
     assert.ok(!out.includes('$0.000'));
+    // the row's spark is drawn for the eye only: the link's name already says the value, its change and its period
+    assert.match(out, /<span aria-hidden="true" class="contents"><span role="img" aria-label="Recent official values: 3 periods/);
+    assert.equal((out.match(/role="img"/g) ?? []).length, (out.match(/aria-hidden="true" class="contents"><span role="img"/g) ?? []).length);
   });
 
   it('says plainly when a key has no official value yet', () => {
