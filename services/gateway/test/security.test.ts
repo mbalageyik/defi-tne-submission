@@ -232,6 +232,8 @@ describe('F2: buyers cannot book a shortfall against a seller that delivered', (
         const r = await post(h, key, { model: 'auto', messages: [{ role: 'user', content: 'hi' }], max_tokens: 32_768 });
         statuses.add(r.status);
         await r.text();
+        // a full-size request is admitted only on a full bucket; a fast loop would outrun the refill
+        if (r.status === 429) await sleep(100);
       }
       assert.ok(statuses.has(400), `statuses ${[...statuses].join(',')}`);
       assert.ok([...statuses].every((st) => st === 400 || st === 429), `statuses ${[...statuses].join(',')}`);

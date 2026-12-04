@@ -90,8 +90,8 @@ describe('network helpers', () => {
 
   it('points to the Fuji faucet for gas, and to the app faucet for tUSDC only where the market runs', () => {
     const out = inApp(<TestFunds chainId={43113} />);
-    // this build has no market on Fuji, so no Faucet button to point to
-    assert.equal(text(out), 'Gas: test AVAX from the Fuji faucet .');
+    // this build has the market on Fuji, so the tUSDC line points to its Faucet button
+    assert.equal(text(out), 'Gas: test AVAX from the Fuji faucet . Test tUSDC: once a wallet is connected, the Faucet button by the Network selector mints it.');
     assert.ok(out.includes(`href="${FUJI_AVAX_FAUCET}"`));
     assert.equal(inApp(<TestFunds chainId={31337} />), inApp(null));
   });

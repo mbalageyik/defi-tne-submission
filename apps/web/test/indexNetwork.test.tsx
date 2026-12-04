@@ -419,14 +419,15 @@ describe('the key page under its title', () => {
 
   it('keeps the key as the one h1, with the way back, when the network has no deployment', () => {
     const before = getSelectedChainId();
-    setSelectedChainId(43113);
+    // the planned T&E L1: offered in the network list, but this build has no deployment on it (Fuji has one)
+    setSelectedChainId(202612);
     try {
       const out = routed('/index/DGT.G1.USE.D2', '/index/:label', <IndexKeyPage />);
       assert.match(out, /<nav aria-label="Breadcrumb">.*?href="\/index"/s);
       assert.equal(out.match(/<h1[\s>]/g)?.length, 1, 'one h1');
-      assert.match(text(out), /DGT\.G1\.USE\.D2 .*Not deployed on Avalanche Fuji \(43113\)/);
+      assert.match(text(out), /DGT\.G1\.USE\.D2 .*Not deployed on T&E Compute L1 \(local\) · chain 202612/);
       // the notice under the title is a level-2 heading, and no sheet renders without a deployment
-      assert.match(out, /<h2[^>]*>Not deployed on Avalanche Fuji/);
+      assert.match(out, /<h2[^>]*>Not deployed on T&amp;E Compute L1/);
       assert.ok(!out.includes('aria-labelledby="hist-head"'));
     } finally {
       setSelectedChainId(before);

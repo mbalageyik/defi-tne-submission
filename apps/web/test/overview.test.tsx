@@ -553,11 +553,12 @@ describe('the Overview page', () => {
   });
 
   it('keeps the headline and the ways in on a network with no market contracts, and shows why in place of the board', () => {
-    setSelectedChainId(43113);
+    // the planned T&E L1: offered in the network list, but this build has no deployment on it (Fuji has one)
+    setSelectedChainId(202612);
     const t = text(page());
     assert.match(t, /Compute from anywhere\. Priced in one place\./);
     assert.match(t, /Buy compute Sell capacity Read the index/);
-    assert.match(t, /Not deployed on Avalanche Fuji/);
+    assert.match(t, /Not deployed on T&E Compute L1/);
     assert.ok(!t.includes('Sheet 1 · Market') && !t.includes('Sheet 2'), 'no market sheets without contracts');
     // where to start is then the first sheet, and the edition line says why nothing is read
     assert.ok(t.includes('Sheet 1 · Start here'), t);
@@ -565,7 +566,11 @@ describe('the Overview page', () => {
     // no provider is drawn, so the legend lists no symbol
     assert.ok(!t.includes('GPU or Mac at home'), t);
     assert.ok(t.includes('Where to start, by what you do'));
-    assert.ok(!t.includes('127.0.0.1'), 'the code sample never shows a local address off the local devnet');
+    // the T&E L1 of this build runs on the machine (RPC 127.0.0.1:8546), so its code sample uses the local gateway
+    assert.ok(t.includes('http://127.0.0.1:8787/v1'), t);
+    // Fuji is not local: its code sample never shows a local address
+    setSelectedChainId(43113);
+    assert.ok(!text(page()).includes('127.0.0.1'), 'the code sample never shows a local address off the local devnet');
     setSelectedChainId(31337);
   });
 });

@@ -1445,8 +1445,8 @@ describe('code blocks and the connect prompt', () => {
     const fuji = text(inApp(<ConnectPrompt chainId={43113} purpose="see your units" accounts={[13]} />));
     assert.equal(
       fuji,
-      // (no tUSDC line: this build has no market on Fuji, so no Faucet button to point to; see wallet.test.tsx)
-      'Connect a wallet Connect a browser wallet (Core or MetaMask) on Avalanche Fuji to see your units. No browser wallet found: install Core or MetaMask , then reload. Gas: test AVAX from the Fuji faucet .',
+      // (with the tUSDC line: this build has the market on Fuji, so the Faucet button is there; see wallet.test.tsx)
+      'Connect a wallet Connect a browser wallet (Core or MetaMask) on Avalanche Fuji to see your units. No browser wallet found: install Core or MetaMask , then reload. Gas: test AVAX from the Fuji faucet . Test tUSDC: once a wallet is connected, the Faucet button by the Network selector mints it.',
     );
     assert.ok(!fuji.includes(demoAccountAt(13).name));
     assert.ok(inApp(<ConnectPrompt chainId={43113} purpose="see your units" accounts={[]} />).includes('href="https://core.app/tools/testnet-faucet/"'));
