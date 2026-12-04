@@ -39,6 +39,7 @@ import {
   placeholderNote,
   planRedeem,
   quickstart,
+  SNIPPET_WIDTH,
   sampleGateway,
   signApiKey,
   type Holding,
@@ -301,11 +302,15 @@ describe('API keys', () => {
 describe('quickstart', () => {
   it('reads the key from the environment and pins the series only when asked', () => {
     const q = quickstart('http://127.0.0.1:8787');
-    assert.equal(q.curl.split('\n')[0], 'curl -N http://127.0.0.1:8787/v1/chat/completions \\');
+    const lines = q.curl.split('\n');
+    assert.equal(lines[0], 'curl -N http://127.0.0.1:8787/v1/chat/completions \\');
     assert.match(q.curl, /-H "Authorization: Bearer \$TNE_API_KEY"/);
-    assert.ok(q.curl.split('\n').slice(0, -1).every((l) => l.endsWith(' \\')), 'every curl line but the last continues');
-    assert.match(q.javascript, /new OpenAI\(\{ baseURL: 'http:\/\/127\.0\.0\.1:8787\/v1', apiKey: process\.env\.TNE_API_KEY \}\)/);
-    assert.match(q.python, /OpenAI\(base_url="http:\/\/127\.0\.0\.1:8787\/v1", api_key=os\.environ\["TNE_API_KEY"\]\)/);
+    // every line before the request body continues; the body is one quoted JSON document over several lines
+    const body = lines.findIndex((l) => l.startsWith("  -d '"));
+    assert.ok(body > 0 && lines.slice(0, body).every((l) => l.endsWith(' \\')), 'every curl line before the body continues');
+    assert.deepEqual(JSON.parse(/ -d '([^']*)'$/.exec(q.curl)?.[1] ?? ''), { model: 'auto', stream: true, messages: [{ role: 'user', content: 'Hello' }] });
+    assert.match(q.javascript, /new OpenAI\(\{\n  baseURL: 'http:\/\/127\.0\.0\.1:8787\/v1',\n  apiKey: process\.env\.TNE_API_KEY,\n\}\)/);
+    assert.match(q.python, /OpenAI\(\n    base_url="http:\/\/127\.0\.0\.1:8787\/v1",\n    api_key=os\.environ\["TNE_API_KEY"\],\n\)/);
     for (const s of [q.curl, q.javascript, q.python]) {
       assert.doesNotMatch(s, /X-TNE-Series/);
       assert.doesNotMatch(s, /tne_/);
@@ -314,6 +319,13 @@ describe('quickstart', () => {
     assert.match(pinned.curl, /-H "X-TNE-Series: 25" \\\n/);
     assert.match(pinned.javascript, /\{ headers: \{ 'X-TNE-Series': '25' \} \}/);
     assert.match(pinned.python, /extra_headers=\{"X-TNE-Series": "25"\}/);
+  });
+
+  it('keeps every line short enough for the code card from 1024 px, the base URL aside', () => {
+    const q = quickstart('https://<your-gateway>', 25n);
+    for (const s of [q.curl, q.javascript, q.python]) {
+      for (const l of s.split('\n')) assert.ok(l.replace('https://<your-gateway>', '').length <= SNIPPET_WIDTH, l);
+    }
   });
 
   it('puts a placeholder where this build names no gateway people can call, never a local address', () => {
@@ -401,7 +413,7 @@ const USAGE = {
   buckets: [{ seriesId: '25', lots: '2', ratePerMinuteDTok: '20000', levelDTok: '19874.12345' }],
   series: [{ seriesId: '25', requests: 3, failed: 1, dTok: '125.87655' }],
   recent: [
-    { id: 'rcpt_1', at: '2026-12-03T13:40:00.000Z', seriesId: '25', seller: SELLER, model: 'mock-1', status: 'ok', dTok: '62.9', durationMs: 540, tokPerSec: 118.5, error: null },
+    { id: 'rcpt_1', at: '2026-12-03T13:40:00.000Z', chainTime: '1796516400', seriesId: '25', seller: SELLER, model: 'mock-1', status: 'ok', dTok: '62.9', durationMs: 540, tokPerSec: 118.5, error: null },
     { id: 'rcpt_2', at: '2026-12-03T13:41:00.000Z', seriesId: 25, seller: SELLER, model: 'mock-1', status: 'failed', dTok: '0', durationMs: 12, error: 'node disconnected' },
   ],
 };
@@ -457,7 +469,9 @@ describe('gateway: /v1/providers', () => {
     assert.equal(v.nodes[1]?.tokPerSec, null);
     const s = v.series[0]!;
     assert.deepEqual([s.seriesId, s.start, s.end], [25n, 1_796_515_200n, 1_796_601_600n]);
-    assert.deepEqual(s.sellers[0]?.lastProbe, { at: '2026-12-03T13:42:52.202Z', passed: true, tokPerSec: 120, floorTokPerSec: 60, error: null });
+    // the probe's chain time (what the pages show), apart from the gateway's wall time
+    assert.deepEqual(s.sellers[0]?.lastProbe, { at: '2026-12-03T13:42:52.202Z', chainTime: 1_796_516_514n, passed: true, tokPerSec: 120, floorTokPerSec: 60, error: null });
+    assert.equal(v.series[1]?.sellers[0]?.lastProbe?.chainTime, null, 'a probe without a chain time reads as unknown, never as its wall time');
     assert.deepEqual([s.sellers[0]?.lots, s.sellers[0]?.availabilityBps], [10n, 9_827]);
     assert.equal(s.sellers[1]?.lastProbe, null);
     assert.equal(s.sellers[1]?.connected, false);
@@ -471,6 +485,10 @@ describe('gateway: /v1/providers', () => {
     bad((b) => ({ ...b, nodes: [{ ...b.nodes[0], provider: '0x1234' }] }), /nodes\[0\]\.provider is not an address/);
     bad((b) => ({ ...b, series: [{ ...b.series[0], sellers: [{ ...b.series[0]!.sellers[0], availabilityBps: 10_001 }] }] }), /availabilityBps is outside 0–10,000/);
     bad((b) => ({ ...b, nodes: [{ ...b.nodes[0], tokPerSec: 'fast' }] }), /nodes\[0\]\.tokPerSec is not a number/);
+    bad(
+      (b) => ({ ...b, series: [{ ...b.series[0], sellers: [{ ...b.series[0]!.sellers[0], lastProbe: { ...b.series[0]!.sellers[0]!.lastProbe, chainTime: '2026-12-03' } }] }] }),
+      /lastProbe\.chainTime is not an integer/,
+    );
   });
 
   it("picks out one provider's nodes and seats in series in delivery, in any letter case", () => {
@@ -514,6 +532,12 @@ describe('gateway: /v1/usage', () => {
         ['rcpt_2', 'failed', 25n, '0', null, 'node disconnected'],
       ],
     );
+    // a receipt's time is the chain time the gateway routed it at; without one it is unknown
+    assert.deepEqual(
+      u.recent.map((r) => r.chainTime),
+      [1_796_516_400n, null],
+    );
+    assert.throws(() => parseUsage({ ...USAGE, recent: [{ ...USAGE.recent[0], chainTime: 'soon' }] }), /recent\[0\]\.chainTime is not an integer/);
     assert.throws(() => parseUsage({ ...USAGE, recent: [{ ...USAGE.recent[0], status: 'pending' }] }), /recent\[0\]\.status is pending/);
     assert.throws(() => parseUsage({ ...USAGE, series: [{ ...USAGE.series[0], dTok: '-1' }] }), /series\[0\]\.dTok is not a decimal amount/);
     assert.throws(() => parseUsage({ ...USAGE, buckets: [{ ...USAGE.buckets[0], levelDTok: '1e3' }] }), /levelDTok is not a decimal amount/);

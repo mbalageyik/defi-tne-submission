@@ -54,7 +54,7 @@ import type { CoverEntry, VaultView } from '../src/lib/assurance.js';
 import { CHAINS } from '../src/lib/chains.js';
 import { demoAccountAt, demoAccountOf, shortDemoName } from '../src/lib/demoAccounts.js';
 import { consentDeadline, corridorView, sliceTimeline, toSliceRecord, type DeskAccount, type DeskSnapshot, type SliceDetail, type SliceRecord, type SliceTransitionEvent } from '../src/lib/desk.js';
-import { durationText, lotsText, timeCell, timeText, windowText } from '../src/lib/format.js';
+import { durationText, lotsText, timeCell, timeText } from '../src/lib/format.js';
 import { parsePlace } from '../src/lib/geo.js';
 import { keyOfLabel, SDK_THRESHOLDS, type IndexKeyRow, type IndexKeysView } from '../src/lib/indexData.js';
 import type { IndexPointData, SeriesBookData } from '../src/lib/market.js';
@@ -858,7 +858,9 @@ describe('collateral, asks and positions', () => {
     const out = inApp(<PositionsTable protocol={LOCAL} data={consoleData({ positions })} />);
     const t = flat(out);
     assert.ok(missing(out, 'the window has not ended'));
-    assert.ok(t.includes(`The delivery window has not ended · from ${timeCell(END)} UTC`), t);
+    // an open position says when it settles, in a few words, with the full reason as the title
+    assert.ok(t.includes(`Settles from ${timeCell(END)} UTC`), t);
+    assert.ok(out.includes(`title="The delivery window ends ${timeText(END)}; the position settles from then, from the attested delivery report."`));
     // a shortfall reads in caution, with how much
     assert.match(out, /<span class="text-caution" title="reported, not settled yet">.*?95\.00% · 5% short<\/span>/);
     assert.match(out, /title="The delivery report is in: anyone may settle"><span aria-hidden="true"[^>]*>.*?<\/span><span>Settleable<\/span>/);
@@ -898,7 +900,7 @@ describe('node setup and gateway measurement', () => {
     assert.match(local, /1 · Key .* 2 · Register .* 3 · Serve the mock backend/);
     assert.match(local, /The node signs with its own key file; it never sees a wallet\./);
     const fuji = text(inApp(<NodeSetup protocol={FUJI} account={undefined} form={FORM} backend="vllm" onBackend={() => undefined} registered />));
-    assert.match(fuji, /This build names no gateway for this network: put the address of a running gateway in place of https:\/\/<your-gateway>\./);
+    assert.match(fuji, /This build hosts no gateway for this network\. Put the address of a running gateway in place of https:\/\/<your-gateway>, or run the whole stack on your machine with pnpm dev\./);
     assert.match(fuji, /--gateway 'wss:\/\/<your-gateway>\/v1\/nodes\/connect'/);
     assert.ok(!fuji.includes('127.0.0.1:8787'), fuji);
     assert.ok(!fuji.includes('· Register'));
@@ -952,7 +954,8 @@ describe('holdings', () => {
     const out = inApp(<HoldingsTable protocol={LOCAL} view={VIEW} symbol={SYM} />);
     assert.match(out, /href="\/series\/7"/);
     const t = flat(out);
-    assert.ok(t.includes(`${TICKER}#7 3 ${windowText(SERIES.start, SERIES.end)} Delivering 30,000`), t);
+    // the window cell carries no year and no zone: the head says UTC (docs/DESIGN.md §6.8)
+    assert.ok(t.includes(`${TICKER}#7 3 4 Dec 11:00–12:00 Delivering 30,000`), t);
     // the ticker breaks only at its dots: <wbr> elements, the text stays one string
     assert.match(out, /<wbr\/>/);
     assert.ok(missing(out, 'known once every seller is settled'));

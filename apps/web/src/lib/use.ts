@@ -397,9 +397,13 @@ export interface Quickstart {
   readonly python: string;
 }
 
+/** The longest line a quickstart snippet keeps to (besides the base URL), so it fits the code card from 1024 px. */
+export const SNIPPET_WIDTH = 60;
+
 /**
  * Snippets for the gateway at `base` that read the key from $TNE_API_KEY (the key itself never goes
- * into a snippet). `seriesId` pins the series to draw on with X-TNE-Series.
+ * into a snippet). `seriesId` pins the series to draw on with X-TNE-Series. Lines stay short
+ * (SNIPPET_WIDTH): the request body and the client options take a line each.
  */
 export function quickstart(base: string, seriesId?: bigint): Quickstart {
   const series = seriesId === undefined ? undefined : String(seriesId);
@@ -408,23 +412,40 @@ export function quickstart(base: string, seriesId?: bigint): Quickstart {
     '  -H "Authorization: Bearer $TNE_API_KEY" \\',
     '  -H "Content-Type: application/json" \\',
     ...(series ? [`  -H "X-TNE-Series: ${series}" \\`] : []),
-    `  -d '{"model": "auto", "stream": true, "messages": [{"role": "user", "content": "Hello"}]}'`,
+    "  -d '{",
+    '    "model": "auto",',
+    '    "stream": true,',
+    '    "messages": [{"role": "user", "content": "Hello"}]',
+    "  }'",
   ].join('\n');
   const javascript = [
     "import OpenAI from 'openai';",
     '',
-    `const client = new OpenAI({ baseURL: '${base}/v1', apiKey: process.env.TNE_API_KEY });`,
+    'const client = new OpenAI({',
+    `  baseURL: '${base}/v1',`,
+    '  apiKey: process.env.TNE_API_KEY,',
+    '});',
     'const stream = await client.chat.completions.create(',
-    "  { model: 'auto', messages: [{ role: 'user', content: 'Hello' }], stream: true },",
+    '  {',
+    "    model: 'auto',",
+    "    messages: [{ role: 'user', content: 'Hello' }],",
+    '    stream: true,',
+    '  },',
     ...(series ? [`  { headers: { 'X-TNE-Series': '${series}' } },`] : []),
     ');',
-    "for await (const chunk of stream) process.stdout.write(chunk.choices[0]?.delta?.content ?? '');",
+    'for await (const chunk of stream) {',
+    "  const text = chunk.choices[0]?.delta?.content ?? '';",
+    '  process.stdout.write(text);',
+    '}',
   ].join('\n');
   const python = [
     'import os',
     'from openai import OpenAI',
     '',
-    `client = OpenAI(base_url="${base}/v1", api_key=os.environ["TNE_API_KEY"])`,
+    'client = OpenAI(',
+    `    base_url="${base}/v1",`,
+    '    api_key=os.environ["TNE_API_KEY"],',
+    ')',
     'stream = client.chat.completions.create(',
     '    model="auto",',
     '    messages=[{"role": "user", "content": "Hello"}],',

@@ -8,33 +8,47 @@ import assert from 'node:assert/strict';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { zeroAddress, zeroHash } from 'viem';
-import { DEFAULT_EXCHANGE_PARAMS, ProviderKind, ProviderStatus, providerEntityId, seriesTicker } from '@tne/sdk';
+import { DEFAULT_EXCHANGE_PARAMS, ProviderKind, ProviderStatus, providerEntityId, seriesTicker, Source } from '@tne/sdk';
 import { CollateralPanel } from '../src/components/provide/Collateral.js';
-import { NodeSetup } from '../src/components/provide/NodeSetup.js';
-import { PositionsTable, positionsFoldText } from '../src/components/provide/Positions.js';
+import { namedPlace, nodePlaceText } from '../src/components/provide/NodeMap.js';
+import { GatewayMeasurement, NodeSetup } from '../src/components/provide/NodeSetup.js';
+import { AsksTable, PositionsTable, positionsFoldText, settleNote } from '../src/components/provide/Positions.js';
 import { EMPTY_REGISTRATION } from '../src/components/provide/Registry.js';
 import { ToastProvider } from '../src/components/Toast.js';
+import { HoldingsStrip, HoldingsTable } from '../src/components/use/Holdings.js';
+import { gluedUtc, windowCellParts } from '../src/components/use/parts.js';
 import { RECORDED_CONSOLE, tryItBlocker } from '../src/components/use/TryIt.js';
-import { registryDek } from '../src/pages/Provide.js';
+import { UsagePanel } from '../src/components/use/Usage.js';
+import { measureSheet, registryDek } from '../src/pages/Provide.js';
+import { timeCell, timeText } from '../src/lib/format.js';
+import { parseProviders, parseUsage } from '../src/lib/gateway.js';
+import { parsePlace } from '../src/lib/geo.js';
 import type { SeriesBookData } from '../src/lib/market.js';
 import { foldPositions, NODE_BACKENDS, registrationMetadataURI, toRegistryRecord, type ProviderConsole, type ProviderPosition, type RegistryRecord } from '../src/lib/provide.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
+import type { Holding, HoldingsView } from '../src/lib/use.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
 import { ADDR, END, HOUR, protocol, SERIES, START } from './fixtures.js';
 
-const inApp = (node: ReactNode): string =>
-  renderToStaticMarkup(
+const inApp = (node: ReactNode, seed?: (qc: QueryClient) => void): string => {
+  const qc = createQueryClient();
+  seed?.(qc);
+  return renderToStaticMarkup(
     <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={qc}>
         <MemoryRouter>
           <ToastProvider>{node}</ToastProvider>
         </MemoryRouter>
       </QueryClientProvider>
     </WagmiProvider>,
   );
+};
+
+const NBSP = '\u00a0';
+const GATEWAY = 'http://127.0.0.1:8787';
 
 const text = (markup: string): string =>
   markup
@@ -145,7 +159,8 @@ describe('positions settled in full fold under one row', () => {
     assert.equal(folded.split('<tr').length - 1, 2);
     const t = text(out);
     assert.match(t, /2 series settled, delivered in full · 4 lots · \$5\.70 paid Show them/);
-    assert.ok(t.indexOf('settled, delivered in full') > t.indexOf('The delivery window has not ended'), 'the open position comes first');
+    const openAt = t.indexOf('Settles from');
+    assert.ok(openAt >= 0 && t.indexOf('settled, delivered in full') > openAt, 'the open position comes first');
     // the caption still counts every position
     assert.match(t, /n = 3 series/);
   });
@@ -202,5 +217,166 @@ describe('the node backend and the recorded console', () => {
     assert.equal(tryItBlocker({ ...ok, base: null, recorded: true }), 'No gateway is configured for this network');
     assert.equal(tryItBlocker({ ...ok, recorded: false }), undefined);
     assert.doesNotMatch(RECORDED_CONSOLE, /127\.0\.0\.1|localhost/);
+  });
+});
+
+// ── Review fixes (fix round 1) ────────────────────────────────────────────────────────────────────
+
+/** The local devnet answering with its gateway up (and whatever else `more` seeds). */
+const gatewayUp =
+  (more: (qc: QueryClient) => void = () => undefined) =>
+  (qc: QueryClient): void => {
+    qc.setQueryData([31337, 'head'], { number: 420n, timestamp: START, now: START });
+    qc.setQueryData([31337, 'gateway-health', GATEWAY], true);
+    more(qc);
+  };
+
+describe('gateway times are chain times, on the page clock', () => {
+  // The gateway's wall clock (2 Dec) is days away from the chain's (4 Dec): only chain time may show.
+  const WALL = '2026-12-02T09:07:00.000Z';
+  const providers = parseProviders({
+    chainTime: String(START + 30n * 86_400n),
+    probeIntervalSeconds: 10,
+    nodes: [{ connectionId: 'node_abcdef0123456789', provider: ADDR.kestrel, backend: 'mock', version: 'tne-node/0.1.0', models: [{ id: 'mock-1' }], connectedAt: WALL, inflight: 0, jobsCompleted: 4, jobsFailed: 0, tokPerSec: 480 }],
+    series: [
+      {
+        seriesId: '7',
+        ticker: TICKER,
+        start: String(START),
+        end: String(END),
+        sellers: [
+          {
+            seller: ADDR.kestrel,
+            lots: '3',
+            connected: true,
+            probes: 4,
+            probesPassed: 4,
+            availabilityBps: 10_000,
+            lastProbe: { at: WALL, chainTime: String(START + 600n), passed: true, tokPerSec: 480, floorTokPerSec: 60, error: null },
+          },
+        ],
+      },
+    ],
+  });
+
+  it('shows the probe at its chain time, glued to the speed, and no wall-clock column', () => {
+    const out = inApp(<GatewayMeasurement protocol={LOCAL} account={ADDR.kestrel} />, gatewayUp((qc) => qc.setQueryData([31337, 'gateway-providers', GATEWAY], providers)));
+    const t = text(out);
+    assert.match(t, /Pass 480\.0 tok\/s vs floor 60\.0 tok\/s · 4 Dec 11:10 UTC/);
+    // the separator and the time are glued to the speed before them: a line never starts with "·"
+    assert.ok(out.includes(`60.0${NBSP}tok/s<span class="text-fg-3">${NBSP}· 4${NBSP}Dec${NBSP}11:10${NBSP}UTC</span>`), out);
+    assert.ok(!t.includes('2 Dec'), 'never the gateway wall clock');
+    assert.doesNotMatch(out, /<th[^>]*>Connected/, 'no column of wall times');
+    // the captions' time is the page's chain clock, never the gateway's own estimate
+    assert.ok(!t.includes(timeText(providers.chainTime)), t);
+  });
+
+  it('dates each receipt by the chain time the gateway routed it at', () => {
+    const usage = parseUsage({
+      buyer: ADDR.indie,
+      keyExpiresAt: '2026-12-10T00:00:00.000Z',
+      chainTime: String(START + 30n * 86_400n),
+      entitlements: [],
+      buckets: [],
+      series: [],
+      recent: [
+        { id: 'rcpt_1', at: WALL, chainTime: String(START + 900n), seriesId: '7', seller: ADDR.kestrel, model: 'mock-1', status: 'ok', dTok: '62.9', durationMs: 540, tokPerSec: 118.5, error: null },
+        { id: 'rcpt_2', at: WALL, seriesId: '7', seller: ADDR.kestrel, model: 'mock-1', status: 'ok', dTok: '1', durationMs: 40, error: null },
+      ],
+    });
+    const out = inApp(
+      <UsagePanel protocol={LOCAL} apiKey="tne_key" names={new Map()} tickers={new Map([[7n, TICKER]])} />,
+      gatewayUp((qc) => qc.setQueryData([31337, 'gateway-usage', GATEWAY, 'tne_key'], usage)),
+    );
+    const t = text(out);
+    assert.ok(t.includes(timeCell(START + 900n)), t);
+    assert.ok(out.includes('title="the gateway sent no chain time for this request"'), 'a receipt without a chain time says so');
+    assert.ok(!t.includes('2 Dec'), 'never the gateway wall clock');
+    assert.ok(!t.includes(timeText(usage.chainTime)), 'captions use the page clock');
+  });
+});
+
+describe('times, separators and windows never break badly', () => {
+  it('glues a time and its zone, and cuts the year and zone from window cells', () => {
+    assert.equal(gluedUtc(START), `4${NBSP}Dec${NBSP}11:00${NBSP}UTC`);
+    assert.deepEqual(windowCellParts(START, END), ['4 Dec', '11:00–12:00']);
+    assert.deepEqual(windowCellParts(START, START + 86_400n), ['4 Dec 11:00 –', '5 Dec 11:00']);
+  });
+
+  const holding = (seriesId: bigint, over: Partial<Holding> = {}): Holding => ({
+    seriesId,
+    ticker: `${TICKER}#${seriesId}`,
+    series: SERIES,
+    book: BOOK,
+    phase: 'delivering',
+    units: 3n,
+    ratePerMinute: 30_000n,
+    payout: null,
+    ...over,
+  });
+  const VIEW: HoldingsView = { head: { number: 420n, timestamp: START }, now: START + 600n, seriesCount: 5, holdings: [holding(7n), holding(8n, { phase: 'finalized', payout: 2_940_000n }), holding(12n, { phase: 'trading' })] };
+
+  it('keeps the upcoming time whole and the redemption label glued to its unit', () => {
+    const strip = inApp(<HoldingsStrip view={VIEW} symbol="tUSDC" />);
+    assert.ok(strip.includes(`the next starts ${gluedUtc(SERIES.start)}`), strip);
+    const table = inApp(<HoldingsTable protocol={LOCAL} view={VIEW} symbol="tUSDC" />);
+    assert.ok(table.includes(`data-label="Redemption${NBSP}· tUSDC"`), 'the stacked label never starts a line with "·"');
+    assert.ok(table.includes('data-label="Window (UTC)"'), 'the stacked label keeps the zone');
+    assert.match(table, /<span class="whitespace-nowrap">4 Dec<\/span> <span class="whitespace-nowrap">11:00–12:00<\/span>/);
+  });
+
+  it('names the object of each repeated button: Redeem is described by its ticker, Cancel and Settle name theirs', () => {
+    const table = inApp(<HoldingsTable protocol={LOCAL} view={VIEW} symbol="tUSDC" />);
+    const describedBy = /<button type="button"[^>]*aria-describedby="([^"]+)"[^>]*>Redeem<\/button>/.exec(table)?.[1];
+    assert.ok(describedBy, 'Redeem keeps its name and points at a description');
+    assert.match(table, new RegExp(`<a[^>]*id="${describedBy.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*href="/series/8"`), 'the description is the ticker of its row');
+    const ask = { id: 160n, seriesId: 7n, ticker: TICKER, source: Source.Primary, price: 2_450_000n, lots: 4n, remaining: 2n, createdAt: START - 2n * HOUR, start: START, lotDTok: 600_000n, reference: undefined };
+    const asks = inApp(<AsksTable protocol={LOCAL} data={consoleData({ asks: [ask] })} />);
+    assert.ok(asks.includes(`aria-label="Cancel ask #160 on ${TICKER}"`), asks);
+    const settleable = position(12n, { report: { deliveredBps: 9_500, spotPrice: 2_400_000n }, settle: { can: true, basis: 'report' } });
+    const positions = inApp(<PositionsTable protocol={LOCAL} data={consoleData({ positions: [settleable] })} />);
+    assert.ok(positions.includes(`aria-label="Settle ${TICKER}#12"`), positions);
+    assert.match(positions, />Settle<\/button>/, 'the visible label stays "Settle"');
+  });
+
+  it('says when an open position settles, in a few words', () => {
+    assert.deepEqual(settleNote({ settle: { can: false, reason: 'The delivery window has not ended', until: END }, series: { end: END } }), {
+      text: `Settles from ${gluedUtc(END)}`,
+      title: `The delivery window ends ${timeText(END)}; the position settles from then, from the attested delivery report.`,
+    });
+    const grace = END + 1_800n;
+    assert.equal(settleNote({ settle: { can: false, reason: 'Waiting for the delivery report', until: grace }, series: { end: END } }).text, `Settles once reported, or from ${gluedUtc(grace)}`);
+    assert.match(settleNote({ settle: { can: false, reason: 'Waiting for the delivery report', until: grace }, series: { end: END } }).title, /as delivered in full from .* when the grace period ends\.$/);
+    assert.equal(settleNote({ settle: { can: false, reason: 'No primary position' }, series: { end: END } }).text, 'No primary position');
+  });
+});
+
+describe('the gateway sheet on the Demo snapshot, and the node map caption', () => {
+  it('reads as recorded on the snapshot and live on a running stack', () => {
+    assert.deepEqual(measureSheet(false).label, 'Live');
+    assert.match(measureSheet(false).dek, /right now/);
+    assert.deepEqual(measureSheet(true).label, 'Recorded');
+    assert.match(measureSheet(true).dek, /at the recorded time/);
+    assert.doesNotMatch(measureSheet(true).dek, /right now/);
+  });
+
+  it('says a city the map does not know by its name, instead of asking for one', () => {
+    assert.equal(namedPlace('RTX 4090, Smallville'), 'Smallville');
+    assert.equal(namedPlace('RTX 4090, 24 GB'), null, 'a size is not a place');
+    assert.equal(namedPlace('RTX 4090'), null);
+    assert.equal(
+      nodePlaceText(parsePlace('RTX 4090, Smallville', 'My node', 1), 1, 'form', 'RTX 4090, Smallville'),
+      "Smallville is not on the map's list of cities for the EU West hub: the node is drawn at the hub's centre (EU West, approx.).",
+    );
+    assert.match(nodePlaceText(parsePlace('RTX 4090', 'My node', 1), 1, 'form', 'RTX 4090'), /^EU West, approx\.: no city in the name or the hardware yet/);
+    assert.equal(nodePlaceText(parsePlace('RTX 4090, Lisbon', 'My node', 1), 1, 'form', 'RTX 4090, Lisbon'), 'Lisbon · EU West hub');
+  });
+
+  it('gives the snapshot generic node commands and the snapshot placeholder note, no seed key', () => {
+    const snapshot = protocol(313370);
+    const t = text(inApp(<NodeSetup protocol={snapshot} account={ADDR.kestrel} form={EMPTY_REGISTRATION} backend="mock" onBackend={() => undefined} registered />));
+    assert.match(t, /The Demo snapshot replays a gateway it recorded; there is none to call\./);
+    assert.doesNotMatch(t, /--dev-account|Hardhat test key|local devnet only|127\.0\.0\.1/);
+    assert.match(t, /The node signs with its own key file; it never sees a wallet\./);
   });
 });

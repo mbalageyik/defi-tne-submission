@@ -8,20 +8,21 @@
  */
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { countText, moneyText, plural, provenanceText, timeCell, windowText } from '../../lib/format.js';
+import { countText, moneyText, plural, provenanceText } from '../../lib/format.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { isSnapshotChain } from '../../lib/snapshot.js';
 import { groupHoldings, holdingsSummary, planRedeem, type Holding, type HoldingsView } from '../../lib/use.js';
 import { buttonClass } from '../atlas/classes.js';
-import { KeyText } from '../atlas/KeyDecoder.js';
 import { LinkArrow } from '../atlas/icons.js';
 import { StatStrip } from '../atlas/StatStrip.js';
+import { NBSP } from '../atlas/tokens.js';
+import { useMinWidth } from '../atlas/useMediaQuery.js';
 import { DataTable, TableRow, type Column } from '../DataTable.js';
 import { Stat } from '../Stat.js';
 import { Empty } from '../States.js';
 import { TxButton } from '../TxButton.js';
 import { Missing } from '../Value.js';
-import { Head2, LINK, PhaseDot } from './parts.js';
+import { gluedUtc, Head2, LINK, PhaseDot, TickerLink, useTabletTable, WindowCell } from './parts.js';
 
 /** What the holder can do with a holding now, for the action cell. */
 export function holdingAction(h: Pick<Holding, 'phase' | 'payout'>): { readonly redeem: boolean; readonly text: string } {
@@ -70,7 +71,7 @@ export function HoldingsStrip({ view, symbol }: { readonly view: HoldingsView; r
         label="Upcoming"
         value={countText(s.upcoming.series)}
         unit="series"
-        note={s.upcoming.nextStart !== null ? `the next starts ${timeCell(s.upcoming.nextStart)} UTC` : 'none bought ahead'}
+        note={s.upcoming.nextStart !== null ? `the next starts ${gluedUtc(s.upcoming.nextStart)}` : 'none bought ahead'}
       />
     </StatStrip>
   );
@@ -79,28 +80,37 @@ export function HoldingsStrip({ view, symbol }: { readonly view: HoldingsView; r
 export function HoldingsTable({ protocol, view, symbol }: { readonly protocol: DeployedProtocol; readonly view: HoldingsView; readonly symbol: string }) {
   const [open, setOpen] = useState(false);
   const foldId = useId();
+  const rowId = useId();
   const recorded = isSnapshotChain(protocol.chainId);
+  // Phones stack the rows: Redeem spans the block. A tablet leaves the rate out (the strip sums it).
+  const stacked = !useMinWidth('sm', true);
+  const tablet = useTabletTable();
   const groups = groupHoldings(view.holdings);
   const { active, done, totals } = groups;
+  const tickerId = (h: Holding): string => `${rowId}-${h.seriesId}`;
   const columns: Column<Holding>[] = [
     {
       key: 'series',
       header: 'Series',
       primary: true,
-      render: (h) => (
-        <Link to={`/series/${h.seriesId}`} className={LINK}>
-          <KeyText text={h.ticker} />
-        </Link>
-      ),
+      render: (h) => <TickerLink seriesId={h.seriesId} ticker={h.ticker} id={tickerId(h)} />,
     },
     { key: 'units', header: 'Units', align: 'right', render: (h) => countText(h.units) },
-    { key: 'window', header: 'Delivery window (UTC)', label: 'Window', block: true, render: (h) => windowText(h.series.start, h.series.end) },
+    {
+      key: 'window',
+      header: 'Delivery window (UTC)',
+      label: 'Window (UTC)',
+      block: true,
+      render: (h) => <WindowCell start={h.series.start} end={h.series.end} />,
+    },
     { key: 'state', header: 'State', render: (h) => <PhaseDot phase={h.phase} recorded={recorded} /> },
-    { key: 'rate', header: <Head2 first="Rate" second="dTok/min" />, label: 'Rate dTok/min', align: 'right', render: (h) => countText(h.ratePerMinute) },
+    ...(tablet
+      ? []
+      : [{ key: 'rate', header: <Head2 first="Rate" second="dTok/min" />, label: 'Rate dTok/min', align: 'right', render: (h) => countText(h.ratePerMinute) } satisfies Column<Holding>]),
     {
       key: 'payout',
-      header: <Head2 first="Redemption ·" second={symbol} />,
-      label: `Redemption · ${symbol}`,
+      header: <Head2 first={`Redemption${NBSP}·`} second={symbol} />,
+      label: `Redemption${NBSP}· ${symbol}`,
       align: 'right',
       render: (h) => (h.payout === null ? <Missing why="known once every seller is settled" /> : moneyText(h.payout)),
     },
@@ -111,10 +121,9 @@ export function HoldingsTable({ protocol, view, symbol }: { readonly protocol: D
       block: true,
       render: (h) => {
         const a = holdingAction(h);
+        // The button's name stays "Redeem"; its description is the row's ticker.
         return a.redeem ? (
-          <span className="block max-md:[&_button]:w-full">
-            <TxButton protocol={protocol} small variant="secondary" label="Redeem" plan={planRedeem(protocol, h)} />
-          </span>
+          <TxButton protocol={protocol} small variant="secondary" label="Redeem" plan={planRedeem(protocol, h)} block={stacked} describedBy={tickerId(h)} />
         ) : (
           <span className="text-caption text-fg-2">{a.text}</span>
         );

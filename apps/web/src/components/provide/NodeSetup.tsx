@@ -6,6 +6,7 @@
  */
 import type { Address } from 'viem';
 import { rpcUrlOf } from '../../lib/chains.js';
+import { useChainNow } from '../../lib/clock.js';
 import { demoAccountOf } from '../../lib/demoAccounts.js';
 import { bpsText, countText, noun, provenanceText, timeCell } from '../../lib/format.js';
 import { measurementOf, nodeSocketUrl, type GatewayNode, type GatewaySeller, type GatewaySeries } from '../../lib/gateway.js';
@@ -14,7 +15,7 @@ import { useGatewayStatus } from '../../lib/services.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { isDemoChain, isSnapshotChain, liveGatewayBase } from '../../lib/snapshot.js';
 import { NODE_BACKENDS, nodeCommands, type NodeBackend, type RegistrationForm } from '../../lib/provide.js';
-import { GATEWAY_PLACEHOLDER, sampleGateway } from '../../lib/use.js';
+import { placeholderNote, sampleGateway } from '../../lib/use.js';
 import { cx, FIELD_LABEL, LABEL, NIGHT_PANEL, SEGMENT, SEGMENT_ITEM } from '../atlas/classes.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot } from '../atlas/StatusDot.js';
@@ -24,7 +25,7 @@ import { DataTable, type Column } from '../DataTable.js';
 import { ServiceNotice } from '../ServiceNotice.js';
 import { Empty, ErrorState } from '../States.js';
 import { Missing } from '../Value.js';
-import { CautionText, Head2, PanelHead } from '../use/parts.js';
+import { CautionText, glueTime, Head2, PanelHead } from '../use/parts.js';
 
 export interface NodeSetupProps {
   readonly protocol: DeployedProtocol;
@@ -40,8 +41,10 @@ export function NodeSetup({ protocol, account, form, backend, onBackend, registe
   // The commands point at a gateway people can reach: the configured one (the local stack's on a local
   // devnet), else a placeholder; never a local address on a public network or the Demo snapshot.
   const live = liveGatewayBase(protocol.chainId);
-  const local = isDemoChain(protocol.chainId);
-  const demo = local ? demoAccountOf(account) : undefined;
+  const recorded = isSnapshotChain(protocol.chainId);
+  // A seed account's public test key signs only on the local devnet; the Demo snapshot's commands are the
+  // ones any provider runs (a key file of its own), since nothing there can run them.
+  const demo = isDemoChain(protocol.chainId) && !recorded ? demoAccountOf(account) : undefined;
   const blocks = nodeCommands({
     backend,
     kind: form.kind,
@@ -52,7 +55,7 @@ export function NodeSetup({ protocol, account, form, backend, onBackend, registe
     digest: form.digest,
     hardware: form.hardware,
     gatewaySocket: nodeSocketUrl(sampleGateway(live)),
-    rpcUrl: (isSnapshotChain(protocol.chainId) ? undefined : rpcUrlOf(protocol.chainId)) ?? 'http://127.0.0.1:8545',
+    rpcUrl: (recorded ? undefined : rpcUrlOf(protocol.chainId)) ?? 'http://127.0.0.1:8545',
     devAccount: demo?.index,
     registered,
   });
@@ -74,7 +77,7 @@ export function NodeSetup({ protocol, account, form, backend, onBackend, registe
           {demo
             ? `--dev-account ${demo.index} signs with ${demo.name}'s public Hardhat test key (local devnet only).`
             : 'The node signs with its own key file; it never sees a wallet.'}{' '}
-          {live === null ? `This build names no gateway for this network: put the address of a running gateway in place of ${GATEWAY_PLACEHOLDER}.` : `Gateway ${live}.`}
+          {live === null ? placeholderNote(recorded) : `Gateway ${live}.`}
         </p>
       </div>
       <ol className="flex min-w-0 flex-col gap-4 lg:col-span-8" aria-label="Commands, in order">
@@ -88,14 +91,16 @@ export function NodeSetup({ protocol, account, form, backend, onBackend, registe
   );
 }
 
-const tokText = (v: number | null): string => (v === null ? '—' : `${v.toFixed(1)} tok/s`);
-const isoSeconds = (iso: string): bigint => BigInt(Math.floor(Date.parse(iso) / 1000));
+/** A speed: "480.0 tok/s". In a sentence the unit is glued to the figure; alone in a narrow cell it may wrap under it. */
+const tokText = (v: number | null, glued = true): string => (v === null ? '—' : `${v.toFixed(1)}${glued ? NBSP : ' '}tok/s`);
 
 /** The provider's nodes and seats as the gateway measures them, or why there is nothing to show. */
 export function GatewayMeasurement({ protocol, account }: { readonly protocol: DeployedProtocol; readonly account: Address }) {
   const gateway = useGatewayStatus(protocol.chainId);
   const base = gatewayBase(protocol.chainId);
   const q = useGatewayProviders(protocol.chainId, gateway.state === 'up');
+  // The captions' "now" is the app's chain clock, like every other caption on the page (docs/DESIGN.md §6.2).
+  const now = useChainNow(protocol.chainId);
   if (base === null || gateway.state !== 'up') {
     return (
       <ServiceNotice
@@ -114,7 +119,18 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
 
   const nodeColumns: Column<GatewayNode>[] = [
     { key: 'conn', header: 'Connection', mono: true, nowrap: true, primary: true, render: (n) => <span title={n.connectionId}>{n.connectionId.slice(0, 8)}</span> },
-    { key: 'backend', header: 'Backend', mono: true, render: (n) => `${n.backend} ${n.version}` },
+    {
+      key: 'backend',
+      header: 'Backend',
+      mono: true,
+      // A full row in the stacked phone layout; the version never breaks at its hyphen ("tne-" / "node/0.1.0").
+      block: true,
+      render: (n) => (
+        <span>
+          <span className="whitespace-nowrap">{n.backend}</span> <span className="whitespace-nowrap">{n.version}</span>
+        </span>
+      ),
+    },
     {
       key: 'models',
       header: 'Models',
@@ -122,10 +138,9 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
       block: true,
       render: (n) => (n.models.length ? <span className="break-code">{n.models.map((mo) => mo.id).join(', ')}</span> : <Missing why="the node announced no model" />),
     },
-    { key: 'since', header: <Head2 first="Connected" second="(UTC)" />, label: 'Connected', align: 'right', nowrap: true, hidePhone: true, render: (n) => timeCell(isoSeconds(n.connectedAt)) },
     { key: 'jobs', header: <Head2 first="Jobs ok" second="/ failed" />, label: `Jobs ok${NBSP}/${NBSP}failed`, align: 'right', render: (n) => `${countText(n.jobsCompleted)} / ${countText(n.jobsFailed)}` },
     { key: 'inflight', header: <Head2 first="In" second="flight" />, label: 'In flight', align: 'right', hidePhone: true, render: (n) => countText(n.inflight) },
-    { key: 'speed', header: <Head2 first="Last" second="speed" />, label: 'Last speed', align: 'right', nowrap: true, render: (n) => (n.tokPerSec === null ? <Missing why="no job or probe yet" /> : tokText(n.tokPerSec)) },
+    { key: 'speed', header: <Head2 first="Last" second="speed" />, label: 'Last speed', align: 'right', nowrap: true, render: (n) => (n.tokPerSec === null ? <Missing why="no job or probe yet" /> : tokText(n.tokPerSec, false)) },
   ];
 
   type Seat = { readonly series: GatewaySeries; readonly seller: GatewaySeller };
@@ -159,13 +174,14 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
       render: (s) => {
         const p = s.seller.lastProbe;
         if (!p) return <Missing why="no probe yet" />;
+        // One run of text: the probe's chain time is glued to the speed before it, so a line never starts with "·".
         return (
-          <span title={p.error ?? undefined} className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span title={p.error ?? undefined} className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <StatusDot tone={p.passed ? 'ink' : 'down'} label={p.passed ? 'Pass' : 'Fail'} />
-            <span>
+            <span className="min-w-0">
               {tokText(p.tokPerSec)} vs floor {tokText(p.floorTokPerSec)}
+              {p.chainTime !== null ? <span className="text-fg-3">{`${NBSP}· ${glueTime(timeCell(p.chainTime))}${NBSP}UTC`}</span> : null}
             </span>
-            <span className="text-fg-3">· {timeCell(isoSeconds(p.at))} UTC</span>
           </span>
         );
       },
@@ -176,7 +192,7 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
     view
       ? provenanceText({
           chainId: protocol.chainId,
-          at: view.chainTime,
+          at: now,
           n: [n, what],
           extra: [...(shownBase ? [`gateway ${shownBase}`] : ['recorded gateway']), `probes every ${view.probeIntervalSeconds} s`],
         })

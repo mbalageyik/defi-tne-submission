@@ -7,6 +7,7 @@
  */
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { formatDecimal } from '@tne/sdk';
+import { useChainNow } from '../../lib/clock.js';
 import { countText, provenanceText, timeCell } from '../../lib/format.js';
 import type { GatewayReceipt, GatewayUsage } from '../../lib/gateway.js';
 import { nameOf } from '../../lib/market.js';
@@ -106,7 +107,6 @@ export function dTokText(decimal: string): string {
 
 const STATUS_TONES: Readonly<Record<GatewayReceipt['status'], StatusTone>> = { ok: 'ink', failed: 'down', cancelled: 'muted' };
 const STATUS_WORDS: Readonly<Record<GatewayReceipt['status'], string>> = { ok: 'ok', failed: 'failed', cancelled: 'cancelled' };
-const isoSeconds = (iso: string): bigint => BigInt(Math.floor(Date.parse(iso) / 1000));
 
 export function UsagePanel({
   protocol,
@@ -123,6 +123,8 @@ export function UsagePanel({
   const gateway = useGatewayStatus(protocol.chainId);
   const base = gatewayBase(protocol.chainId);
   const q = useGatewayUsage(protocol.chainId, apiKey, gateway.state === 'up');
+  // The captions' "now" is the app's chain clock, like every other caption on the page (docs/DESIGN.md §6.2).
+  const now = useChainNow(protocol.chainId);
   if (base === null || gateway.state !== 'up') {
     return <ServiceNotice service="gateway" status={gateway} what="Usage (requests, metered dTok and receipts per series) is counted by the metering gateway." />;
   }
@@ -138,7 +140,7 @@ export function UsagePanel({
   const u: GatewayUsage | undefined = q.data;
   const ticker = (id: bigint): string => tickers.get(id) ?? u?.entitlements.find((e) => e.seriesId === id)?.ticker ?? `#${id}`;
   const caption = (n: number, what: string) =>
-    u ? provenanceText({ chainId: protocol.chainId, at: u.chainTime, n: [n, what], extra: [shown ? `gateway ${shown}` : 'recorded gateway', 'dTok = normalized tokens'] }) : undefined;
+    u ? provenanceText({ chainId: protocol.chainId, at: now, n: [n, what], extra: [shown ? `gateway ${shown}` : 'recorded gateway', 'dTok = normalized tokens'] }) : undefined;
 
   type Entitlement = GatewayUsage['entitlements'][number];
   const entitlementColumns: Column<Entitlement>[] = [
@@ -155,7 +157,7 @@ export function UsagePanel({
         return b ? dTokText(b.levelDTok) : <Missing why="no request drawn on this series yet: the bucket is full" />;
       },
     },
-    { key: 'end', header: <Head2 first="Window ends" second="(UTC)" always />, label: 'Window ends', align: 'right', nowrap: true, render: (e) => timeCell(e.end) },
+    { key: 'end', header: <Head2 first="Window ends" second="(UTC)" always />, label: 'Window ends (UTC)', align: 'right', nowrap: true, render: (e) => timeCell(e.end) },
   ];
 
   type SeriesUsage = GatewayUsage['series'][number];
@@ -167,7 +169,15 @@ export function UsagePanel({
   ];
 
   const receiptColumns: Column<GatewayReceipt>[] = [
-    { key: 'at', header: 'Time (UTC)', label: 'Time', nowrap: true, primary: true, render: (r) => timeCell(isoSeconds(r.at)) },
+    {
+      key: 'at',
+      header: 'Time (UTC)',
+      label: 'Time (UTC)',
+      nowrap: true,
+      primary: true,
+      // The chain time the gateway routed the request at, on the page's clock (never the gateway's wall time).
+      render: (r) => (r.chainTime === null ? <Missing why="the gateway sent no chain time for this request" /> : timeCell(r.chainTime)),
+    },
     { key: 'series', header: 'Series', render: (r) => <KeyText text={ticker(r.seriesId)} /> },
     { key: 'seller', header: 'Served by', render: (r) => <Account address={r.seller} name={nameOf(names, protocol.chainId, r.seller)} /> },
     { key: 'model', header: 'Model', mono: true, hidePhone: true, render: (r) => <span className="break-code">{r.model}</span> },

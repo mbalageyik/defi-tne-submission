@@ -27,9 +27,16 @@ export interface TxButtonProps {
   /** Caption next to an enabled button, e.g. "2 steps". */
   readonly note?: string | undefined;
   readonly onDone?: (ok: boolean) => void;
+  /**
+   * Accessible name naming the button's object when the label repeats down a table ("Cancel ask #160 on
+   * DGT…"; docs/DESIGN.md §7). It starts with the label and is used only while the button shows the label.
+   */
+  readonly ariaLabel?: string | undefined;
+  /** Id of the element that describes the button's object (the row's ticker), for aria-describedby. */
+  readonly describedBy?: string | undefined;
 }
 
-export function TxButton({ protocol, plan, label, reason, variant = 'primary', small, size, block, note, onDone }: TxButtonProps) {
+export function TxButton({ protocol, plan, label, reason, variant = 'primary', small, size, block, note, onDone, ariaLabel, describedBy }: TxButtonProps) {
   const { address } = useAccount();
   const tx = useTx(protocol);
   const readOnly = isSnapshotChain(protocol.chainId);
@@ -53,6 +60,8 @@ export function TxButton({ protocol, plan, label, reason, variant = 'primary', s
         className={buttonClass(variant, size ?? (small ? 'sm' : 'md'), block)}
         disabled={disabled}
         title={readOnly ? SNAPSHOT_READ_ONLY : undefined}
+        aria-label={ariaLabel !== undefined && text === label ? ariaLabel : undefined}
+        aria-describedby={describedBy}
         aria-busy={tx.busy || undefined}
         onClick={async () => {
           if (!plan) return;

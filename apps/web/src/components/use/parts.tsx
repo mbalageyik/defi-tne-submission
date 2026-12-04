@@ -4,14 +4,73 @@
  * key-value list ruled like a title block, and the head row of a night instrument panel.
  */
 import type { ReactNode } from 'react';
-import { countText, timeText } from '../../lib/format.js';
+import { Link } from 'react-router-dom';
+import { countText, timeCell, timeText } from '../../lib/format.js';
 import { PHASE_INFO, type SeriesPhase } from '../../lib/seriesState.js';
 import { cx, LABEL } from '../atlas/classes.js';
+import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
 import { NBSP } from '../atlas/tokens.js';
+import { useMediaQuery } from '../atlas/useMediaQuery.js';
+
+/** A time's words joined by no-break spaces ("5 Dec 14:00"), so a line never breaks inside it (docs/DESIGN.md §6.5). */
+export const glueTime = (text: string): string => text.replace(/ /g, NBSP);
+
+/** A chain time in a note or a sentence, glued with its zone: "5 Dec 14:00 UTC" moves to the next line as a whole. */
+export const gluedUtc = (ts: bigint): string => `${glueTime(timeCell(ts))}${NBSP}UTC`;
+
+const two = (n: number): string => String(n).padStart(2, '0');
+
+/**
+ * The parts of a delivery window for a table cell whose head carries "(UTC)" (docs/DESIGN.md §6.8: no
+ * year, no zone): ["6 Dec", "15:00–16:00"] within a day, ["6 Dec 00:00 –", "7 Dec 00:00"] across days.
+ * Each part stays on one line; the cell may break only between them.
+ */
+export function windowCellParts(start: bigint, end: bigint): readonly [string, string] {
+  const s = new Date(Number(start) * 1000);
+  const e = new Date(Number(end) * 1000);
+  const sameDay = s.getUTCFullYear() === e.getUTCFullYear() && s.getUTCMonth() === e.getUTCMonth() && s.getUTCDate() === e.getUTCDate();
+  if (sameDay) {
+    const [day = '', month = '', clock = ''] = timeCell(start).split(' ');
+    return [`${day} ${month}`, `${clock}–${two(e.getUTCHours())}:${two(e.getUTCMinutes())}`];
+  }
+  return [`${timeCell(start)} –`, timeCell(end)];
+}
+
+/** A delivery window in a table cell under a "(UTC)" head: "6 Dec 15:00–16:00", breaking only between date and hours. */
+export function WindowCell({ start, end }: { readonly start: bigint; readonly end: bigint }) {
+  const [a, b] = windowCellParts(start, end);
+  return (
+    <span>
+      <span className="whitespace-nowrap">{a}</span> <span className="whitespace-nowrap">{b}</span>
+    </span>
+  );
+}
+
+/**
+ * Whether the page is between the phone layout and 1024 px (640–1023 px): dense tables leave out their
+ * secondary columns there, so they fit a tablet's column instead of wrapping every cell. Phones keep them
+ * (the stacked rows have room) and so do the tests (no matchMedia: false).
+ */
+export const useTabletTable = (): boolean => useMediaQuery('(min-width: 640px) and (max-width: 1023.98px)');
 
 /** A link in running text or a table: ink with a quiet underline that darkens on hover (never magenta). */
 export const LINK = 'text-fg underline decoration-rule-2 underline-offset-4 transition-colors duration-150 ease-atlas hover:decoration-fg';
+
+/**
+ * A series ticker as a link to its page, for tables: mono, wrapping only at its dots, never narrower than
+ * its 16-character key part (so it takes two lines at most, docs/DESIGN.md §6.5); in the stacked phone
+ * rows a 44 px tap target (§6.9). `id` lets a row's button name its object (aria-describedby).
+ */
+export function TickerLink({ seriesId, ticker, id }: { readonly seriesId: bigint; readonly ticker: string; readonly id?: string | undefined }) {
+  return (
+    <span className="type-key inline-block min-w-[16ch] max-w-full">
+      <Link to={`/series/${seriesId}`} id={id} className={cx(LINK, 'max-sm:inline-flex max-sm:min-h-11 max-sm:items-center')}>
+        <KeyText text={ticker} />
+      </Link>
+    </span>
+  );
+}
 
 /**
  * How each phase of a series reads (docs/DESIGN.md §2.2): delivering is live (the hour in progress);

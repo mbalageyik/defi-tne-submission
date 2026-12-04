@@ -30,6 +30,7 @@ const big = (v: unknown, path: string): bigint => {
   if (typeof v === 'string' && /^-?\d+$/.test(v)) return BigInt(v);
   throw new TypeError(`gateway: ${path} is not an integer`);
 };
+const optBig = (v: unknown, path: string): bigint | null => (v === undefined || v === null ? null : big(v, path));
 const int = (v: unknown, path: string): number => {
   const n = big(v, path);
   if (n > BigInt(Number.MAX_SAFE_INTEGER) || n < -BigInt(Number.MAX_SAFE_INTEGER)) throw new TypeError(`gateway: ${path} is out of range`);
@@ -59,7 +60,10 @@ export interface GatewayNode {
   readonly backend: string;
   readonly version: string;
   readonly models: readonly { readonly id: string; readonly digest: Hex | null }[];
-  /** ISO-8601 wall time the node connected. */
+  /**
+   * ISO-8601 wall time the node connected, on the gateway's own clock. Not chain time: never shown as a
+   * time on the pages, whose clock is the chain's (docs/DESIGN.md §6.2).
+   */
   readonly connectedAt: string;
   readonly inflight: number;
   readonly jobsCompleted: number;
@@ -69,8 +73,13 @@ export interface GatewayNode {
 }
 
 export interface GatewayProbe {
-  /** ISO-8601 wall time. */
+  /** ISO-8601 wall time on the gateway's clock: not for display (pages show `chainTime`). */
   readonly at: string;
+  /**
+   * Chain time of the probe as the gateway estimated it (unix seconds), the time its evidence records;
+   * null from a gateway that does not send it.
+   */
+  readonly chainTime: bigint | null;
   readonly passed: boolean;
   readonly tokPerSec: number | null;
   readonly floorTokPerSec: number;
@@ -144,6 +153,7 @@ export function parseProviders(body: unknown): GatewayProviders {
             const q = obj(probe, `${at}.lastProbe`);
             lastProbe = {
               at: str(q['at'], `${at}.lastProbe.at`),
+              chainTime: optBig(q['chainTime'], `${at}.lastProbe.chainTime`),
               passed: q['passed'] === true,
               tokPerSec: optNum(q['tokPerSec'], `${at}.lastProbe.tokPerSec`),
               floorTokPerSec: num(q['floorTokPerSec'], `${at}.lastProbe.floorTokPerSec`),
@@ -189,8 +199,10 @@ export function measurementOf(view: GatewayProviders, provider: string): Provide
 
 export interface GatewayReceipt {
   readonly id: string;
-  /** ISO-8601 wall time. */
+  /** ISO-8601 wall time on the gateway's clock: not for display (pages show `chainTime`). */
   readonly at: string;
+  /** Chain time when the gateway routed the request (unix seconds); null from a gateway that does not send it. */
+  readonly chainTime: bigint | null;
   readonly seriesId: bigint;
   readonly seller: Address;
   readonly model: string;
@@ -269,6 +281,7 @@ export function parseUsage(body: unknown): GatewayUsage {
       return {
         id: str(r['id'], `recent[${i}].id`),
         at: str(r['at'], `recent[${i}].at`),
+        chainTime: optBig(r['chainTime'], `recent[${i}].chainTime`),
         seriesId: big(r['seriesId'], `recent[${i}].seriesId`),
         seller: addr(r['seller'], `recent[${i}].seller`),
         model: str(r['model'], `recent[${i}].model`),

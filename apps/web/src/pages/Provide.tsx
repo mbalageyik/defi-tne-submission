@@ -25,6 +25,7 @@ import { countText, lotsText, moneyText, plural } from '../lib/format.js';
 import { useProviderConsole } from '../lib/pageQueries.js';
 import { eligibilityText, positionOutcome, type NodeBackend, type ProviderConsole, type RegistrationForm } from '../lib/provide.js';
 import { useTokenSymbol } from '../lib/queries.js';
+import { isSnapshotChain } from '../lib/snapshot.js';
 
 export function ProvidePage() {
   return (
@@ -89,6 +90,13 @@ export function registryDek(data: ProviderConsole | undefined, connected: boolea
   }
 }
 
+/** The Gateway measurement sheet's label and dek: live on a running stack, the recorded time on the Demo snapshot. */
+export function measureSheet(recorded: boolean): { readonly label: string; readonly dek: string } {
+  return recorded
+    ? { label: 'Recorded', dek: "What the metering gateway saw of your nodes at the recorded time: connections, probes against each series' speed floor, availability." }
+    : { label: 'Live', dek: "What the metering gateway sees of your nodes right now: connections, probes against each series' speed floor, availability." };
+}
+
 /** The Collateral sheet's dek: what is free, and what the rest backs. */
 export function collateralDek(data: ProviderConsole): string {
   const c = data.collateral;
@@ -135,6 +143,7 @@ function ProvideView() {
   const source = (contract: string): ReactNode =>
     data ? <SourceLine source={contract} chainId={protocol.chainId} block={data.head.number} at={data.now} /> : undefined;
   const record = data?.provider ?? null;
+  const measure = measureSheet(isSnapshotChain(protocol.chainId));
 
   return (
     <>
@@ -228,10 +237,10 @@ function ProvideView() {
         <section aria-labelledby="measure-head" className="min-w-0">
           <SheetHeader
             sheet={accountSheets ? 6 : 3}
-            label="Live"
+            label={measure.label}
             title="Gateway measurement"
             id="measure-head"
-            dek="What the metering gateway sees of your nodes right now: connections, probes against each series' speed floor, availability."
+            dek={measure.dek}
           />
           <div className="mt-8 min-w-0">
             <GatewayMeasurement protocol={protocol} account={address} />

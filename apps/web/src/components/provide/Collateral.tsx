@@ -13,6 +13,7 @@ import { collateralRuleText, collateralToFill, planDeposit, planWithdraw, type P
 import { cx, PANEL } from '../atlas/classes.js';
 import { Chevron } from '../atlas/icons.js';
 import { StatStrip } from '../atlas/StatStrip.js';
+import { useMinWidth } from '../atlas/useMediaQuery.js';
 import { AmountInput } from '../AmountInput.js';
 import { Stat } from '../Stat.js';
 import { TxButton } from '../TxButton.js';
@@ -62,7 +63,7 @@ function Bar({ bar, label, full }: { readonly bar: CollateralBar; readonly label
   const empty = full === 0n;
   return (
     <div className="min-w-0">
-      <div role="img" aria-label={label} className={cx('relative h-4 w-full', empty && 'border border-rule-2')}>
+      <div role="img" aria-label={label} className={cx('relative h-4 w-full', empty && 'border border-dashed border-edge')}>
         <div className="flex h-full w-full">
           {bar.locked > 0 ? <div className="h-full bg-fg" style={{ width: pct(bar.locked) }} /> : null}
           {bar.free > 0 ? <div className="h-full border border-edge bg-inset" style={{ width: pct(bar.free) }} /> : null}
@@ -97,6 +98,8 @@ function Swatch({ kind }: { readonly kind: 'locked' | 'free' | 'short' | 'needed
 export function CollateralPanel({ protocol, data, symbol, primary = true }: { readonly protocol: DeployedProtocol; readonly data: ProviderConsole; readonly symbol: string; readonly primary?: boolean }) {
   const [depositText, setDepositText] = useState('');
   const [withdrawText, setWithdrawText] = useState('');
+  // Phones: the forms are one column and their buttons span it.
+  const phone = !useMinWidth('md', true);
   const deposit = parseDecimalInput(depositText, 6);
   const withdraw = parseDecimalInput(withdrawText, 6);
   const { collateral, params, provider } = data;
@@ -187,7 +190,7 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
 
       {exposed ? (
         <details className="group max-w-prose">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-ui text-fg [&::-webkit-details-marker]:hidden">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-ui text-fg max-md:min-h-11 [&::-webkit-details-marker]:hidden">
             <Chevron className="transition-transform duration-200 ease-atlas group-open:rotate-180" />
             How the requirement counts default exposure
           </summary>
@@ -226,6 +229,7 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
             label={dep.plan && dep.plan.steps.length > 1 ? 'Approve and deposit' : 'Deposit'}
             plan={dep.plan}
             reason={deposit.error ?? dep.reason}
+            block={phone}
           />
         </div>
         <div className={cx(PANEL, 'flex min-w-0 flex-col gap-4 p-5 md:p-6')}>
@@ -240,7 +244,7 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
             placeholder="0.00"
           />
           <p className="max-w-none text-caption text-fg-3">Only the free part withdraws; the rest backs your open sales until they settle.</p>
-          <TxButton protocol={protocol} variant="secondary" label="Withdraw" plan={wd.plan} reason={withdraw.error ?? wd.reason} />
+          <TxButton protocol={protocol} variant="secondary" label="Withdraw" plan={wd.plan} reason={withdraw.error ?? wd.reason} block={phone} />
         </div>
       </div>
     </div>

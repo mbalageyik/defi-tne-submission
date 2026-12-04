@@ -37,6 +37,7 @@ import {
 import { cx, FIELD_LABEL, PANEL } from '../atlas/classes.js';
 import { Symbol } from '../atlas/icons.js';
 import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
+import { useMinWidth } from '../atlas/useMediaQuery.js';
 import { CopyButton } from '../CopyButton.js';
 import { SelectField, TextField } from '../TextField.js';
 import { TxButton } from '../TxButton.js';
@@ -189,6 +190,8 @@ export function RegisterForm({ protocol, params, form, onChange, backend, onBack
   const entityId = form.entity.trim() ? providerEntityId(ZERO, form.entity) : null;
   const digest = form.model.trim() && !e.model && !e.digest ? modelDigest(form.model.trim(), form.digest.trim() || null) : null;
   const firstError = Object.values(check.errors)[0];
+  // Phones: the form is one column and Register spans it.
+  const phone = !useMinWidth('md', true);
   return (
     <section aria-label="Register as a provider" className={cx(PANEL, 'min-w-0 p-5 md:p-6')}>
       <fieldset className="min-w-0">
@@ -267,6 +270,7 @@ export function RegisterForm({ protocol, params, form, onChange, backend, onBack
           plan={check.args ? planRegister(protocol, check.args) : null}
           reason={firstError}
           note="status becomes provisional until an attestor qualifies the node"
+          block={phone}
         />
       </div>
     </section>
