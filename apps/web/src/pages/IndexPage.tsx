@@ -15,6 +15,7 @@ import { FeedSnippet, FeedsTable, Methodology } from '../components/cpi/Methodol
 import { endedText, KeysTable, printsSoFar, ProvisionalTable, SECONDARY_FROM_LG } from '../components/cpi/KeysTable.js';
 import { useKeyHistories } from '../components/cpi/queries.js';
 import { IndexMarket } from '../components/cpi/IndexMarket.js';
+import { QuickTrade } from '../components/cpi/QuickTrade.js';
 import { useMarket } from '../lib/queries.js';
 import { isOpenPhase } from '../lib/seriesState.js';
 import { AddressValue, Code, CopyValue, EditionText, glued, Kv, provenanceParts, TAP_LINK } from '../components/network/Kv.js';
@@ -187,6 +188,7 @@ function IndexView() {
 
 export function IndexKeyPage() {
   const { label } = useParams();
+  const protocol = useProtocol();
   const decoded = label === undefined ? undefined : safeDecode(label);
   if (decoded === undefined || decoded.trim() === '') {
     return (
@@ -204,11 +206,22 @@ export function IndexKeyPage() {
     <Page>
       {/* The key's title and its way back stay on the page whatever the network says: the gate's notice
           (not deployed, RPC down) takes the figures' place under them. */}
-      <div className="flex min-w-0 flex-col gap-10">
-        <KeyHeader label={decoded} />
-        <ProtocolGate inline>
-          <KeyFigures label={decoded} />
-        </ProtocolGate>
+      <div className="grid min-w-0 gap-x-8 gap-y-10 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="flex min-w-0 flex-col gap-10">
+          <KeyHeader label={decoded} />
+          <ProtocolGate inline>
+            <KeyFigures label={decoded} />
+          </ProtocolGate>
+        </div>
+        {/* buy or sell the key's series right here; Advanced opens the series' full trade screen */}
+        {/* only where the market is deployed: the gate's notice beside it already says why not elsewhere */}
+        {protocol.status === 'deployed' && keyKindOf(decoded) === 'dgt' && !isMalformedKeyLabel(decoded) ? (
+          <DeployedContext.Provider value={protocol}>
+            <div className="min-w-0 lg:sticky lg:top-[calc(var(--a-header)+16px)] lg:self-start">
+              <QuickTrade label={decoded} />
+            </div>
+          </DeployedContext.Provider>
+        ) : null}
       </div>
       <KeySheets label={decoded} />
     </Page>

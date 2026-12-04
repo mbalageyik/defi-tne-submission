@@ -977,6 +977,16 @@ provisional (kv). Sheet Excluded prints ("Excluded prints"). Sheet Feed (address
 link, description, decimals, latestRoundData or "reverts NoData()", the reader). States as today (No such
 key, error, loading, no feed, no official value yet in words).
 
+**Quick trade on a key page.** A DGT key's page has a "Quick trade" panel beside its header, sticky from
+1024 px.
+- A Buy | Sell toggle (group "Side") and the series to trade: the key's open series, the soonest one with an
+  order on that side first.
+- The best ask or bid with its lots, "Lots to trade" with Max, what you pay or receive, the fee, and your
+  balance or the lots you hold.
+- The action "Buy now" or "Sell now" (or "Approve and …"), with the same rules as the series ticket
+  (`planBuy` / `planSell`).
+- **Advanced**, which opens that series' full trade screen on the same side (`/series/:id?side=buy|sell`).
+
 **Index as a market list (revision).** The page opens with the panel "Index prices" (`IndexMarket`):
 - one row per key, with its logo and its name in the words of its series (§6.10, `@tne/sdk` keyLabelName);
 - the index price (the official value) with its change, the last print, a trend line of the recent periods,
