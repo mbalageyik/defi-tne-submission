@@ -10,7 +10,7 @@ import { Link } from 'react-router-dom';
 import { isLocalChain } from '@tne/sdk';
 import { useHead, useLiveness, type Liveness } from '../../lib/chainQueries.js';
 import { useChainNow } from '../../lib/clock.js';
-import { clockText, countText, timeText } from '../../lib/format.js';
+import { clockText, countText, priceText, timeText } from '../../lib/format.js';
 import { GLOSSARY, type GlossaryKey } from '../../lib/glossary.js';
 import { OVERVIEW_KEYS } from '../../lib/market.js';
 import { boardRows, deliveringSellers, keyLabels, latestKeyBySeller, loadingRows, mapProviders, providersSignature } from '../../lib/overview.js';
@@ -19,9 +19,9 @@ import { useProtocol, type DeployedProtocol } from '../../lib/protocol.js';
 import { useIndexTiles, useMarket, useNames, useProviders } from '../../lib/queries.js';
 import { useGatewayStatus } from '../../lib/services.js';
 import { isSnapshotChain } from '../../lib/snapshot.js';
-import { buttonClass, cx } from '../atlas/classes.js';
+import { cx } from '../atlas/classes.js';
 import { HeroMap, type HeroMapProps, type MapProvider } from '../atlas/HeroMap.js';
-import { Chevron, LinkArrow } from '../atlas/icons.js';
+import { Arrow, Chevron, LinkArrow } from '../atlas/icons.js';
 import { IndexBoard } from '../atlas/IndexBoard.js';
 import { NBSP } from '../atlas/tokens.js';
 import { useReducedMotion } from '../atlas/useReducedMotion.js';
@@ -40,13 +40,7 @@ const COLUMN = 'max-w-[34rem] xl:max-w-[22rem] 2xl:max-w-[24rem]';
 /** The network note and the terms: under the headline column, and from 1280 px a row under the map. */
 const NOTES = 'max-w-[34rem]';
 const TERMS: readonly GlossaryKey[] = ['dgt', 'dtok', 'lot', 'imbalance'];
-/**
- * From 1280 px, where the column sits on the map, the two buttons take their 40 px size so the three ways
- * in share one line at 1440 and the map's inset of US East fits in the first screen (44 px on touch).
- */
-const CTA_ON_MAP = 'xl:h-10 xl:px-4 xl:text-ui xl:pointer-coarse:h-11';
-
-/** The sentence under the buttons: what this network is and how to act on it. */
+/** The sentence under the ways in: what this network is and how to act on it. */
 export function networkNote(chainId: number): string {
   if (isSnapshotChain(chainId)) return 'Demo snapshot: a read-only recording of a local run. View it as a demo account from the header or the table at the end of this page.';
   if (isLocalChain(chainId)) return 'Local devnet: no wallet needed, act as a demo account from the header or the table at the end of this page.';
@@ -120,8 +114,26 @@ function Terms() {
   );
 }
 
-/** The headline column: kicker, headline, lede, the three ways in. */
-function HeadlineColumn() {
+/** What the two ways in say under their names, read from the chain (each part only when it was read). */
+export interface WaysIn {
+  /** The lowest official value among the DGT keys ($/M dTok, base units). */
+  readonly from: bigint | null;
+  /** Series that still trade. */
+  readonly open: number | null;
+}
+
+/** The line under Buy compute: "from $0.619 /M dTok" (the lowest official value), else "20 series open", else what buying is. */
+export function buyNote(w: WaysIn | undefined): string {
+  if (w?.from != null) return `from ${priceText(w.from)} /M dTok`;
+  if (w?.open != null) return `${countText(w.open)} series open`;
+  return 'graded hours in escrow';
+}
+
+const TILE =
+  'group flex min-h-16 min-w-0 flex-col justify-center gap-0.5 rounded-md px-4 py-3 no-underline transition-colors duration-150 ease-atlas hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus';
+
+/** The headline column: kicker, headline, lede, then the two ways in as a pair of tiles and the index link. */
+function HeadlineColumn({ ways }: { readonly ways?: WaysIn | undefined }) {
   return (
     <>
       <p className="type-label text-fg-3">Exchange of AI · a market for AI compute on Avalanche</p>
@@ -129,16 +141,30 @@ function HeadlineColumn() {
       <p className={cx('mt-6 text-lede text-pretty text-fg-2', COLUMN)}>
         Data centers and home GPUs in US East, EU West and {'T\u00fcrkiye'} sell graded hours against collateral. Buyers call it like OpenAI.
       </p>
-      <div className={cx('mt-6 flex w-fit flex-wrap items-center gap-x-3 gap-y-1 max-md:w-full max-md:flex-col max-md:items-stretch', COLUMN)}>
-        <Link to="/markets" className={cx(buttonClass('primary', 'lg'), CTA_ON_MAP, 'no-underline max-md:w-full')}>
-          Buy compute
-        </Link>
-        <Link to="/provide" className={cx(buttonClass('secondary', 'lg'), CTA_ON_MAP, 'no-underline max-md:w-full')}>
-          Sell capacity
-        </Link>
+      <div className={cx('mt-6 flex w-full max-w-[30rem] flex-col gap-2.5', COLUMN)}>
+        <div role="group" aria-label="Ways in" className="grid min-w-0 grid-cols-2 gap-2">
+          <Link to="/markets" aria-describedby="hero-buy-note" className={cx(TILE, 'bg-primary text-on-primary hover:bg-primary-hover')}>
+            <span className="flex items-center justify-between gap-2 text-lede font-semibold">
+              Buy compute
+              <Arrow className="shrink-0 transition-transform duration-150 ease-atlas group-hover:translate-x-0.5" />
+            </span>
+            <span id="hero-buy-note" className="truncate text-caption opacity-90">
+              {buyNote(ways)}
+            </span>
+          </Link>
+          <Link to="/provide" aria-describedby="hero-sell-note" className={cx(TILE, 'border border-edge bg-surface text-fg hover:border-fg')}>
+            <span className="flex items-center justify-between gap-2 text-lede font-semibold">
+              Sell capacity
+              <Arrow className="shrink-0 text-fg-3 transition-transform duration-150 ease-atlas group-hover:translate-x-0.5 group-hover:text-fg" />
+            </span>
+            <span id="hero-sell-note" className="truncate text-caption text-fg-3">
+              GPU or data center
+            </span>
+          </Link>
+        </div>
         <Link
           to="/index"
-          className="inline-flex min-h-11 items-center px-1 text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg max-md:justify-center xl:min-h-10 xl:pointer-coarse:min-h-11"
+          className="inline-flex min-h-11 w-fit items-center px-1 text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg xl:min-h-10 xl:pointer-coarse:min-h-11"
         >
           <LinkArrow>Read the index</LinkArrow>
         </Link>
@@ -234,6 +260,12 @@ function HeroLive({ protocol }: { readonly protocol: DeployedProtocol }) {
   const labels = useMemo(() => keyLabels(OVERVIEW_KEYS), []);
   const prints = usePeriodPrints(protocol, now, tiles.data?.periodLength, labels, !recorded);
 
+  const ways = useMemo((): WaysIn => {
+    const dgt = (tiles.data?.tiles ?? []).filter((t) => t.spec.kind === 'dgt' && t.official).map((t) => t.official!.value);
+    const from = dgt.length > 0 ? dgt.reduce((m, v) => (v < m ? v : m)) : null;
+    const open = market.data ? market.data.rows.filter((r) => r.phase === 'trading' || r.phase === 'delivering').length : null;
+    return { from, open };
+  }, [tiles.data, market.data]);
   const seriesById = useMemo(() => new Map((market.data?.rows ?? []).map((r) => [r.id, r.series] as const)), [market.data]);
   const latestKey = useMemo(() => latestKeyBySeller(trades.data ?? [], seriesById), [trades.data, seriesById]);
   const delivering = useMemo(() => deliveringSellers(gatewayView.data, now), [gatewayView.data, now]);
@@ -287,7 +319,7 @@ function HeroLive({ protocol }: { readonly protocol: DeployedProtocol }) {
       providersRead={providersRead}
       notes={<Notes chainId={chainId} />}
     >
-      <HeadlineColumn />
+      <HeadlineColumn ways={ways} />
     </HeroMap>
   );
 }

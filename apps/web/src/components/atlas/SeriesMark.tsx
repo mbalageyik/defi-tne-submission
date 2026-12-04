@@ -1,6 +1,6 @@
 /**
  * The logo of a series, like a pair's coin mark on a trading screen: a disc in its grade's ink (the grade
- * ramp, darkest for G1) with the grade's sky glyph in white (docs/DESIGN.md §6.10): Nova a four-point
+ * ramp, darkest for G1) with the grade's sky glyph in the ground colour (white on the day page, ink on a night panel, where the grade ramp turns light) (docs/DESIGN.md §6.10): Nova a four-point
  * star, Pulsar a core with its rings, Comet a head with its tail, Spark a small burst; grade 0 is a desk
  * slice key (a title deed). The window's letter
  * sits in a small tab at the lower right (H, D, W, M, Q), so two series of one grade still read apart at a
@@ -77,7 +77,7 @@ export function SeriesMark({ grade, window, size = 32, className }: SeriesMarkPr
   return (
     <svg viewBox="0 0 32 32" width={size} height={size} aria-hidden="true" focusable="false" className={cx('shrink-0', className)}>
       <circle cx="16" cy="16" r="15" className={DISC[grade] ?? DISC[4]} />
-      <g transform="translate(4 4)" className="fill-white text-white">
+      <g transform="translate(4 4)" className="fill-ground text-ground">
         <Glyph grade={grade} />
       </g>
       {letter ? (

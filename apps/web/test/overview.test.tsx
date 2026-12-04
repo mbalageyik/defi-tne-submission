@@ -557,7 +557,7 @@ describe('the Overview page', () => {
     setSelectedChainId(202612);
     const t = text(page());
     assert.match(t, /Compute from anywhere\. Priced in one place\./);
-    assert.match(t, /Buy compute Sell capacity Read the index/);
+    assert.match(t, /Buy compute .*Sell capacity .*Read the index/);
     assert.match(t, /Not deployed on T&E Compute L1/);
     assert.ok(!t.includes('Sheet 1 · Market') && !t.includes('Sheet 2'), 'no market sheets without contracts');
     // where to start is then the first sheet, and the edition line says why nothing is read
@@ -572,5 +572,14 @@ describe('the Overview page', () => {
     setSelectedChainId(43113);
     assert.ok(!text(page()).includes('127.0.0.1'), 'the code sample never shows a local address off the local devnet');
     setSelectedChainId(31337);
+  });
+});
+
+describe('the ways in on the hero', () => {
+  it('says what buying costs from the lowest official value, else how many series are open', async () => {
+    const { buyNote } = await import('../src/components/overview/Hero.js');
+    assert.equal(buyNote({ from: 615_000n, open: 20 }), 'from $0.615 /M dTok');
+    assert.equal(buyNote({ from: null, open: 20 }), '20 series open');
+    assert.equal(buyNote(undefined), 'graded hours in escrow');
   });
 });

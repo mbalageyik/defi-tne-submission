@@ -59,10 +59,11 @@ describe('Overview first screen', () => {
 
   it('says where to go first and how the local devnet works, then explains its words', () => {
     const out = overview();
-    // the one primary (magenta) action of the view is Buy compute
-    assert.match(out, /<a class="[^"]*\bbg-primary\b[^"]*"[^>]*href="\/markets"[^>]*>Buy compute<\/a>/);
+    // the one primary (magenta) action of the view is Buy compute: a tile with what buying costs under its name
+    assert.match(out, /<a(?=[^>]*href="\/markets")(?=[^>]*\bbg-primary\b)[^>]*><span[^>]*>Buy compute<svg/);
     assert.equal((out.match(/[" ]bg-primary[" ]/g) ?? []).length, 1);
-    assert.match(out, /href="\/provide"[^>]*>Sell capacity<\/a>/);
+    assert.match(out, /<a(?=[^>]*href="\/provide")[^>]*><span[^>]*>Sell capacity<svg/);
+    assert.match(out, /role="group" aria-label="Ways in"/);
     // the index link ends in an arrow glued to its last word
     assert.match(out, /href="\/index"[^>]*><span>Read the <span class="whitespace-nowrap">index<svg[^>]*aria-hidden="true"/);
     const t = text(out);
@@ -70,7 +71,7 @@ describe('Overview first screen', () => {
     // the ways in come before the index board (the region "Index · official values")
     assert.match(out, /<section aria-label="Index · official values"/);
     assert.ok(t.indexOf('Buy compute') < t.indexOf('Compute Price Index'));
-    assert.ok(out.indexOf('>Buy compute<') < out.indexOf('aria-label="Index · official values"'));
+    assert.ok(out.indexOf('>Buy compute') < out.indexOf('aria-label="Index · official values"'));
   });
 });
 
