@@ -9,7 +9,7 @@ import { NavLink } from 'react-router-dom';
 import type { Deployment } from '@tne/sdk';
 import { networkInfo } from '../lib/chains.js';
 import { activityDisclosure } from '../lib/disclosure.js';
-import { MODE_TEXT } from '../lib/networkInfo.js';
+import { MODE_TEXT } from '../lib/modeText.js';
 import { useSelectedChainId } from '../lib/network.js';
 import { appDeployments, isSnapshotChain } from '../lib/snapshot.js';
 import { cx } from './atlas/classes.js';

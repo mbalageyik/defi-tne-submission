@@ -1,7 +1,8 @@
 /**
  * React Query hooks of the Provide, Use, Desk, Index, Assurance and Network pages, over the loaders in
- * provide.ts, use.ts, desk.ts, indexData.ts, assurance.ts, networkInfo.ts and the gateway and keeper
- * clients. Like queries.ts: keys start with the chain id, local chains refresh every 4 s.
+ * provide.ts, use.ts, desk.ts, indexData.ts, assurance.ts, networkInfo.ts and the keeper client (the
+ * gateway's hooks, from gatewayQueries.ts, are re-exported). Like queries.ts: keys start with the chain
+ * id, local chains refresh every 4 s.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Address } from 'viem';
@@ -11,18 +12,16 @@ import { observeHead } from './clock.js';
 import { loadDesk, loadSliceDetail, SLICE_PAGE, SliceNotFoundError } from './desk.js';
 import { fetchKeeperStatus, fetchKeeperTime } from './devtools.js';
 import { appEnv } from './env.js';
-import { fetchModels, fetchProviders, fetchUsage } from './gateway.js';
 import { IndexKeyNotFoundError, loadIndexKeys, loadKeyDetail } from './indexData.js';
 import { loadNetworkLive } from './networkInfo.js';
 import type { DeployedProtocol } from './protocol.js';
 import { loadProviderConsole } from './provide.js';
 import { refreshMs, useClient } from './queries.js';
 import { untilFailure, useKeeperService } from './services.js';
-import { gatewayBaseFor } from './snapshot.js';
 import { loadHoldings } from './use.js';
 
-/** The gateway this page reads on `chainId` (configured, the local default on local chains, the Demo snapshot's recording), or null. */
-export const gatewayBase = (chainId: number): string | null => gatewayBaseFor(chainId);
+// The gateway's hooks live in gatewayQueries.ts, so the Overview reads the gateway without the loaders below.
+export { gatewayBase, useGatewayModels, useGatewayProviders, useGatewayUsage } from './gatewayQueries.js';
 
 export function useProviderConsole(protocol: DeployedProtocol, account: Address | undefined) {
   const client = useClient(protocol.chainId);
@@ -31,44 +30,6 @@ export function useProviderConsole(protocol: DeployedProtocol, account: Address 
     enabled: client !== undefined && account !== undefined,
     refetchInterval: refreshMs(protocol.chainId),
     queryFn: () => loadProviderConsole(client!, protocol, account!, observeHead(protocol.chainId)),
-  });
-}
-
-/**
- * Nodes connected to the gateway and its probe results. `up`: the gateway answers its health check
- * (lib/services.ts); a failed read stops the polling until the next check.
- */
-export function useGatewayProviders(chainId: number, up: boolean) {
-  const base = gatewayBase(chainId);
-  return useQuery({
-    queryKey: [chainId, 'gateway-providers', base],
-    enabled: base !== null && up,
-    refetchInterval: untilFailure(refreshMs(chainId) * 2),
-    retry: false,
-    queryFn: () => fetchProviders(base!),
-  });
-}
-
-export function useGatewayModels(chainId: number, up: boolean) {
-  const base = gatewayBase(chainId);
-  return useQuery({
-    queryKey: [chainId, 'gateway-models', base],
-    enabled: base !== null && up,
-    refetchInterval: untilFailure(refreshMs(chainId) * 4),
-    retry: false,
-    queryFn: () => fetchModels(base!),
-  });
-}
-
-/** The key holder's entitlements, rate buckets and receipts (the key never leaves this tab's memory). */
-export function useGatewayUsage(chainId: number, key: string | undefined, up: boolean) {
-  const base = gatewayBase(chainId);
-  return useQuery({
-    queryKey: [chainId, 'gateway-usage', base, key],
-    enabled: base !== null && key !== undefined && up,
-    refetchInterval: untilFailure(refreshMs(chainId)),
-    retry: false,
-    queryFn: () => fetchUsage(base!, key!),
   });
 }
 

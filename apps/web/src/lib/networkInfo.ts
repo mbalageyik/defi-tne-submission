@@ -247,12 +247,8 @@ export async function loadNetworkLive(client: PublicClient, deployment: Deployme
   return { head, rpcChainId, code, icm };
 }
 
-/** "single": C-Chain only; "l1": the L1 plus C-Chain over ICM; "multichain-local": both chains on this machine. */
-export const MODE_TEXT: Readonly<Record<Deployment['mode'], string>> = {
-  single: 'Single chain: every contract on this network, no ICM',
-  l1: 'T&E Compute L1 with C-Chain over ICM',
-  'multichain-local': 'Two local chains standing in for C-Chain and the L1, linked by a mock ICM messenger',
-};
+/** The deployment mode in words; it lives in lib/modeText.ts so the footer can quote it without this module. */
+export { MODE_TEXT } from './modeText.js';
 
 // ── Words that follow the deployment ──────────────────────────────────────────────────────
 

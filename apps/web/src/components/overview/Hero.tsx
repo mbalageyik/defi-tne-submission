@@ -14,7 +14,7 @@ import { clockText, countText, timeText } from '../../lib/format.js';
 import { GLOSSARY, type GlossaryKey } from '../../lib/glossary.js';
 import { OVERVIEW_KEYS } from '../../lib/market.js';
 import { boardRows, deliveringSellers, keyLabels, latestKeyBySeller, loadingRows, mapProviders, providersSignature } from '../../lib/overview.js';
-import { useGatewayProviders } from '../../lib/pageQueries.js';
+import { useGatewayProviders } from '../../lib/gatewayQueries.js';
 import { useProtocol, type DeployedProtocol } from '../../lib/protocol.js';
 import { useIndexTiles, useMarket, useNames, useProviders } from '../../lib/queries.js';
 import { useGatewayStatus } from '../../lib/services.js';

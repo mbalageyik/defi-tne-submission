@@ -10,7 +10,7 @@ import { demoAccountAt, shortDemoName } from '../../lib/demoAccounts.js';
 import { useSelectedChainId } from '../../lib/network.js';
 import { isDemoChain, isSnapshotChain, liveGatewayBase } from '../../lib/snapshot.js';
 import { useActAs } from '../../lib/useActAs.js';
-import { quickstart } from '../../lib/use.js';
+import { quickstart } from '../../lib/quickstart.js';
 import { buttonClass, cx, NIGHT_PANEL } from '../atlas/classes.js';
 import { LinkArrow, Symbol, type SymbolKind } from '../atlas/icons.js';
 import { SheetHeader } from '../atlas/SheetHeader.js';
