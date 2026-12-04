@@ -16,6 +16,7 @@ import { roleLabel } from '../src/components/desk/Actions.js';
 import { askTone, isOpenSlice } from '../src/components/desk/SliceTable.js';
 import { bytes32Text } from '../src/lib/bytes.js';
 import { authorityMode, nodeSigner, signConsentDecision, signExecutionConfirmation, WrongSignerError, type TypedDataSigner } from '../src/lib/consent.js';
+import { SNAPSHOT_CHAIN_ID } from '../src/lib/snapshotReplay.js';
 import {
   authorityChanged,
   checkIntake,
@@ -516,6 +517,8 @@ describe('consent signatures', () => {
     assert.deepEqual(authorityMode(31337, AUTHORITY, BUYER), { kind: 'simulated', name: 'Provider consent desk (simulated)', index: 2 });
     assert.deepEqual(authorityMode(31337, AUTHORITY, undefined), { kind: 'simulated', name: 'Provider consent desk (simulated)', index: 2 });
     assert.deepEqual(authorityMode(43113, AUTHORITY, BUYER), { kind: 'external', reason: `Only the consent authority ${AUTHORITY} signs; anyone can relay its signature` });
+    // the Demo snapshot records a local devnet: its authority is labelled simulated there too
+    assert.equal(authorityMode(SNAPSHOT_CHAIN_ID, AUTHORITY, BUYER).kind, 'simulated');
     assert.equal(authorityMode(31337, ADDR.atlas, BUYER).kind, 'external');
     assert.deepEqual(authorityMode(31337, null, BUYER), { kind: 'external', reason: 'No consent authority is set for this instrument' });
   });

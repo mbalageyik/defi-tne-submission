@@ -17,6 +17,7 @@ import {
   type ExecutionMessage,
 } from '@tne/sdk';
 import { demoAccountOf } from './demoAccounts.js';
+import { isSnapshotChain } from './snapshotReplay.js';
 
 export type AuthorityMode =
   /** The connected wallet is the instrument's consent authority. */
@@ -26,12 +27,16 @@ export type AuthorityMode =
   /** Someone else holds the key: they sign, anyone relays. */
   | { readonly kind: 'external'; readonly reason: string };
 
-/** Who can sign for `authority` in this session. */
+/**
+ * Who can sign for `authority` in this session. On the Demo snapshot, a recording of a local devnet, the
+ * seed's authority reads as simulated too, so the recording labels it as the devnet does (nothing is
+ * signed there: every action is read-only).
+ */
 export function authorityMode(chainId: number, authority: Address | null, account: Address | undefined): AuthorityMode {
   if (authority === null) return { kind: 'external', reason: 'No consent authority is set for this instrument' };
   if (account && account.toLowerCase() === authority.toLowerCase()) return { kind: 'wallet' };
   const demo = demoAccountOf(authority);
-  if (isLocalChain(chainId) && demo?.role === 'consentAuthority') return { kind: 'simulated', name: demo.name, index: demo.index };
+  if ((isLocalChain(chainId) || isSnapshotChain(chainId)) && demo?.role === 'consentAuthority') return { kind: 'simulated', name: demo.name, index: demo.index };
   return { kind: 'external', reason: `Only the consent authority ${authority} signs; anyone can relay its signature` };
 }
 
