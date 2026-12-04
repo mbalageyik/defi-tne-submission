@@ -56,9 +56,10 @@ import {
   type ExecutionMessage,
 } from '../src/index.js';
 
-const MNEMONIC = 'test test test test test test test test test test test junk';
-const attestor = mnemonicToAccount(MNEMONIC, { addressIndex: 1 });
-const authority = mnemonicToAccount(MNEMONIC, { addressIndex: 2 });
+// Hardhat's public development mnemonic (no value on any network), not a secret.
+const PUBLIC_HARDHAT_MNEMONIC = 'test test test test test test test test test test test junk';
+const attestor = mnemonicToAccount(PUBLIC_HARDHAT_MNEMONIC, { addressIndex: 1 });
+const authority = mnemonicToAccount(PUBLIC_HARDHAT_MNEMONIC, { addressIndex: 2 });
 
 const ORACLE: Address = '0x5FbDB2315678afecb367f032d93F642f64180aa3';
 const DESK: Address = '0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512';

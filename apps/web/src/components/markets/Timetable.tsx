@@ -19,7 +19,7 @@ import { Missing } from '../Value.js';
 import { lotsText, moneyText, priceText, timeCell, windowLengthText } from '../../lib/format.js';
 import type { SeriesRow } from '../../lib/market.js';
 import { isOpenPhase, PHASE_INFO } from '../../lib/seriesState.js';
-import type { TimetableGroup } from './timetable.js';
+import type { TimetableGroup } from './timetableModel.js';
 
 interface Col {
   readonly key: string;

@@ -21,7 +21,7 @@ import { wagmiConfig } from '../src/lib/wagmi.js';
 import { SeriesPage } from '../src/pages/Series.js';
 import { Scenarios } from '../src/components/series/Scenarios.js';
 import { TimeRail } from '../src/components/atlas/TimeRail.js';
-import { startText, timetableGroups, timetableHead } from '../src/components/markets/timetable.js';
+import { startText, timetableGroups, timetableHead } from '../src/components/markets/timetableModel.js';
 import { seriesStations } from '../src/components/series/SeriesHeader.js';
 import { windowShort } from '../src/components/series/Ticket.js';
 import { spreadShare } from '../src/components/series/SeriesFigures.js';

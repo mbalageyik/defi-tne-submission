@@ -1,0 +1,23 @@
+name: Submission check
+
+# The DeFi Hackathon's own check (scripts/check-submission.mjs, copied unchanged from
+# https://hackathon.4visiontalks.com/template/scripts/check-submission.mjs): README sections, hackathon.json,
+# commit history, secrets, the live demo, and every deployment and demo transaction on chain.
+# The template runs this only in forks of the template (`if: github.event.repository.fork`); this repository
+# started outside the template, so the job runs on every push.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-submission.mjs

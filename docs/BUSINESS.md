@@ -54,8 +54,8 @@ verification track (weights digest + TEE quote), with small collateral and an as
 | "No escrow": cash had to move buyer → seller at execution through a licensed processor, because a balance held in T&E's name is money transmission | The **contract** escrows; T&E never holds funds, keys or capacity. Refunds and imbalance payments are automatic, not claims |
 | Delivery Assurance Fund on T&E's balance sheet | An ERC-4626 fund anyone can underwrite; levies and cover are public |
 | Reference price published by an administrator from private records | Every print, flag and publication is on-chain and reproducible; feeds are Chainlink-compatible |
-| Standardized venue (Layer 2·2) planned for year 3 | Live on testnet now, for local and data-center capacity alike |
-| KYB enforced by onboarding forms | Enforced by the L1 transaction allowlist |
+| Standardized venue (Layer 2·2) planned for year 3 | Deployed on Avalanche Fuji (testnet) on 4 Dec 2026, for local and data-center capacity alike |
+| KYB enforced by onboarding forms | Planned: the L1 transaction allowlist (the L1 is not deployed yet; on Fuji, KYB is a desk-level clearance by the attestor) |
 
 ## 5. Plan (T&E model v2.1, Scenario A — plan, not results)
 
@@ -87,9 +87,10 @@ quoting a revised plan.
 | Model substitution by sellers | Attested track (weights digest + TEE quote) for open weights; statistical probes for closed models; deranking and suspension on-chain |
 | Oracle / attestor collusion | M-of-N EIP-712 committee, evidence hashes on-chain, independent attestors before mainnet; reports are per seller and bounded by collateral and the cover cap |
 | Index manipulation (wash trades) | Related-entity exclusion, pair ≤ 40%, seller ≤ 30%, buyer ≤ 20%, outlier hold ±30%, carry-forward on thin data |
-| Regulatory classification of forward capacity contracts | Physically delivered service contracts, no leverage, no margin; KYB allowlist on the L1; TRC book in a TRY token; counsel review before mainnet |
+| Regulatory classification of forward capacity contracts | Physically delivered service contracts, no leverage, no margin; a KYB allowlist on the planned L1; TRC book in a TRY token; counsel review before mainnet |
 | Provider terms forbid assignment | The Desk only executes with the provider's signed consent; refused or failed transfers refund in full |
 
 ## 8. Commitment after the hackathon
-The founders have been building T&E through 2026. The pilot in §6.1 starts the week after the
-hackathon; the testnet deployment, the hourly keeper and the open-source node agent stay up and public.
+The founders have been working on T&E through 2026 (research and an off-chain prototype); the code in this
+repository was written during the hackathon. The pilot in §6.1 starts the week after the hackathon; the
+testnet deployment, the hourly keeper and the open-source node agent stay up and public.

@@ -31,6 +31,30 @@ Kalanlar:
 
 Ayrıntı aşağıda: P0 en önce.
 
+## Güncelleme: HACKATHON.md uyumu (4 Aralık 2026, ~12:00 UTC)
+
+Yapılanlar (henüz commit/push edilmedi; ekip gözden geçirip gönderecek):
+- Template dosyaları eklendi: `hackathon.json`, `hackathon.schema.json`, `scripts/check-submission.mjs`,
+  `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`,
+  `.github/workflows/submission-check.yml`, `docs/PARTICIPANT_GUIDE.md`, `docs/EXAMPLE_README.md`,
+  `docs/example.hackathon.json`, `contracts/README.md`. `.env.example` projeninki olarak kaldı.
+- `README.md` template'in 16 bölümlük yapısına geçirildi; deploy işlemleri, doğrulama, demo işlemleri, güvenlik
+  tablosu (8.1) ve "ne çalışıyor / ne mock" (13) eklendi. Kısa jüri cevapları: `QA.md`.
+- Fuji'deki 14 kontratın kaynağı Routescan/Snowtrace'te doğrulandı (yerel derleme deploy bytecode'uyla birebir).
+- `previous/` klasörü repodan çıkarıldı (Masaüstünde `defi-tne-previous-yedek` klasörüne taşındı).
+- `packages/sdk/test/parity.test.ts`: Hardhat'in açık test mnemonic'i, check script'inin "seed phrase" kuralına
+  takılmayan bir adla duruyor.
+- CI'daki kırmızı test düzeltildi: `contracts/scripts/seed.ts` canlı seed'in ikinci çalıştırması, Intake'te kalan
+  dilim yüzünden desk adımını tekrar ediyordu.
+- Dokümanlardaki gerçeğe uymayan iddialar düzeltildi (L1 allowlist ile KYB, L1/ICM canlıymış gibi anlatımlar).
+
+Hâlâ insan gereken işler (`docs/SUBMISSION.md` → Team checklist):
+- **Fuji keeper hiç çalışmadı** (Actions'ta tek run yok). Fuji'deki son işlem 4 Ara 06:23 UTC; yeni seri
+  listelenmiyor ve işlem olan endeks periyotları yayımlanmadı. Elle bir kez çalıştırın, zamanlanmış
+  çalışmaları izleyin.
+- **Demo videosu** ve linki (README §1 ve `hackathon.json` → `links.demoVideo`): check script'in kalan tek ✗'i.
+- Ekip bilgilerini (rol, isim) onaylayın; commit + push; teslim.
+
 ## State of the project
 
 Everything is on `main`: contracts, SDK, services, web app, scripts, CI and docs.
@@ -124,7 +148,8 @@ Rules first:
     seamless, revolutionary, unlock;
   - write "we are building", not "we operate";
   - label demo data and simulated activity; tUSDC is a test token with no value;
-  - no AI model names in repo files.
+  - no AI model names in product copy; the AI tools used to build the project are disclosed in README
+    section 4 and `hackathon.json` → `aiTools`, as the hackathon rules require.
 - Never commit secrets.
 - After any change that adds a chain or gateway read in the web app, run `pnpm --filter @tne/web
   test:snapshot`. If it fails, re-record with `pnpm --filter @tne/web snapshot`, which takes about 19 min

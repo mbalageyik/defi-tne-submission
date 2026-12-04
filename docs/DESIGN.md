@@ -1255,7 +1255,9 @@ zoom, and with long real values (the longest ticker, an 11-provider map, a 42-ch
 - Buttons are verbs with their object, in sentence case, and keep the exact words the e2e journeys use (§4.11).
 - Demo accounts are fictional (SPEC §9); simulated activity and the simulated consent authority are labelled
   wherever they appear; tUSDC is a test token with no value.
-- No AI model names in repo files.
+- No AI model names in product copy (the app, captions, pitch and business documents). Exception: the AI tools
+  used to build the project are named in README section 4 and `hackathon.json` → `aiTools`, because the
+  hackathon rules require that disclosure (HACKATHON.md Q-004).
 
 ---
 

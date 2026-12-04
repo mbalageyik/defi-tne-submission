@@ -24,6 +24,9 @@ Deployed 2026-12-04T05:43:09.902Z at block 62065932 by [`0xE7ad3169A3432e7FF4eD8
 
 <!-- deployments:end -->
 
+Every contract above was source-verified on Routescan/Snowtrace on 4 Dec 2026. Deploy transactions, roles and
+verification status: README section 3.1 and `hackathon.json` → `deployments`.
+
 ## Deploy to Fuji (one click)
 
 This deployment of Exchange of AI is on Avalanche Fuji C-Chain, a test network: every balance below is

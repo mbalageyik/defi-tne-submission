@@ -412,13 +412,12 @@ key, quickstart, usage, redeem) · Desk (slices, lifecycle timeline, corridor, r
 Network (chain, contracts + explorer links, L1 + ICM). Faucet button for tUSDC on test networks.
 Local devnet: "Fast-forward" control (keeper time-travel) and live gateway measurements.
 
-**Brand**: the Atlas design system, `docs/DESIGN.md` (it replaced the benchmark-administrator look of
-`previous/TnE/BUILD.md`): a light page with ink type, one signal colour for the primary action and live
+**Brand**: the Atlas design system, `docs/DESIGN.md`: a light page with ink type, one signal colour for the primary action and live
 data, night instrument panels for dense data, Funnel Display, Funnel Sans and Spline Sans Mono
 (self-hosted), 2–6 px corners, no gradients, no neon, no glassmorphism, no emoji. **Every number carries
 unit + timestamp + n** where applicable. Copy rules: no "returns", "ROI", "investment", "yield", "APY",
 "guaranteed savings", "democratise", "seamless", "revolutionary", "unlock"; claims are "we are building", never "we operate"
-for things not live. Logos: `previous/TnE/exchange-of-ai-logo/*.svg`.
+for things not live. Logos: `apps/web/public/brand/*.svg`.
 
 ## 7. Avalanche L1 (`l1/`)
 `genesis.json` (subnet-evm, chainId 202612, gas token **TNEG** for gas only), precompiles:

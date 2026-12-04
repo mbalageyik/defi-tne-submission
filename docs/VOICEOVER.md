@@ -24,7 +24,7 @@ with a breath to spare; leave the last second of a shot silent rather than rushi
 | 1:15–1:42 | Settle | One more hour and the window is over. An attestor committee signs what each seller delivered, and the contract settles. Sellers are paid for what they delivered; buyers are paid back the rest, plus an imbalance payment from the seller's collateral, and from the Delivery Assurance Fund when collateral runs out. Holders then redeem their share. |
 | 1:42–2:01 | Desk | Companies with AI commitments they will not use can transfer a slice, but only with the provider's signed consent. The buyer's money waits in escrow and is refunded on any exit. On this devnet the consent desk is simulated. |
 | 2:01–2:15 | Index | Every arm's-length trade is a print. The index publishes only with enough independent data, flags it when there is not, and any contract can read it as a Chainlink-compatible feed. |
-| 2:15–2:30 | Network | Contracts on Avalanche C-Chain, a dedicated Avalanche L1 for the venue with allowlisted senders, and Interchain Messaging between them. Exchange of AI matches, Avalanche settles. We are building the price of compute. |
+| 2:15–2:30 | Network | The contracts are live and verified on Avalanche Fuji. Next we are building a dedicated Avalanche L1 for the venue, linked to C-Chain by Interchain Messaging. Exchange of AI matches, Avalanche settles. |
 
 ## Türkçe
 
@@ -37,7 +37,7 @@ with a breath to spare; leave the last second of a shot silent rather than rushi
 | 1:15–1:42 | Takas | Bir saat daha geçiyor ve pencere kapanıyor. Doğrulayıcı kurulu her satıcının ne teslim ettiğini imzalar, sözleşme de takası yapar. Satıcılar teslim ettikleri kadar ödeme alır; alıcılara kalan tutar geri ödenir, üstüne satıcının teminatından, teminat yetmezse Teslimat Güvence Fonu'ndan bir dengesizlik ödemesi yapılır. Ardından birim sahipleri paylarını tahsil eder. |
 | 1:42–2:01 | Masa | Kullanmayacakları yapay zekâ taahhütleri olan şirketler bir dilimi devredebilir; ama yalnızca sağlayıcının imzalı onayıyla. Alıcının parası emanette bekler ve her çıkışta iade edilir. Bu test ağında onay masası simüle ediliyor. |
 | 2:01–2:15 | Endeks | Taraflar arasındaki her bağımsız işlem bir veri noktasıdır. Endeks yalnızca yeterli bağımsız veri olduğunda yayımlanır, olmadığında bunu işaretler; her sözleşme onu Chainlink uyumlu bir veri akışı olarak okuyabilir. |
-| 2:15–2:30 | Ağ | Sözleşmeler Avalanche C-Chain'de; pazar yeri için izinli göndericilerle çalışan ayrı bir Avalanche L1 ve aralarında Interchain Messaging var. Exchange of AI eşleştirir, Avalanche takas eder. İşlem gücünün fiyatını oluşturuyoruz. |
+| 2:15–2:30 | Ağ | Sözleşmeler Avalanche Fuji'de canlı ve doğrulanmış. Sıradaki adım: pazar yeri için ayrı bir Avalanche L1; C-Chain'e Interchain Messaging ile bağlanacak. Exchange of AI eşleştirir, Avalanche takas eder. |
 
 ## Recording it
 

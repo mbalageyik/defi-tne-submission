@@ -805,7 +805,9 @@ class Seeder {
       const count = await deskR.read.sliceCount();
       let pastIntake = 0;
       for (let id = 1n; id <= count; id++) if ((await deskR.read.getSlice([id])).state !== SliceState.Intake) pastIntake++;
-      if (pastIntake >= SLICES.length) {
+      // a complete set leaves every slice whose target is past Intake there (the Intake slice stays put)
+      const expectedPastIntake = SLICES.filter((plan) => plan.target !== 'Intake').length;
+      if (pastIntake >= expectedPastIntake) {
         this.skipped.push('3 desk: slices already exist on this deployment');
         this.log('  skipped: slices already exist on this deployment');
         return;

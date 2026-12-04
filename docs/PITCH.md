@@ -45,14 +45,18 @@ payment for what they did not receive.
 5. **Commitment Desk**: consent-gated transfer of corporate AI commitments (ERC-721 slices), the full
    intake → printed lifecycle, escrow refunded on every exit.
 6. **Compute Price Index**: arm's-length prints, IOSCO Principle 7 sufficiency flags, outlier holds,
-   Chainlink-compatible feeds, broadcast from the T&E L1 to C-Chain over ICM.
+   Chainlink-compatible feeds; broadcasting from the T&E L1 to C-Chain over ICM runs on a local devnet.
+
+Deployed: the contracts above on Avalanche Fuji C-Chain, source-verified (README section 3). Not deployed:
+the L1 and ICM, and a public gateway (delivery measurement and settlement run on the local stack).
 
 ## Why Avalanche
 - **C-Chain** for USDC liquidity, wallets (Core), explorers (Snowtrace) and composability: the index is
   readable by any C-Chain protocol through an `AggregatorV3Interface` feed.
-- **An Avalanche L1** for the venue: allowlisted participants (KYB-cleared), a fee market tuned for
-  high-frequency delivery attestations, validators drawn from the providers whose obligations it settles.
-- **ICM** connects them: USDC bridged in, index points broadcast out. The same pattern regulated venues
+- **An Avalanche L1** for the venue (designed, not deployed yet): allowlisted participants (KYB-cleared), a
+  fee market tuned for high-frequency delivery attestations, validators drawn from the providers whose
+  obligations it settles.
+- **ICM** would connect them: USDC bridged in, index points broadcast out (local devnet today). The same pattern regulated venues
   use — a permissioned execution environment interoperating with a public network.
 
 ## Why now

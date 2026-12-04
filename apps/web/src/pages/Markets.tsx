@@ -11,7 +11,7 @@ import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { FilterBar, type WindowFilter } from '../components/markets/FilterBar.js';
 import { Timetable } from '../components/markets/Timetable.js';
 import { captionText } from '../components/series/caption.js';
-import { timetableGroups, timetableHead } from '../components/markets/timetable.js';
+import { timetableGroups, timetableHead } from '../components/markets/timetableModel.js';
 import { Glossary } from '../components/Glossary.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
