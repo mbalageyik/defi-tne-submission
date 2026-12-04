@@ -1,0 +1,41 @@
+{
+  "chainId": 43113,
+  "network": "fuji",
+  "mode": "single",
+  "deployedAt": "2026-12-04T05:43:09.902Z",
+  "blockNumber": 62065932,
+  "deployer": "0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4",
+  "explorer": "https://testnet.snowtrace.io",
+  "contracts": {
+    "USDC": "0x05bED18a10212912672EF77Ecb8841CBc06Cda47",
+    "ProviderRegistry": "0x7D4B44Cdf5696Bdb94999f9A3Fe5eAE4e802bC2c",
+    "CapacityToken": "0x1C067eaE8b91FD133bde3c9f89d19A74102484AF",
+    "DeliveryOracle": "0xc8D9FA4C7f7F6e0323F3D684f0E939b868405FF0",
+    "ComputePriceIndex": "0x69F6c74a343348B7EF01e81c547Ae212a2C76b2d",
+    "AssuranceVault": "0x369aBF67c9C76323907bfB4df86bC3599796D40d",
+    "CapacityExchange": "0x1bD3069F4D4d6c695696E833a9a78785D4d031F0",
+    "CommitmentDesk": "0x51747769dC6978b06cC1f911E4fBD7F11E9405FB",
+    "SettlementKeeper": "0xC38731D0DB59C78c79A5660F775E667a4f65F9F6"
+  },
+  "feeds": {
+    "DGT.G1.USE.D2": "0xB8bA4952A74B0b89dDc75600E784665693561A37",
+    "DGT.G2.EUW.D2": "0x73989BA6F26f75C8bd94A70C98a32aCb9d048dE6",
+    "DGT.G3.EUW.D1": "0xb9704eBA962aDF94E77CAbF08E8f91e369Ba6132",
+    "DGT.G4.EUW.D0": "0xa8835C9e5eC714aE53489c22A052889f1274F471",
+    "SLICE.PTU.AZURE-OPENAI": "0x2A347041A30190766873Ccc09076438A6d2CAE03"
+  },
+  "icm": null,
+  "accounts": {
+    "ops": "0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4",
+    "treasury": "0x811C68efACD64E7e1126D50aAeb0Cfc5B5BBbbF7",
+    "attestors": [
+      "0x35d3cb7107aC20bBdc8f14EBeBF5AF987D693207"
+    ],
+    "consentAuthority": "0xbAA7cf4F187FA9F661c235e048a348A35D1C0cCD"
+  },
+  "params": {
+    "indexPeriod": 3600,
+    "reportGrace": 3600,
+    "settlementToken": "MockUSDC"
+  }
+}

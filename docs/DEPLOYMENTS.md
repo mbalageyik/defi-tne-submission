@@ -1,7 +1,27 @@
 # Deployments
 
 <!-- deployments:start -->
-_No public deployment recorded yet. Run the **Deploy to Fuji** GitHub Action (see README → Deploy)._
+### Avalanche Fuji C-Chain — chain 43113
+
+Deployed 2026-12-04T05:43:09.902Z at block 62065932 by [`0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4`](https://testnet.snowtrace.io/address/0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4) (mode `single`).
+
+| Contract | Address |
+|---|---|
+| USDC | [`0x05bED18a10212912672EF77Ecb8841CBc06Cda47`](https://testnet.snowtrace.io/address/0x05bED18a10212912672EF77Ecb8841CBc06Cda47) |
+| ProviderRegistry | [`0x7D4B44Cdf5696Bdb94999f9A3Fe5eAE4e802bC2c`](https://testnet.snowtrace.io/address/0x7D4B44Cdf5696Bdb94999f9A3Fe5eAE4e802bC2c) |
+| CapacityToken | [`0x1C067eaE8b91FD133bde3c9f89d19A74102484AF`](https://testnet.snowtrace.io/address/0x1C067eaE8b91FD133bde3c9f89d19A74102484AF) |
+| DeliveryOracle | [`0xc8D9FA4C7f7F6e0323F3D684f0E939b868405FF0`](https://testnet.snowtrace.io/address/0xc8D9FA4C7f7F6e0323F3D684f0E939b868405FF0) |
+| ComputePriceIndex | [`0x69F6c74a343348B7EF01e81c547Ae212a2C76b2d`](https://testnet.snowtrace.io/address/0x69F6c74a343348B7EF01e81c547Ae212a2C76b2d) |
+| AssuranceVault | [`0x369aBF67c9C76323907bfB4df86bC3599796D40d`](https://testnet.snowtrace.io/address/0x369aBF67c9C76323907bfB4df86bC3599796D40d) |
+| CapacityExchange | [`0x1bD3069F4D4d6c695696E833a9a78785D4d031F0`](https://testnet.snowtrace.io/address/0x1bD3069F4D4d6c695696E833a9a78785D4d031F0) |
+| CommitmentDesk | [`0x51747769dC6978b06cC1f911E4fBD7F11E9405FB`](https://testnet.snowtrace.io/address/0x51747769dC6978b06cC1f911E4fBD7F11E9405FB) |
+| SettlementKeeper | [`0xC38731D0DB59C78c79A5660F775E667a4f65F9F6`](https://testnet.snowtrace.io/address/0xC38731D0DB59C78c79A5660F775E667a4f65F9F6) |
+| IndexFeed DGT.G1.USE.D2 (AggregatorV3) | [`0xB8bA4952A74B0b89dDc75600E784665693561A37`](https://testnet.snowtrace.io/address/0xB8bA4952A74B0b89dDc75600E784665693561A37) |
+| IndexFeed DGT.G2.EUW.D2 (AggregatorV3) | [`0x73989BA6F26f75C8bd94A70C98a32aCb9d048dE6`](https://testnet.snowtrace.io/address/0x73989BA6F26f75C8bd94A70C98a32aCb9d048dE6) |
+| IndexFeed DGT.G3.EUW.D1 (AggregatorV3) | [`0xb9704eBA962aDF94E77CAbF08E8f91e369Ba6132`](https://testnet.snowtrace.io/address/0xb9704eBA962aDF94E77CAbF08E8f91e369Ba6132) |
+| IndexFeed DGT.G4.EUW.D0 (AggregatorV3) | [`0xa8835C9e5eC714aE53489c22A052889f1274F471`](https://testnet.snowtrace.io/address/0xa8835C9e5eC714aE53489c22A052889f1274F471) |
+| IndexFeed SLICE.PTU.AZURE-OPENAI (AggregatorV3) | [`0x2A347041A30190766873Ccc09076438A6d2CAE03`](https://testnet.snowtrace.io/address/0x2A347041A30190766873Ccc09076438A6d2CAE03) |
+
 <!-- deployments:end -->
 
 ## Deploy to Fuji (one click)
