@@ -119,7 +119,7 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
             const share = deepest > 0n ? Number(o.remaining) / Number(deepest) : 0;
             return (
               <tr key={String(o.id)} className={cx('relative border-b border-rule last:border-b-0', picked && 'bg-inset')}>
-                <td className={cx(CELL, 'border-l-2 pl-2 font-mono text-fg-3 tabular-nums', picked ? 'border-fg text-fg' : 'border-transparent')}>
+                <td className={cx(CELL, 'relative overflow-hidden border-l-2 pl-2 font-mono text-fg-3 tabular-nums', picked ? 'border-fg text-fg' : 'border-transparent')}>
                   <DepthBar side={side} share={share} />
                   <span className="relative">#{String(o.id)}</span>
                 </td>
