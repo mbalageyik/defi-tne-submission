@@ -14,18 +14,22 @@ time (13:30 UTC)**. Deliverables:
 Judging criteria: technical execution, market need, Avalanche integration, business plan, UI/UX and branding,
 pitching, innovation, L1 deployment, and commitment to continue.
 
-## Türkçe özet (kurucu için)
+## Türkçe özet (4 Aralık 2026 itibarıyla güncel)
 
-Kod tarafı hazır. Kalan işlerin çoğu sizin yapmanız gereken adımlar (aşağıda "Founder steps"):
-1. Deployer cüzdanının (0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4) private key'i GitHub secret
-   `FUJI_DEPLOYER_KEY` olarak kayıtlı olmalı ve sizde güvenli bir yedeği bulunmalı.
-2. Cüzdana Fuji test AVAX'ı gönderin.
-3. GitHub → Actions → "Deploy to Fuji" iş akışını main üzerinde çalıştırın.
-4. Settings → Pages → Source: "GitHub Actions" seçin.
-5. İsterseniz L1 oluşturun: `docs/L1.tr.md`.
-6. Videoyu kaydedin (`pnpm demo:video`, seslendirme `docs/VOICEOVER.md`).
+Yapılanlar:
+- Fuji'ye deploy edildi ve seed tamamlandı. Kontrat adresleri `README.md` ve `docs/DEPLOYMENTS.md` içinde, Snowtrace linkleriyle.
+- Fuji keeper kendiliğinden çalışıyor (her saat :07 ve :37).
+- Canlı demo yayında: https://cagancaliskan.github.io/defi-tne/ (Fuji verisini okuyor).
+- Repo herkese açık.
 
-Diğer AI için mühendislik işleri "Engineering work left" bölümünde.
+Kalanlar:
+1. Demo videosu (kişi + makine).
+2. README ve SUBMISSION'a canlı link ve video linkinin eklenmesi.
+3. Ekran görüntülerinin Atlas tasarımıyla yenilenmesi.
+4. Dokümanlardaki iddiaların gerçek durumla eşlenmesi.
+5. İsteğe bağlı L1.
+
+Ayrıntı aşağıda: P0 en önce.
 
 ## State of the project
 
@@ -84,32 +88,31 @@ Everything is on `main`: contracts, SDK, services, web app, scripts, CI and docs
   Chromium needed). Narration script: `docs/VOICEOVER.md`, English and Turkish. Shot list:
   `docs/DEMO-SCRIPT.md`.
 
-## Founder steps (only a person can do these)
+## Status of the go-live (updated 4 Dec 2026)
 
-1. **Deployer key.** The deployer wallet is `0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4`.
-   - Its private key must be saved as the repository secret `FUJI_DEPLOYER_KEY` (Settings → Secrets and
-     variables → Actions) and kept in a personal backup, such as a password manager.
-   - It is never committed, pasted into chat, or written into a file in the repository.
-   - The first deployer key was leaked and is retired: never use it again.
-2. **Fund the deployer.** Send it Fuji test AVAX: at least about 0.26 AVAX when gas is 1 nAVAX, and far less
-   at today's near-zero Fuji gas. The keeper uses about 0.23 AVAX a day at 1 nAVAX with two activity keys.
-   Faucets (daily limits): the Avalanche Builder Console faucet and the Core faucet.
-3. **Deploy.** Actions → "Deploy to Fuji" → Run workflow on `main` (seed: true).
-   - Read the preflight in the run summary.
-   - On success it commits the record, the SDK index and the README and `docs/DEPLOYMENTS.md` address tables
-     (with Snowtrace links), then seeds demo activity. The keeper then starts on its own.
-   - If gas is 5 nAVAX or more, set the variable `FUJI_KEEPER_ACTIVITY_KEYS=DGT.G1.USE.D2`, or
-     `FUJI_KEEPER_ACTIVITY=0`.
-4. **Pages.** Settings → Pages → Source: "GitHub Actions", then re-run "Pages (live demo)". The live demo
-   link is the Pages URL; the app opens on Fuji when it is deployed, otherwise on the Demo snapshot.
-5. **L1 (optional, for the "L1 deployment" criterion).** Follow `docs/L1.tr.md`. Then Actions → "Deploy to
-   our Avalanche L1" with the values the console gives. The managed testnet node lasts about 7 days.
-6. **Video.** After the Fuji deploy:
-   1. run `pnpm demo:video`;
-   2. record the narration from `docs/VOICEOVER.md` and mux it with the ffmpeg command there;
-   3. upload (YouTube, unlisted is fine);
-   4. paste the link into `README.md` and `docs/SUBMISSION.md`.
-7. **Submit** with `docs/SUBMISSION.md`: description, links and checklist.
+**Done**
+- **Fuji deploy and seed.** The record is in `packages/sdk/deployments/43113.json`, with the address tables
+  in `README.md` and `docs/DEPLOYMENTS.md`. The deployer is `0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4`;
+  its key is the `FUJI_DEPLOYER_KEY` secret. Never commit it. The first deployer key was leaked and is
+  retired.
+  - The live seed hit the public RPC's lag twice: a stale nonce, and a revert right after the previous
+    transaction. `contracts/scripts/lib/chain.ts` `send` now retries refused or reverted live transactions.
+  - Desk slices 1 to 6 on Fuji are left over from the interrupted seed runs. A complete set follows them.
+- **Fuji keeper.** `fuji-keeper.yml` runs by itself at :07 and :37. Watch its run summaries for gas and
+  balance.
+- **Pages.** The live demo is at https://cagancaliskan.github.io/defi-tne/ and opens on Fuji.
+  - The browser reads Fuji through a fallback transport: the official RPC, then publicnode, then Blast
+    (`apps/web/src/lib/wagmi.ts`).
+  - The optional repository variable `FUJI_RPC_URL_WEB` gives the build its own RPC.
+- **Repository.** It is public.
+
+**Still needs a person**
+- **The video.** It needs a machine with ffmpeg and a voice. Run `pnpm demo:video` (see P0.3), record the
+  narration from `docs/VOICEOVER.md`, mux it, upload it, and paste the link into `README.md` and
+  `docs/SUBMISSION.md`.
+- **The L1 (optional).** Create it in the Builder Console following `docs/L1.tr.md`, then run Actions →
+  "Deploy to our Avalanche L1".
+- **Submission.** Submit with `docs/SUBMISSION.md`, before Sat 5 Dec 2026, 13:30 UTC.
 
 ## Engineering work left (for the next AI), in priority order
 
@@ -128,7 +131,7 @@ Rules first:
   and starts its own stack.
 
 ### P0: before submission
-1. **After the Fuji deploy:**
+1. **Check the live site** (the Fuji deploy is done):
    - Open the Pages site on Fuji and on the Demo snapshot (every route, 1440 and 390).
    - Check the generated address tables in `README.md` and `docs/DEPLOYMENTS.md`, and that the keeper runs
      succeed (Actions → Fuji keeper, run summaries).
@@ -151,7 +154,10 @@ Rules first:
    - "Live on testnet now" is only true after the Fuji deploy.
    - The video and live-demo links must be filled in.
 
-### P1: known UI items from the redesign's final reports (small)
+### P1: known UI items (small)
+- Fixed after the Fuji launch, to check in Safari:
+  - the order book's depth bar spilled over the page in Safari (`OrderBook.tsx`, fixed in 1a6326a);
+  - "RPC not answering" on Fuji (fallback RPCs, 374652f).
 - `/assurance` at 390: the cap formula wraps so that "= $7,497.37" starts its own line. Fix: a no-break
   space before "=" in `capText` (`apps/web/src/lib/assurance.ts`), and update the two tests that assert the
   string.
