@@ -1,0 +1,83 @@
+{
+  "kind": "tne.deploy-journal",
+  "version": 1,
+  "plan": {
+    "mode": "single",
+    "chainIds": [
+      43113
+    ],
+    "deployer": "0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4",
+    "indexPeriod": "3600",
+    "reportGrace": "3600",
+    "settlementToken": null,
+    "teleporterMessenger": null,
+    "accounts": {
+      "attestors": [
+        "0x35d3cb7107aC20bBdc8f14EBeBF5AF987D693207"
+      ],
+      "attestorThreshold": 1,
+      "consentAuthority": "0xbAA7cf4F187FA9F661c235e048a348A35D1C0cCD",
+      "treasury": "0x811C68efACD64E7e1126D50aAeb0Cfc5B5BBbbF7",
+      "relayers": [
+        "0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4"
+      ]
+    }
+  },
+  "updatedAt": "2026-12-04T05:39:03.592Z",
+  "steps": {
+    "43113 deploy MockUSDC 0x49d617db4543bf9c": {
+      "address": "0x05bED18a10212912672EF77Ecb8841CBc06Cda47",
+      "blockNumber": 62065932
+    },
+    "43113 deploy ProviderRegistry 0x0a3c9cda5523e54a": {
+      "address": "0x7D4B44Cdf5696Bdb94999f9A3Fe5eAE4e802bC2c",
+      "blockNumber": 62065935
+    },
+    "43113 deploy CapacityToken 0x7fc392a468c6ad1d": {
+      "address": "0x1C067eaE8b91FD133bde3c9f89d19A74102484AF",
+      "blockNumber": 62065937
+    },
+    "43113 deploy DeliveryOracle 0x8c28bb08f8232348": {
+      "address": "0xc8D9FA4C7f7F6e0323F3D684f0E939b868405FF0",
+      "blockNumber": 62065940
+    },
+    "43113 deploy ComputePriceIndex 0x988304c0007954a0": {
+      "address": "0x69F6c74a343348B7EF01e81c547Ae212a2C76b2d",
+      "blockNumber": 62065942
+    },
+    "43113 deploy AssuranceVault 0x3d4eb6e36cc45601": {
+      "address": "0x369aBF67c9C76323907bfB4df86bC3599796D40d",
+      "blockNumber": 62065945
+    },
+    "43113 deploy CapacityExchange 0xff629d47d5c98490": {
+      "address": "0x1bD3069F4D4d6c695696E833a9a78785D4d031F0",
+      "blockNumber": 62065947
+    },
+    "43113 deploy CommitmentDesk 0xca5a5bb0b310ffba": {
+      "address": "0x51747769dC6978b06cC1f911E4fBD7F11E9405FB",
+      "blockNumber": 62065950
+    },
+    "43113 deploy SettlementKeeper 0x29236af51e6c855c": {
+      "address": "0xC38731D0DB59C78c79A5660F775E667a4f65F9F6",
+      "blockNumber": 62065952
+    },
+    "43113 CapacityToken.grantRole 0x6158517460bad2f2": true,
+    "43113 CapacityToken.grantRole 0xbbd2ee893f00ee0a": true,
+    "43113 ComputePriceIndex.grantRole 0xe7a4b698bbcaeb51": true,
+    "43113 ComputePriceIndex.grantRole 0x4d8f7226d761ac3f": true,
+    "43113 AssuranceVault.grantRole 0xf3b6c62f27607d00": true,
+    "43113 AssuranceVault.grantRole 0xc4222c747c6d691c": true,
+    "43113 CapacityExchange.grantRole 0xf0b627a3b83ce8f1": true,
+    "43113 ProviderRegistry.grantRole 0xd012204a59e8606a": true,
+    "43113 CommitmentDesk.grantRole 0xc8fb684694bb6f3b": true,
+    "43113 CommitmentDesk.grantRole 0xcc73031297eb24d9": true,
+    "43113 CommitmentDesk.grantRole 0x822cb077b587aa56": true,
+    "43113 CommitmentDesk.grantRole 0xdd4353f07e5d7993": true,
+    "43113 CommitmentDesk.setConsentAuthority 0xcc02a2ec986d9b96": true,
+    "43113 ComputePriceIndex.setLabel 0xc2e1305d399f8190": true,
+    "43113 deploy IndexFeed 0x3c0b1df1e535e2b2": {
+      "address": "0xB8bA4952A74B0b89dDc75600E784665693561A37",
+      "blockNumber": 62065987
+    }
+  }
+}
