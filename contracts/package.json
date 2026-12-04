@@ -1,0 +1,26 @@
+{
+  "name": "@tne/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "hardhat build",
+    "test": "hardhat test",
+    "test:sol": "hardhat test solidity",
+    "test:ts": "hardhat test nodejs",
+    "typecheck": "tsc -p scripts/tsconfig.json",
+    "node": "hardhat node",
+    "deploy": "tsx scripts/deploy.ts",
+    "seed": "tsx scripts/seed.ts",
+    "keeper:fuji": "tsx scripts/fuji-keeper.ts"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox-viem": "^5.0.7",
+    "@openzeppelin/contracts": "5.6.1",
+    "hardhat": "3.24.0",
+    "solc": "0.8.28",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "viem": "^2.58.8"
+  }
+}

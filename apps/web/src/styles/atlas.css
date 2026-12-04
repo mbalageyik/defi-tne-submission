@@ -1,0 +1,681 @@
+/*
+ * Atlas: the design tokens, the Tailwind v4 theme and the few global rules of the web app
+ * (docs/DESIGN.md §2 tokens, §10 working in the codebase). src/main.tsx imports this file and nothing
+ * else for styles. Colour values live here and in src/components/atlas/tokens.ts (charts and code),
+ * which test/atlasTokens.test.ts keeps in step with this file.
+ *
+ * Cascade layers, lowest first. A later layer wins over an earlier one whatever the selectors:
+ *   theme, base     Tailwind's theme variables and preflight
+ *   atlas           Atlas globals: the ground-aware variables, the night scope, element defaults, focus, keyframes
+ *   components      shared component classes that utilities reach badly (the DataTable)
+ *   utilities       Tailwind utilities: they win over everything above, so a class in the JSX always applies
+ */
+@layer theme, base, atlas, components, utilities;
+
+@import 'tailwindcss';
+@import '@fontsource-variable/funnel-display';
+@import '@fontsource-variable/funnel-sans';
+@import '@fontsource-variable/spline-sans-mono';
+
+/* A night instrument panel: `night` on a subtree; `night:` styles something only inside one. */
+@custom-variant night (&:where(.night, .night *));
+
+/*
+ * ── Palette: fixed values (docs/DESIGN.md §2.1). Components prefer the ground-aware roles below. ──
+ * `static`: every variable here is always defined, so var(--color-ink-3) also works from TSX (SVG).
+ */
+@theme static {
+  --color-*: initial;
+  --color-white: #ffffff;
+
+  /* day page */
+  --color-paper: #f3f5f5;
+  --color-paper-2: #eaeeee;
+  --color-card: #ffffff;
+  --color-ink: #0b1519;
+  --color-ink-2: #3f5058;
+  --color-ink-3: #5a6a71;
+  --color-line: #dde3e5;
+  --color-line-2: #c7d0d3;
+  --color-line-3: #74858c;
+
+  /* night instrument panels */
+  --color-night: #0a1316;
+  --color-night-2: #111d21;
+  --color-night-3: #18262b;
+  --color-night-line: #213037;
+  --color-night-line-2: #2e4149;
+  --color-night-line-3: #5f737b;
+  --color-night-ink: #eef3f4;
+  --color-night-ink-2: #a7b6bb;
+  --color-night-ink-3: #7f9096;
+
+  /* the signal: primary action and live/now, nothing else (a violet magenta, clear of red and of other brands' pinks) */
+  --color-magenta: #b3168f;
+  --color-magenta-deep: #9a1279;
+  --color-magenta-bright: #c42aa0;
+  --color-magenta-night: #f06ad6;
+  --color-magenta-wash: #f8e6f3;
+  --color-magenta-night-wash: #28182a;
+
+  /* up and down, always with a triangle or words */
+  --color-green: #0b7a4b;
+  --color-green-night: #4cd39a;
+  --color-green-wash: #e3f2ea;
+  --color-green-night-wash: #122a24;
+  --color-red: #c2352b;
+  --color-red-night: #ff7468;
+  --color-red-wash: #fbe9e7;
+  --color-red-night-wash: #3a1c1c;
+
+  /* caution: shortfall, at risk, waiting on someone (text a luminance step darker than red: told apart without hue) */
+  --color-ochre: #6b4500;
+  --color-ochre-mark: #b7791f;
+  --color-ochre-night: #f2b84b;
+  --color-ochre-wash: #fbf1de;
+  --color-ochre-night-wash: #2a2416;
+
+  /* the map */
+  --color-dot: #c9d2d5;
+  --color-dot-hub: #93a5ab;
+  --color-dot-halo: #6a7f87;
+
+  /* faces: self-hosted variable fonts (@fontsource-variable) */
+  --font-*: initial;
+  --font-sans: 'Funnel Sans Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Funnel Display Variable', 'Funnel Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Spline Sans Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  /* type scale: size / line height / tracking / weight (docs/DESIGN.md §2.3) */
+  --text-*: initial;
+  --text-label: 0.6875rem;
+  --text-label--line-height: 1rem;
+  --text-label--letter-spacing: 0.08em;
+  --text-caption: 0.8125rem;
+  --text-caption--line-height: 1.45;
+  --text-ui: 0.875rem;
+  --text-ui--line-height: 1.4;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.55;
+  --text-lede: clamp(1.0625rem, 0.95rem + 0.4vw, 1.1875rem);
+  --text-lede--line-height: 1.55;
+  --text-code: 0.8125rem;
+  --text-code--line-height: 1.6;
+  --text-key: 0.875rem;
+  --text-key--line-height: 1.4;
+  --text-key--letter-spacing: -0.005em;
+  --text-key-md: clamp(1.375rem, 1.1rem + 1vw, 1.75rem);
+  --text-key-md--line-height: 1.2;
+  --text-key-md--letter-spacing: -0.02em;
+  --text-key-md--font-weight: 500;
+  --text-key-xl: clamp(1.625rem, 1rem + 2vw, 2.75rem);
+  --text-key-xl--line-height: 1.15;
+  --text-key-xl--letter-spacing: -0.03em;
+  --text-key-xl--font-weight: 500;
+  --text-h3: 1.375rem;
+  --text-h3--line-height: 1.15;
+  --text-h3--letter-spacing: -0.02em;
+  --text-h3--font-weight: 600;
+  --text-h2: clamp(1.75rem, 1.2rem + 1.8vw, 2.75rem);
+  --text-h2--line-height: 1.06;
+  --text-h2--letter-spacing: -0.03em;
+  --text-h2--font-weight: 600;
+  --text-h1: clamp(2.125rem, 1.4rem + 2.6vw, 3.5rem);
+  --text-h1--line-height: 1.04;
+  --text-h1--letter-spacing: -0.035em;
+  --text-h1--font-weight: 600;
+  --text-hero: clamp(2.75rem, 1.2rem + 5.2vw, 5.75rem);
+  --text-hero--line-height: 1.02;
+  --text-hero--letter-spacing: -0.04em;
+  --text-hero--font-weight: 600;
+  --text-fig-s: 1.125rem;
+  --text-fig-s--line-height: 1.2;
+  --text-fig-s--letter-spacing: -0.01em;
+  --text-fig-s--font-weight: 600;
+  --text-fig-m: 1.5rem;
+  --text-fig-m--line-height: 1.12;
+  --text-fig-m--letter-spacing: -0.02em;
+  --text-fig-m--font-weight: 600;
+  --text-fig-l: 2rem;
+  --text-fig-l--line-height: 1.08;
+  --text-fig-l--letter-spacing: -0.025em;
+  --text-fig-l--font-weight: 600;
+  --text-fig-xl: clamp(2.5rem, 1.6rem + 2.4vw, 3.5rem);
+  --text-fig-xl--line-height: 1.04;
+  --text-fig-xl--letter-spacing: -0.03em;
+  --text-fig-xl--font-weight: 600;
+
+  --tracking-label: 0.08em;
+  --tracking-region: 0.32em;
+
+  /* breakpoints: Tailwind's sm 640, md 768, lg 1024, xl 1280; 2xl is the 1440 reference */
+  --breakpoint-2xl: 90rem;
+
+  /* widths: the page column (1312 + gutters = 1440) and the reading measure */
+  --container-page: 82rem;
+  --container-prose: 42rem;
+
+  /* square-ish, like a drawing: plates 2, panels 4, controls 6 (docs/DESIGN.md §2.5); no larger radius exists */
+  --radius-*: initial;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+
+  /* one shadow: things that pop over the page (menus, popovers, toasts); nothing on the page floats */
+  --shadow-*: initial;
+  --shadow-pop: 0 12px 32px -12px rgb(11 21 25 / 0.28), 0 2px 6px rgb(11 21 25 / 0.08);
+
+  --ease-atlas: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --animate-*: initial;
+  --animate-flow: atlas-flow 1.5s linear infinite;
+  --animate-ping: atlas-ping 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  --animate-live: atlas-live 2s ease-in-out infinite;
+  --animate-rise: atlas-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-tick: atlas-tick 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ── Ground-aware roles: the same class reads right on the day page and inside a night panel. ── */
+@theme inline {
+  --color-ground: var(--a-ground);
+  --color-surface: var(--a-surface);
+  --color-inset: var(--a-inset);
+  --color-fg: var(--a-fg);
+  --color-fg-2: var(--a-fg-2);
+  --color-fg-3: var(--a-fg-3);
+  --color-rule: var(--a-rule);
+  --color-rule-2: var(--a-rule-2);
+  --color-edge: var(--a-edge);
+  --color-focus: var(--a-focus);
+  --color-primary: var(--a-primary);
+  --color-primary-hover: var(--a-primary-hover);
+  --color-on-primary: var(--a-on-primary);
+  --color-live: var(--a-live);
+  --color-live-mark: var(--a-live-mark);
+  --color-live-wash: var(--a-live-wash);
+  --color-up: var(--a-up);
+  --color-up-wash: var(--a-up-wash);
+  --color-down: var(--a-down);
+  --color-down-wash: var(--a-down-wash);
+  --color-caution: var(--a-caution);
+  --color-caution-mark: var(--a-caution-mark);
+  --color-caution-wash: var(--a-caution-wash);
+  --color-grade-1: var(--a-grade-1);
+  --color-grade-2: var(--a-grade-2);
+  --color-grade-3: var(--a-grade-3);
+  --color-grade-4: var(--a-grade-4);
+}
+
+/* Composite type roles (sizes come from the --text-* scale). */
+@utility type-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  letter-spacing: var(--tracking-label);
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+@utility type-region {
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  letter-spacing: var(--tracking-region);
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+@utility type-display {
+  font-family: var(--font-display);
+  font-weight: 600;
+  text-wrap: balance;
+  font-kerning: normal;
+}
+
+@utility type-figure {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@utility type-key {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  letter-spacing: -0.005em;
+}
+
+@utility type-prose {
+  max-width: 68ch;
+  text-wrap: pretty;
+}
+
+/* Long unbroken strings (addresses, hashes, keys in prose) break anywhere rather than overflow. */
+@utility break-code {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+@layer atlas {
+  /* Day page values of the ground-aware roles; contrast ratios in docs/DESIGN.md §2.1. */
+  :root {
+    --a-ground: #f3f5f5;
+    --a-surface: #ffffff;
+    --a-inset: #eaeeee;
+    --a-fg: #0b1519;
+    --a-fg-2: #3f5058;
+    --a-fg-3: #5a6a71;
+    --a-rule: #dde3e5;
+    --a-rule-2: #c7d0d3;
+    --a-edge: #74858c;
+    --a-focus: #0b1519;
+    --a-primary: #b3168f;
+    --a-primary-hover: #9a1279;
+    --a-on-primary: #ffffff;
+    --a-live: #b3168f;
+    --a-live-mark: #c42aa0;
+    --a-live-wash: #f8e6f3;
+    --a-up: #0b7a4b;
+    --a-up-wash: #e3f2ea;
+    --a-down: #c2352b;
+    --a-down-wash: #fbe9e7;
+    --a-caution: #6b4500;
+    --a-caution-mark: #b7791f;
+    --a-caution-wash: #fbf1de;
+    --a-grade-1: #0b1519;
+    --a-grade-2: #344952;
+    --a-grade-3: #55707a;
+    --a-grade-4: #738a92;
+  }
+
+  /* A night instrument panel and everything in it. */
+  .night {
+    --a-ground: #0a1316;
+    --a-surface: #111d21;
+    --a-inset: #18262b;
+    --a-fg: #eef3f4;
+    --a-fg-2: #a7b6bb;
+    --a-fg-3: #7f9096;
+    --a-rule: #213037;
+    --a-rule-2: #2e4149;
+    --a-edge: #5f737b;
+    --a-focus: #eef3f4;
+    --a-primary: #c42aa0;
+    --a-primary-hover: #b3168f;
+    --a-on-primary: #ffffff;
+    --a-live: #f06ad6;
+    --a-live-mark: #f06ad6;
+    --a-live-wash: #28182a;
+    --a-up: #4cd39a;
+    --a-up-wash: #122a24;
+    --a-down: #ff7468;
+    --a-down-wash: #3a1c1c;
+    --a-caution: #f2b84b;
+    --a-caution-mark: #f2b84b;
+    --a-caution-wash: #2a2416;
+    --a-grade-1: #eef3f4;
+    --a-grade-2: #a7b6bb;
+    --a-grade-3: #7f9096;
+    --a-grade-4: #5f737b;
+    color: var(--a-fg);
+    color-scheme: dark;
+  }
+
+  /*
+   * The sticky header (docs/DESIGN.md §3.2): 64 px, 56 px below 768. Sticky parts sit under it
+   * (`sticky top-(--a-header)`), and focus and anchor scrolling stop below it, so it never hides what has focus.
+   */
+  :root {
+    --a-header: 64px;
+  }
+
+  @media (max-width: 767.98px) {
+    :root {
+      --a-header: 56px;
+    }
+  }
+
+  html {
+    background: var(--color-paper);
+    color-scheme: light;
+    scroll-padding-top: calc(var(--a-header) + 12px);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /*
+   * The page. Figures are tabular twice over, by font-variant and by feature: the feature also makes `ch`
+   * the width of a tabular figure, the unit the measures were set in (`max-w-prose`, the 60ch ledes and
+   * deks, the paragraph measure below). Nothing pushes the page sideways: tables and code scroll inside
+   * their own boxes (docs/DESIGN.md §6.7, §6.9).
+   */
+  body {
+    background: var(--color-paper);
+    color: var(--a-fg);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
+    font-optical-sizing: auto;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--a-focus);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--a-fg);
+    color: var(--a-ground);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p,
+  li,
+  dd,
+  figcaption {
+    text-wrap: pretty;
+  }
+
+  /* Running text keeps a reading measure (68ch, as `type-prose`); a paragraph that may run wider says so (`max-w-none`). */
+  p {
+    max-width: 68ch;
+  }
+
+  /*
+   * Links set their colour and underline with utilities (ink, a rule-2 line that darkens on hover); the
+   * defaults under them: the line 3 px below the text, 1 px thick in running text.
+   */
+  a {
+    text-underline-offset: 3px;
+  }
+
+  :where(p, li, dd) a {
+    text-decoration-thickness: 1px;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Keys, hashes and code in running text: the mono face at the code size unless a class says otherwise. */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+  }
+
+  pre {
+    overflow-x: auto;
+  }
+
+  @keyframes atlas-flow {
+    to {
+      stroke-dashoffset: -30;
+    }
+  }
+
+  @keyframes atlas-ping {
+    0% {
+      transform: scale(1);
+      opacity: 0.55;
+    }
+    80%,
+    100% {
+      transform: scale(3.2);
+      opacity: 0;
+    }
+  }
+
+  @keyframes atlas-live {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  @keyframes atlas-rise {
+    from {
+      opacity: 0;
+      transform: translateY(0.35em);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes atlas-tick {
+    from {
+      opacity: 0;
+      transform: translateY(0.45em);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* Reduced motion: no loops, no travel. Movement that carries data falls back to a still state. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/*
+ * ── DataTable (docs/DESIGN.md §3.2): the one table look and its phone layouts. ──
+ * Structural rules for the parts of a <table> utilities reach badly: the stacked rows below 640 px and
+ * their labels from `data-label`. Cells say what they hold with data attributes (data-align, data-mono,
+ * data-nowrap, data-primary, data-block, data-hide-phone), so no legacy class name is involved.
+ */
+@layer components {
+  .atlas-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    font-variant-numeric: tabular-nums;
+    color: var(--a-fg);
+  }
+
+  .atlas-table th {
+    height: 32px;
+    padding: 0 12px 8px;
+    border-bottom: 1px solid var(--a-rule);
+    vertical-align: bottom;
+    text-align: left;
+    font-family: var(--font-mono);
+    font-size: var(--text-label);
+    line-height: var(--text-label--line-height);
+    letter-spacing: var(--tracking-label);
+    font-weight: 500;
+    text-transform: uppercase;
+    color: var(--a-fg-3);
+  }
+
+  .atlas-table td {
+    height: 40px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--a-rule);
+    vertical-align: middle;
+  }
+
+  .atlas-table[data-dense] td {
+    height: 32px;
+    padding-block: 4px;
+  }
+
+  .atlas-table :is(th, td):first-child {
+    padding-left: 0;
+  }
+
+  .atlas-table :is(th, td):last-child {
+    padding-right: 0;
+  }
+
+  .atlas-table :is(th, td)[data-align='right'] {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .atlas-table :is(th, td)[data-align='center'] {
+    text-align: center;
+  }
+
+  .atlas-table td[data-mono] {
+    font-family: var(--font-mono);
+    font-size: var(--text-key);
+    letter-spacing: var(--text-key--letter-spacing);
+  }
+
+  .atlas-table td[data-nowrap] {
+    white-space: nowrap;
+  }
+
+  .atlas-table tbody:not([data-state]) tr:hover > td {
+    background: var(--a-inset);
+  }
+
+  .atlas-table tbody[data-state] td {
+    height: auto;
+    padding: 16px 0;
+    border-bottom: 0;
+  }
+
+  @media (max-width: 639.98px) {
+    table.atlas-table td[data-hide-phone],
+    table.atlas-table th[data-hide-phone] {
+      display: none;
+    }
+
+    .atlas-table[data-mobile='scroll'] {
+      width: max-content;
+      min-width: 100%;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']),
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) :is(tbody, tr) {
+      display: block;
+      width: 100%;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) tbody:not([data-state]) tr {
+      padding: 10px 0 12px;
+      border-bottom: 1px solid var(--a-rule);
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) tbody:not([data-state]) tr:hover > td {
+      background: transparent;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      height: auto;
+      min-height: 24px;
+      padding: 2px 0;
+      border: 0;
+      text-align: right;
+      white-space: normal;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td > * {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td::before {
+      content: attr(data-label);
+      flex: none;
+      max-width: 50%;
+      font-family: var(--font-mono);
+      font-size: var(--text-label);
+      line-height: var(--text-label--line-height);
+      letter-spacing: var(--tracking-label);
+      font-weight: 500;
+      text-transform: uppercase;
+      color: var(--a-fg-3);
+      text-align: left;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td[data-primary] {
+      display: block;
+      padding-bottom: 4px;
+      text-align: left;
+      font-weight: 600;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td:is([data-primary], [data-state-cell])::before {
+      content: none;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td:empty {
+      display: none;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td[data-block] {
+      display: block;
+      text-align: left;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) td[data-block]::before {
+      display: block;
+      max-width: none;
+      margin-bottom: 2px;
+    }
+
+    .atlas-table:is([data-mobile='stack'], [data-mobile='stack2']) tbody[data-state] td {
+      display: block;
+      padding: 12px 0;
+      text-align: left;
+    }
+
+    .atlas-table[data-mobile='stack2'] tbody:not([data-state]) tr {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 16px;
+    }
+
+    .atlas-table[data-mobile='stack2'] td:is([data-primary], [data-block]) {
+      grid-column: 1 / -1;
+    }
+  }
+}

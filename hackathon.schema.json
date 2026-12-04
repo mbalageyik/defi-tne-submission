@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://avax-defi-hackathon.vercel.app/template/hackathon.schema.json",
+  "$id": "https://hackathon.4visiontalks.com/template/hackathon.schema.json",
   "title": "DeFi Hackathon submission manifest",
   "description": "Machine-readable facts about a DeFi Hackathon (4Vision × Team1 Türkiye) project. Read by the judge tool and by scripts/check-submission.mjs.",
   "type": "object",

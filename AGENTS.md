@@ -2,7 +2,7 @@
 
 Instructions for AI coding agents (Claude Code, Codex, Cursor, Copilot and others) working in this repository.
 
-This repo is a project for the **DeFi Hackathon by 4Vision × Team1 Türkiye**, built on Avalanche. Read the hackathon rules at the start of every session: https://avax-defi-hackathon.vercel.app/HACKATHON.md
+This repo is a project for the **DeFi Hackathon by 4Vision × Team1 Türkiye**, built on Avalanche. Read the hackathon rules at the start of every session: https://hackathon.4visiontalks.com/HACKATHON.md
 
 The jury and an agentic judge tool evaluate the project mainly through `README.md`, `hackathon.json`, the commit history and the onchain deployments. Keeping those accurate is part of the work, not an afterthought.
 
@@ -33,3 +33,15 @@ It is rate-limited to 60 requests per minute. It never executes anything; deploy
 11. Before declaring the project ready, run `node scripts/check-submission.mjs` and fix everything it reports.
 
 A filled-in example of the README is in `docs/EXAMPLE_README.md`, and of the manifest in `docs/example.hackathon.json`.
+
+## This project: Exchange of AI
+
+- Start with `docs/HANDOFF.md` (state of the project and what is left) and `docs/SPEC.md` (the protocol; the
+  Solidity interfaces win over the spec where they differ).
+- UI work follows `docs/DESIGN.md`, including its copy rules (§8); the web tests enforce them.
+- Fuji is the live network (chain 43113). The deployment record is `packages/sdk/deployments/43113.json`;
+  `node scripts/write-deployments-table.mjs` rewrites the generated address tables in `README.md` and
+  `docs/DEPLOYMENTS.md` from it. Deploy transactions, verification and demo transactions live in README
+  section 3 and `hackathon.json`: update both by hand after a new deployment.
+- Mocked or simulated parts are listed in README section 13 and `hackathon.json` → `mocked`; keep the two lists
+  the same.

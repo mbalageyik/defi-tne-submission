@@ -1,5 +1,5 @@
 {
-  "$schema": "https://avax-defi-hackathon.vercel.app/template/hackathon.schema.json",
+  "$schema": "https://hackathon.4visiontalks.com/template/hackathon.schema.json",
   "event": "defi-hackathon-2026-12",
   "project": {
     "name": "Kasa",

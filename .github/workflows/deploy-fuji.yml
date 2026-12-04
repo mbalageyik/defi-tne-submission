@@ -1,0 +1,145 @@
+name: Deploy to Fuji
+
+# One-click deployment of Exchange of AI to Avalanche Fuji C-Chain (docs/DEPLOYMENTS.md has the steps and
+# how much test AVAX it needs). Dispatch it on main: the keeper (fuji-keeper.yml) starts by itself once
+# main holds the record.
+# Setup (once): Settings → Secrets and variables → Actions → New repository secret
+#   FUJI_DEPLOYER_KEY = private key of a wallet funded with Fuji test AVAX (deployer 0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4)
+# Optional repository variable FUJI_RPC_URL (defaults to the public Fuji RPC).
+#
+# Safe to run again:
+#  - a preflight reads the deployer's balance and the gas price before anything is sent, writes both to the
+#    job summary and stops the run when the wallet cannot pay for the deploy and the seed;
+#  - once packages/sdk/deployments/43113.json records the deployment, the deploy step is skipped (unless
+#    "force") and only the seed runs, which skips its finished steps: a run that failed in the seed is
+#    finished by running the workflow again;
+#  - a deploy that stopped half-way (out of AVAX, an RPC failure) commits its journal
+#    (contracts/deployments/fuji.journal.json); the next run resumes it and reuses every contract and
+#    setting it already paid for. Delete that file to start over instead.
+# "force" deploys a new set of contracts and replaces the record. The keeper sends from the same key, so a
+# run waits for a keeper pass in progress, and keeper passes that start meanwhile skip.
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed demo accounts and activity (testnet only)
+        type: boolean
+        default: true
+      force:
+        description: Deploy again and replace the recorded Fuji deployment
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read # to wait for a Fuji keeper run in progress
+
+concurrency:
+  group: deploy-fuji
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RPC_URL: ${{ vars.FUJI_RPC_URL || 'https://api.avax-test.network/ext/bc/C/rpc' }}
+      DEPLOYER_KEY: ${{ secrets.FUJI_DEPLOYER_KEY }}
+      DEPLOY_MODE: single
+      INDEX_PERIOD: "3600"
+      REPORT_GRACE: "3600"
+      FORCE: ${{ inputs.force && '1' || '' }}
+    steps:
+      - name: Check secret
+        run: |
+          if [ -z "$DEPLOYER_KEY" ]; then
+            echo "::error::Add the FUJI_DEPLOYER_KEY repository secret (a Fuji-funded private key) and re-run."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          # the branch head, not the commit the run started from: a re-run must see the record or journal
+          # an earlier attempt committed
+          ref: ${{ github.ref }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @tne/contracts build
+      - name: Preflight (balance and gas price; sends nothing)
+        id: preflight
+        env:
+          SEED: ${{ inputs.seed && 'true' || 'false' }}
+        run: pnpm --filter @tne/contracts run deploy -- --preflight
+      - name: Wait for a Fuji keeper pass in progress (it sends from the same key)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # keeper runs that start from now on see this run and skip; one already sending is waited for
+          for i in $(seq 1 52); do
+            n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow fuji-keeper.yml --status in_progress --json databaseId --jq 'length' 2>/dev/null || echo "unknown")
+            if [ "$n" = "0" ]; then exit 0; fi
+            if [ "$n" = "unknown" ]; then echo "::warning::Could not list Fuji keeper runs; going on."; exit 0; fi
+            echo "A Fuji keeper run is in progress; waiting for it to finish ($i)"
+            sleep 30
+          done
+          echo "::error::A Fuji keeper run is still in progress after 26 minutes; run this workflow again later."
+          exit 1
+      - name: Deploy contracts
+        id: deploy
+        if: steps.preflight.outputs.deploy == 'true'
+        env:
+          SEED: "false"
+        run: pnpm --filter @tne/contracts run deploy
+      - name: Keep the journal of the unfinished deploy (the next run resumes it)
+        if: failure() && steps.deploy.outcome == 'failure' && hashFiles('contracts/deployments/fuji.journal.json') != ''
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add contracts/deployments/fuji.journal.json
+          git commit -m "Keep the journal of an unfinished Fuji deployment ($(date -u +%Y-%m-%dT%H:%MZ))"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+          echo "::warning title=Deploy stopped half-way::Its journal is committed; run the workflow again to resume without paying twice."
+      - name: Regenerate SDK deployment index and README address table
+        if: steps.deploy.outcome == 'success'
+        # the generator fills only the block between the deployments markers of docs/DEPLOYMENTS.md and README.md
+        run: |
+          pnpm --filter @tne/sdk gen
+          node scripts/write-deployments-table.mjs
+      - name: Commit deployment record
+        if: steps.deploy.outcome == 'success'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packages/sdk/deployments packages/sdk/src contracts/deployments README.md docs/DEPLOYMENTS.md
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Record Fuji deployment ($(date -u +%Y-%m-%dT%H:%MZ))"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+      # after the record is committed: a seed that fails is finished by running the workflow again
+      - name: Seed testnet demo activity
+        if: inputs.seed
+        run: pnpm --filter @tne/contracts seed -- --live
+      - name: Keep the deployment files of this run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuji-deployment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            packages/sdk/deployments/43113.json
+            contracts/deployments/fuji.json
+            contracts/deployments/fuji.journal.json
+          if-no-files-found: ignore
+      - name: Summary
+        if: always()
+        run: |
+          if grep -q '<!-- deployments:start -->' docs/DEPLOYMENTS.md; then
+            sed -n '/<!-- deployments:start -->/,/<!-- deployments:end -->/p' docs/DEPLOYMENTS.md | grep -v '<!-- deployments:' >> "$GITHUB_STEP_SUMMARY"
+          else
+            cat docs/DEPLOYMENTS.md >> "$GITHUB_STEP_SUMMARY"
+          fi

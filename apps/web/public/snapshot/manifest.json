@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "chainId": 313370,
+  "sourceChainId": 31337,
+  "block": 1443,
+  "blockHash": "0x0804a3bd0d4faa6977d0f1a3b9b8bae05c08555ef5d9747363db385c50451e81",
+  "chainTime": 1796573428,
+  "recordedAt": "2026-12-04T04:38:31.210Z",
+  "gitCommit": "74a4dcc734ad",
+  "note": "A recording of a seeded local run of the contracts, replayed read-only. Accounts are the seed's fictional demo accounts; their activity is simulated. Re-record with pnpm --filter @tne/web snapshot.",
+  "crawl": {
+    "routesPerAccount": 85,
+    "accounts": 28,
+    "series": 63,
+    "slices": 9,
+    "keys": 5,
+    "periods": 3
+  },
+  "files": {
+    "rpc.json.gz": {
+      "calls": 4507,
+      "bytes": 269705,
+      "jsonBytes": 4302284
+    },
+    "http.json": {
+      "answers": 7,
+      "bytes": 23604
+    },
+    "deployment.json": {
+      "bytes": 1614
+    }
+  }
+}

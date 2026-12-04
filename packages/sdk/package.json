@@ -1,0 +1,30 @@
+{
+  "name": "@tne/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared TypeScript for Exchange of AI: ABIs, deployments, chains, DGT rulebook math, dTok normalization, EIP-712 and API keys.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "gen": "tsx scripts/gen-abis.ts && tsx scripts/gen-deployments.ts",
+    "gen:abis": "tsx scripts/gen-abis.ts",
+    "gen:deployments": "tsx scripts/gen-deployments.ts",
+    "chain": "tsx scripts/chain-meta.ts",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.src.json"
+  },
+  "dependencies": {
+    "viem": "^2.58.8"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "@types/node": "^22.20.7"
+  }
+}

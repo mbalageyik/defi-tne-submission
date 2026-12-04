@@ -1,6 +1,6 @@
 # Participant guide
 
-Every project at the DeFi Hackathon by 4Vision × Team1 Türkiye starts from this repository. This page explains how to use it and what the jury expects. The full rules are in [HACKATHON.md](https://avax-defi-hackathon.vercel.app/HACKATHON.md).
+Every project at the DeFi Hackathon by 4Vision × Team1 Türkiye starts from this repository. This page explains how to use it and what the jury expects. The full rules are in [HACKATHON.md](https://hackathon.4visiontalks.com/HACKATHON.md).
 
 ## The rules in short
 
@@ -10,7 +10,7 @@ Every project at the DeFi Hackathon by 4Vision × Team1 Türkiye starts from thi
 4. **Deploy on Avalanche and ship a live demo.** Fuji testnet is enough (mainnet optional). Deploy a frontend (Vercel or similar) that talks to your contracts. Every contract goes into README section 3 and `hackathon.json`.
 5. **Keep the repo public** from submission until judging is over.
 6. **Fill in the README and `hackathon.json` completely**, then run the check (below).
-7. **Submit the link to your fork** on the submission dashboard (link shared at kickoff) before **5 Dec 2026 16:30 Istanbul**.
+7. **Submit the link to your fork** on your team page on 4visiontalks.com (a private link sent by the organisers) before **5 Dec 2026 16:30 Istanbul**.
 
 ## Step by step
 
@@ -21,7 +21,7 @@ cd my-project
 
 # 2. If you work with an AI coding agent, it already has the Avalanche MCP
 #    server configured (.mcp.json, .cursor/mcp.json, .vscode/mcp.json).
-#    Tell it: "Read AGENTS.md and https://avax-defi-hackathon.vercel.app/HACKATHON.md"
+#    Tell it: "Read AGENTS.md and https://hackathon.4visiontalks.com/HACKATHON.md"
 
 # 3. Build. Commit early and often: the commit history is part of the evidence
 #    that the project was built during the hackathon.

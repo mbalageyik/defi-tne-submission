@@ -1,14 +1,25 @@
-# Secrets: never commit these
-.env
-.env.*
-!.env.example
-*.pem
-*.key
-
-# Dependencies and builds
 node_modules/
 dist/
 build/
+.vite/
+coverage/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+# hardhat
+contracts/cache/
+contracts/artifacts/
+contracts/types/
+contracts/coverage.json
+# local runtime state
+.tne/
+test-results/
+playwright-report/
+# from the hackathon template
+*.pem
+*.key
 out/
 .next/
 target/
@@ -16,16 +27,10 @@ __pycache__/
 *.pyc
 .venv/
 venv/
-
-# Contracts tooling
 cache/
 broadcast/*/31337/
 artifacts/
-
-# OS and editors
-.DS_Store
 .idea/
 .vscode/*
 !.vscode/extensions.json
 !.vscode/mcp.json
-*.log

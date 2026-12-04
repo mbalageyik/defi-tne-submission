@@ -1,18 +1,31 @@
 {
-  "$schema": "https://avax-defi-hackathon.vercel.app/template/hackathon.schema.json",
+  "$schema": "https://hackathon.4visiontalks.com/template/hackathon.schema.json",
   "event": "defi-hackathon-2026-12",
   "project": {
-    "name": "TODO",
-    "oneLiner": "TODO: one sentence, what it does and for whom",
-    "tracks": ["TODO: trading | lending | payments | infra | rwa | tokenization"]
+    "name": "Exchange of AI",
+    "oneLiner": "A non-custodial Avalanche market where GPU and Mac owners and data centers sell graded AI inference capacity for USDC, with delivery settled by contract.",
+    "tracks": [
+      "trading",
+      "rwa",
+      "infra"
+    ]
   },
   "team": [
-    { "name": "TODO", "github": "TODO", "role": "TODO" }
+    {
+      "name": "Çağan Çalışkan",
+      "github": "cagancaliskan",
+      "role": "Co-founder"
+    },
+    {
+      "name": "Mehmet Buğra Alageyik",
+      "github": "mbalageyik",
+      "role": "Co-founder"
+    }
   ],
   "links": {
-    "repository": "TODO: https://github.com/you/your-fork",
-    "demoVideo": "TODO: public link, 2.5 minutes at most",
-    "liveDemo": "TODO: deployed frontend URL (Vercel or similar)",
+    "repository": "https://github.com/mbalageyik/defi-tne-submission",
+    "demoVideo": "",
+    "liveDemo": "https://cagancaliskan.github.io/defi-tne/",
     "pitchDeck": ""
   },
   "network": "fuji",
@@ -20,17 +33,198 @@
   "l1": null,
   "deployments": [
     {
-      "name": "TODO: contract name",
-      "role": "TODO: what it does in the product",
+      "name": "MockUSDC",
+      "role": "Test settlement token (tUSDC), 6 decimals, public faucet; stands in for USDC on Fuji",
       "chainId": 43113,
-      "address": "0x0000000000000000000000000000000000000000",
-      "deployTx": "",
-      "verified": false
+      "address": "0x05bED18a10212912672EF77Ecb8841CBc06Cda47",
+      "deployTx": "0x32decba1b1a815e0ebf5f8081e10cf8ef70e9d765eeaeeda8e9913336651b8c8",
+      "verified": true
+    },
+    {
+      "name": "ProviderRegistry",
+      "role": "Registers providers and records attested grade, region, data class and entity",
+      "chainId": 43113,
+      "address": "0x7D4B44Cdf5696Bdb94999f9A3Fe5eAE4e802bC2c",
+      "deployTx": "0x505566c687188c1b4dc5a5c98ac2d724c82e03d11a427cd8d5fa34a13c5140af",
+      "verified": true
+    },
+    {
+      "name": "CapacityToken",
+      "role": "ERC-1155 capacity units, one token id per series (grade, hub, data class, window)",
+      "chainId": 43113,
+      "address": "0x1C067eaE8b91FD133bde3c9f89d19A74102484AF",
+      "deployTx": "0xdcd580f36af9f02104126877dd0f1f3a8934834794cf97b603f22cdca6da9819",
+      "verified": true
+    },
+    {
+      "name": "DeliveryOracle",
+      "role": "M-of-N EIP-712 delivery reports per seller and series",
+      "chainId": 43113,
+      "address": "0xc8D9FA4C7f7F6e0323F3D684f0E939b868405FF0",
+      "deployTx": "0x8ff0c71f106ba5edfb1831ef427db63a6525d30fb8272adc5f937669dfb779e9",
+      "verified": true
+    },
+    {
+      "name": "ComputePriceIndex",
+      "role": "Records trade prints and publishes hourly index points with sufficiency and hold flags",
+      "chainId": 43113,
+      "address": "0x69F6c74a343348B7EF01e81c547Ae212a2C76b2d",
+      "deployTx": "0x831d76f6951f16e4f2196cfb6d3a92115be090be66036a972d0f620a38c78c30",
+      "verified": true
+    },
+    {
+      "name": "AssuranceVault",
+      "role": "ERC-4626 Delivery Assurance Fund: fee levies and LP deposits, covers imbalance beyond seller collateral",
+      "chainId": 43113,
+      "address": "0x369aBF67c9C76323907bfB4df86bC3599796D40d",
+      "deployTx": "0xc0b60fceedfda3bd6c944639f80202fcabef86e9be214c2537e3a63b3454ec99",
+      "verified": true
+    },
+    {
+      "name": "CapacityExchange",
+      "role": "Order book with delivery-versus-payment escrow, seller collateral, fees and settlement",
+      "chainId": 43113,
+      "address": "0x1bD3069F4D4d6c695696E833a9a78785D4d031F0",
+      "deployTx": "0x804dd01d2f60364c0ab3b8cf5448a01ea253b9d07f2b0ee4da99db05acd82325",
+      "verified": true
+    },
+    {
+      "name": "CommitmentDesk",
+      "role": "Consent-gated transfer of unused corporate AI commitments (ERC-721 slices) with escrow",
+      "chainId": 43113,
+      "address": "0x51747769dC6978b06cC1f911E4fBD7F11E9405FB",
+      "deployTx": "0xb280101609bb23ae9f0cf6ecbbb2cebbab5df9036e5c4a7b59f7f237d9cc9479",
+      "verified": true
+    },
+    {
+      "name": "SettlementKeeper",
+      "role": "Chainlink Automation-compatible upkeep that settles sellers of ended series",
+      "chainId": 43113,
+      "address": "0xC38731D0DB59C78c79A5660F775E667a4f65F9F6",
+      "deployTx": "0x070d9ee8380540ff8b5067f4ee6c46d060d9dd3b8a8925d4e3386b0a81fb9d43",
+      "verified": true
+    },
+    {
+      "name": "IndexFeed DGT.G1.USE.D2",
+      "role": "AggregatorV3Interface feed of index key DGT.G1.USE.D2",
+      "chainId": 43113,
+      "address": "0xB8bA4952A74B0b89dDc75600E784665693561A37",
+      "deployTx": "0x4cd18a75b75484286f25f31a07f128532423d70abb7330e1b57b1cc80111b704",
+      "verified": true
+    },
+    {
+      "name": "IndexFeed DGT.G2.EUW.D2",
+      "role": "AggregatorV3Interface feed of index key DGT.G2.EUW.D2",
+      "chainId": 43113,
+      "address": "0x73989BA6F26f75C8bd94A70C98a32aCb9d048dE6",
+      "deployTx": "0xa1f7ae8216c6ebc7555eeaa6ae44597ac69d0973138e3bbb7c3f46bf2476d953",
+      "verified": true
+    },
+    {
+      "name": "IndexFeed DGT.G3.EUW.D1",
+      "role": "AggregatorV3Interface feed of index key DGT.G3.EUW.D1",
+      "chainId": 43113,
+      "address": "0xb9704eBA962aDF94E77CAbF08E8f91e369Ba6132",
+      "deployTx": "0x7d3065783d1aafd49befa24790464640db2b9d921a6d5489ac8356b9ee79b267",
+      "verified": true
+    },
+    {
+      "name": "IndexFeed DGT.G4.EUW.D0",
+      "role": "AggregatorV3Interface feed of index key DGT.G4.EUW.D0",
+      "chainId": 43113,
+      "address": "0xa8835C9e5eC714aE53489c22A052889f1274F471",
+      "deployTx": "0x720e5707f2e8657f4223ae06dcf6b862fce8405f05cac5161b7d90cc00827fed",
+      "verified": true
+    },
+    {
+      "name": "IndexFeed SLICE.PTU.AZURE-OPENAI",
+      "role": "AggregatorV3Interface feed of index key SLICE.PTU.AZURE-OPENAI",
+      "chainId": 43113,
+      "address": "0x2A347041A30190766873Ccc09076438A6d2CAE03",
+      "deployTx": "0x34c41c4e6b23b1929b4d93c643bdb3a2e580f72c40c76a3117ea9543f78666f5",
+      "verified": true
     }
   ],
   "demoTransactions": [
-    { "what": "TODO: the user action this transaction shows", "chainId": 43113, "txHash": "" }
+    {
+      "what": "A demo provider registers in the ProviderRegistry",
+      "chainId": 43113,
+      "txHash": "0xf41828bd988e08e0f618017add5c236bda176a9d1b98c03564678b1bb981660e"
+    },
+    {
+      "what": "The demo attestor qualifies that provider",
+      "chainId": 43113,
+      "txHash": "0xec8fec8fb266020528809ce96cee6f0a91072d022c8c52a1d145d625f02561d6"
+    },
+    {
+      "what": "The provider deposits 8,000 tUSDC of collateral",
+      "chainId": 43113,
+      "txHash": "0xc6f4c6fd565cd4560783a1f8d947b97e2c0d1a33a8880666bf83a54b1419a6ab"
+    },
+    {
+      "what": "The provider places ask #1: 8 lots of series 1 at $4.825 per million dTok",
+      "chainId": 43113,
+      "txHash": "0x9306d91b9fe6fecfee84350b677a015d33a185f1726590102f7ed9020830515c"
+    },
+    {
+      "what": "A demo buyer buys 2 lots from ask #1: USDC into escrow and units minted in one transaction",
+      "chainId": 43113,
+      "txHash": "0x8a914327c210da582bbbd42077731c0dbbdd21b8b5ac87d9317b9b6983aa4ba3"
+    },
+    {
+      "what": "A demo buyer places a bid with its tUSDC locked",
+      "chainId": 43113,
+      "txHash": "0xb49badd00d366fdd498be19569b7c10dbc3acf65b7f25e8ea2fe41380ecc9905"
+    },
+    {
+      "what": "A demo liquidity provider deposits 50,000 tUSDC into the Delivery Assurance Fund",
+      "chainId": 43113,
+      "txHash": "0xd4432a6a544e12567aa1ef8b07802cee7a588f26435241f9158ac4d67c45283d"
+    },
+    {
+      "what": "Desk slice 7: intake, title minted to the holder",
+      "chainId": 43113,
+      "txHash": "0x11db9b1817fc0363837e544f23ed01e459a3109426acd51121791cb0c7cd0dc0"
+    },
+    {
+      "what": "Desk slice 7 listed at 15,600 tUSDC",
+      "chainId": 43113,
+      "txHash": "0xf02b8748a57fe60ee2c4010d331f5c2dce9f2a2e1d9f7ad9f16194625c007e08"
+    },
+    {
+      "what": "A demo buyer matches slice 7: 15,600 tUSDC into desk escrow",
+      "chainId": 43113,
+      "txHash": "0x002f1a7920dfc4166752c0cee65d3a1941f558a9b75215319e34be633b8f022a"
+    },
+    {
+      "what": "Signed consent for slice 7 from the simulated consent authority",
+      "chainId": 43113,
+      "txHash": "0xca404ca75ba9dcb9eace650bc41647f97e163e4e0731f108eb6d031a44b8a51a"
+    },
+    {
+      "what": "Execution of the slice 7 transfer confirmed",
+      "chainId": 43113,
+      "txHash": "0xc62cc8894689e860258ff20da29686a7cbafbfd5b85a6927ab9e58d17a3c2230"
+    },
+    {
+      "what": "Slice 7 settles: escrow paid out, trade printed to the index",
+      "chainId": 43113,
+      "txHash": "0x91fac71bd69b62b28c4d22281380aa9f317d3e1166941e01fea3a81ce0abc7d2"
+    },
+    {
+      "what": "An index period is published (empty point, no prints in that hour)",
+      "chainId": 43113,
+      "txHash": "0x36306f5983e51fe55207f3aab321a2c6bd7915d49f8b9ea5d4227a8d150c04c0"
+    }
   ],
-  "mocked": [],
-  "aiTools": "TODO: which AI tools you used and what for, or None"
+  "mocked": [
+    "Settlement token: MockUSDC (tUSDC), a mintable test token with a public faucet, stands in for USDC on Fuji.",
+    "Market participants on Fuji (providers, buyers, liquidity provider, commitment holders) are fictional demo accounts derived from the deployer key; their transactions are real but were sent by the seed script (simulated activity).",
+    "Commitment Desk: provider consent is signed by a simulated consent authority (a demo key); document attestation and KYB clearance come from the demo attestor.",
+    "Delivery measurement (gateway, provider node, attestor reports), seller settlement and redemption run only on the local stack (pnpm dev, pnpm e2e); no public gateway or provider node runs, so no delivery report or seller settlement exists on Fuji yet and the live site's Use page cannot route API calls.",
+    "The attestor committee is a single key (threshold 1) on Fuji.",
+    "The web app's Demo snapshot mode shows a read-only recording of a seeded local run.",
+    "The Avalanche L1 and ICM (USDC bridge, index broadcast to C-Chain) run only on a local two-chain devnet with a mock Teleporter messenger; no L1 is deployed."
+  ],
+  "aiTools": "Claude Code (Anthropic's Claude models) wrote most of the code, tests and documents under the team's direction (145 of the 148 project commits carry the Claude author identity), ran the internal security review as separate reviewer, skeptic and fixer sessions, and prepared the submission files (README, hackathon.json, template files) and the source verification of the Fuji contracts."
 }

@@ -1,0 +1,176 @@
+name: Deploy to our Avalanche L1
+
+# Deploys Exchange of AI to our own Avalanche L1 on Fuji (created in the Builder Console: docs/L1.md) in
+# single-chain mode: every contract on the L1, the test token tUSDC as settlement token. Then it records the
+# chain next to the deployment (name, gas token, RPC, explorer, subnet and blockchain IDs), regenerates the
+# SDK deployment index and the address tables (README, docs/DEPLOYMENTS.md), commits the record and seeds
+# simulated demo activity with `seed -- --live`. The web app lists the L1 as a network once the record is
+# on the branch it is built from: run the Pages workflow afterwards.
+#
+# Uses the FUJI_DEPLOYER_KEY secret: the L1's genesis must give that key's address
+# (0xE7ad3169A3432e7FF4eD85F9b863A8b4F148f8b4) gas. Gas on our L1 costs no AVAX.
+#
+# Safe to run again. A check step reads the L1 first and sends nothing: it stops the run when an input is
+# malformed or the RPC serves another chain. Once packages/sdk/deployments/<chain id>.json records a
+# deployment whose contracts are on the chain, the deploy step is skipped (unless "force"), the chain record
+# is refreshed (a new RPC URL, an explorer added later) and the seed skips its finished steps. A record whose
+# contracts the chain does not have (the L1 was created again with the same chain id) stops the run until it
+# is run with "force".
+on:
+  workflow_dispatch:
+    inputs:
+      rpc_url:
+        description: "L1 RPC URL (https://…/ext/bc/<blockchain ID>/rpc)"
+        type: string
+        required: true
+      chain_id:
+        description: EVM chain id of the L1 (docs/L1.md suggests 20261205)
+        type: string
+        required: true
+      chain_name:
+        description: Network name shown in the app and wallets
+        type: string
+        required: true
+        default: "T&E Compute L1 (Fuji)"
+      symbol:
+        description: Gas token symbol
+        type: string
+        required: true
+        default: TNEG
+      explorer_url:
+        description: Block explorer base URL (optional; empty keeps the recorded one)
+        type: string
+        required: false
+        default: ""
+      subnet_id:
+        description: Subnet ID (CB58, optional)
+        type: string
+        required: false
+        default: ""
+      blockchain_id:
+        description: Blockchain ID (CB58, optional)
+        type: string
+        required: false
+        default: ""
+      seed:
+        description: Seed demo accounts and activity (simulated, test tokens)
+        type: boolean
+        default: true
+      force:
+        description: Deploy again and replace the recorded deployment on this chain id
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-l1
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # inputs reach the scripts as environment variables, never as shell code
+      IN_RPC: ${{ inputs.rpc_url }}
+      IN_CHAIN_ID: ${{ inputs.chain_id }}
+      IN_SYMBOL: ${{ inputs.symbol }}
+      IN_EXPLORER: ${{ inputs.explorer_url }}
+      IN_SUBNET: ${{ inputs.subnet_id }}
+      IN_BLOCKCHAIN: ${{ inputs.blockchain_id }}
+      L1_NAME: ${{ inputs.chain_name }}
+      L1_FORCE: ${{ inputs.force && '--force' || '' }}
+      DEPLOY_MODE: single
+      INDEX_PERIOD: "3600"
+      REPORT_GRACE: "3600"
+    steps:
+      - name: Check secret
+        env:
+          DEPLOYER_KEY: ${{ secrets.FUJI_DEPLOYER_KEY }}
+        run: |
+          if [ -z "$DEPLOYER_KEY" ]; then
+            echo "::error::Add the FUJI_DEPLOYER_KEY repository secret and re-run."
+            exit 1
+          fi
+      - name: Read the inputs
+        run: |
+          # values without spaces lose any whitespace pasted around them (and cannot add lines to GITHUB_ENV)
+          clean() { printf '%s' "$1" | tr -d '[:space:]'; }
+          {
+            echo "RPC_URL=$(clean "$IN_RPC")"
+            echo "L1_CHAIN_ID=$(clean "$IN_CHAIN_ID")"
+            echo "L1_SYMBOL=$(clean "$IN_SYMBOL")"
+            echo "L1_EXPLORER=$(clean "$IN_EXPLORER")"
+            echo "L1_SUBNET=$(clean "$IN_SUBNET")"
+            echo "L1_BLOCKCHAIN=$(clean "$IN_BLOCKCHAIN")"
+          } >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          # the branch head: a re-run must see the record an earlier attempt committed
+          ref: ${{ github.ref }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check the inputs and the L1 (sends nothing)
+        id: check
+        run: |
+          pnpm --filter @tne/sdk chain check --chain-id "$L1_CHAIN_ID" --name "$L1_NAME" --symbol "$L1_SYMBOL" --rpc "$RPC_URL" \
+            ${L1_EXPLORER:+--explorer "$L1_EXPLORER"} --subnet-id "$L1_SUBNET" --blockchain-id "$L1_BLOCKCHAIN" $L1_FORCE
+      - run: pnpm --filter @tne/contracts build
+      - name: Deploy contracts (single mode, on the L1)
+        id: deploy
+        if: steps.check.outputs.deploy == 'true'
+        env:
+          DEPLOYER_KEY: ${{ secrets.FUJI_DEPLOYER_KEY }}
+          FORCE: ${{ inputs.force && '1' || '' }}
+          SEED: "false"
+        run: pnpm --filter @tne/contracts run deploy
+      - name: Record the chain next to the deployment
+        run: |
+          pnpm --filter @tne/sdk chain set --chain-id "$L1_CHAIN_ID" --name "$L1_NAME" --symbol "$L1_SYMBOL" --rpc "$RPC_URL" \
+            ${L1_EXPLORER:+--explorer "$L1_EXPLORER"} --subnet-id "$L1_SUBNET" --blockchain-id "$L1_BLOCKCHAIN" --detect-multicall3
+      - name: Regenerate the SDK deployment index and the address tables
+        run: |
+          pnpm --filter @tne/sdk gen
+          node scripts/write-deployments-table.mjs
+      - name: Commit the deployment record
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packages/sdk/deployments packages/sdk/src contracts/deployments README.md docs/DEPLOYMENTS.md
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -m "Record the Avalanche L1 deployment on chain $L1_CHAIN_ID ($(date -u +%Y-%m-%dT%H:%MZ))"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+      # after the record is committed: a seed that fails is finished by running the workflow again
+      - name: Seed demo activity (simulated, test tokens)
+        if: inputs.seed
+        env:
+          DEPLOYER_KEY: ${{ secrets.FUJI_DEPLOYER_KEY }}
+        run: pnpm --filter @tne/contracts seed -- --live
+      - name: Keep the deployment files of this run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: l1-deployment-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            packages/sdk/deployments/*.json
+            contracts/deployments/*.json
+          if-no-files-found: ignore
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Our Avalanche L1 (chain ${L1_CHAIN_ID:-?})"
+            echo
+            node scripts/write-deployments-table.mjs --print || true
+            echo
+            echo "Next: run **Pages (live demo)** so the published app lists the L1 as a network."
+          } >> "$GITHUB_STEP_SUMMARY"
