@@ -9,7 +9,7 @@
  * record says so). The Demo snapshot reads from its recording (lib/snapshot.ts), where the demo
  * accounts connector views as a seed account without signing anything.
  */
-import { createClient, http, type Chain } from 'viem';
+import { createClient, fallback, http, type Chain, type Transport } from 'viem';
 import { createConfig, createStorage, injected, noopStorage } from 'wagmi';
 import { isLocalChain } from '@tne/sdk';
 import { CHAINS } from './chains.js';
@@ -18,6 +18,27 @@ import { isSnapshotChain, snapshotTransport } from './snapshot.js';
 
 /** Reads of `chain` batch into Multicall3 calls when the chain defines Multicall3 (and is not a local devnet). */
 export const usesMulticall = (chain: Chain): boolean => !isLocalChain(chain.id) && chain.contracts?.multicall3 !== undefined;
+
+/**
+ * Public Fuji RPCs tried in turn after the configured one: the official endpoint rate-limits or drops
+ * bursts of browser requests, and a visitor's page must not depend on a single public node.
+ */
+export const FUJI_FALLBACK_RPCS: readonly string[] = [
+  'https://avalanche-fuji-c-chain-rpc.publicnode.com',
+  'https://api.avax-test.network/ext/bc/C/rpc',
+  'https://ava-testnet.public.blastapi.io/ext/bc/C/rpc',
+];
+
+/** The read transport of a public chain: its RPC, then (on Fuji) the fallbacks, each with a short retry. */
+function publicTransport(chain: Chain): Transport {
+  const first = chain.rpcUrls.default.http[0];
+  const urls = [...new Set([first, ...(chain.id === 43113 ? FUJI_FALLBACK_RPCS : [])].filter((u): u is string => !!u))];
+  if (urls.length === 1) return http(urls[0], { batch: false, retryCount: 6, retryDelay: 600 });
+  return fallback(
+    urls.map((u) => http(u, { batch: false, retryCount: 1, retryDelay: 400 })),
+    { retryCount: 3, retryDelay: 800 },
+  );
+}
 
 const storage = createStorage({
   key: 'tne.wagmi',
@@ -34,7 +55,7 @@ export const wagmiConfig = createConfig({
     const local = isLocalChain(chain.id);
     return createClient({
       chain,
-      transport: http(chain.rpcUrls.default.http[0], { batch: local ? { batchSize: 100, wait: 4 } : false, retryCount: local ? 1 : 6, retryDelay: local ? 150 : 600 }),
+      transport: local ? http(chain.rpcUrls.default.http[0], { batch: { batchSize: 100, wait: 4 }, retryCount: 1, retryDelay: 150 }) : publicTransport(chain),
       batch: usesMulticall(chain) ? { multicall: { wait: 8 } } : undefined,
       pollingInterval: local ? 1_000 : 4_000,
       cacheTime: local ? 500 : 2_000,
