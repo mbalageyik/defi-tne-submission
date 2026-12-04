@@ -113,7 +113,7 @@ describe('copy', () => {
 
   it('reads prose from every source file, stylesheet, index.html and the design doc', () => {
     const files = new Set(prose.map((p) => relative(APP, p.file)));
-    for (const f of ['src/App.tsx', 'src/lib/market.ts', 'src/styles/components.css', 'scripts/screenshots.cjs', 'index.html']) assert.ok(files.has(f), f);
+    for (const f of ['src/App.tsx', 'src/lib/market.ts', 'src/styles/atlas.css', 'scripts/screenshots.cjs', 'index.html']) assert.ok(files.has(f), f);
     assert.ok(prose.some((p) => p.file === DESIGN));
   });
 

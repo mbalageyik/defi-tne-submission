@@ -75,7 +75,7 @@ async function resolveRoute(page, route) {
 }
 
 async function actAs(page, name) {
-  const button = page.locator('.account-button').first();
+  const button = page.getByTestId('account-menu').first();
   await button.click();
   await page.getByRole('menuitemradio', { name: new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first().click();
   await page.keyboard.press('Escape');

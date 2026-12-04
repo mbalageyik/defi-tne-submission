@@ -94,12 +94,6 @@ describe('atlas.css and tokens.ts agree', () => {
     assert.match(CSS, /@media \(max-width: 767\.98px\) \{\s*:root \{\s*--a-header: 56px;/);
     assert.match(CSS, /scroll-padding-top: calc\(var\(--a-header\) \+ 12px\);/);
   });
-
-  it('keeps legacy class names that are also utilities out of the utilities, and the legacy grid off the grid utility', () => {
-    assert.match(CSS, /@source not inline\('table table-caption'\);/);
-    const bridge = CSS.slice(CSS.indexOf('@layer legacy-bridge {'));
-    assert.match(bridge, /\.grid \{\s*grid-template-columns: none;\s*gap: normal;\s*\}/);
-  });
 });
 
 /** Pairs the roles of either ground must meet: [foreground roles, background roles, minimum ratio]. */
@@ -305,8 +299,8 @@ function literals(file: string): string[] {
 
 /**
  * Utilities the Atlas theme does not generate (docs/DESIGN.md §10.2): Tailwind's default type scale,
- * shadows, radii and palette were removed, so these compile to nothing (or, for bare `rounded`, to the
- * legacy --radius that goes away with the legacy sheets) and fail silently.
+ * shadows, radii and palette were removed, so these compile to nothing (bare `rounded` reads a --radius
+ * the theme does not define) and fail silently.
  */
 const NOT_IN_THEME =
   /^(?:[a-z0-9-]+:)*!?(?:text-(?:xs|sm|base|lg|xl|[2-9]xl)|shadow-(?:2xs|xs|sm|md|lg|xl|2xl|inner|instrument)|rounded(?:-[trblse]{1,2})?-(?:lg|xl|2xl|3xl|4xl)|(?:text|bg|border|fill|stroke|ring|outline|from|via|to|divide|placeholder|decoration|caret|accent|shadow)-(?:slate|gray|zinc|neutral|stone|orange|amber|yellow|lime|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|red|green)-\d{2,3}|(?:text|bg|border|fill|stroke)-black)$/;

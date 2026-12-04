@@ -14,7 +14,7 @@ import { createQueryClient } from './lib/queryClient.js';
 import { prepareSnapshot } from './lib/snapshot.js';
 import { applyTheme, readTheme } from './lib/theme.js';
 import { wagmiConfig } from './lib/wagmi.js';
-// Atlas tokens, Tailwind and the fonts; it also loads the legacy stylesheets in a lower layer (docs/DESIGN.md §10).
+// Atlas: the tokens, Tailwind, the element defaults and the three self-hosted faces (docs/DESIGN.md §2, §10).
 import './styles/atlas.css';
 
 applyTheme(readTheme());

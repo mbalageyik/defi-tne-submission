@@ -6,26 +6,16 @@
  *
  * Cascade layers, lowest first. A later layer wins over an earlier one whatever the selectors:
  *   theme, base     Tailwind's theme variables and preflight
- *   legacy          the pre-Atlas stylesheets, kept while pages migrate (tokens, base, components, pages)
- *   legacy-bridge   points the legacy variables at Atlas values: one light theme, the Atlas faces
- *   atlas           Atlas globals: the ground-aware variables, the night scope, body, focus, keyframes
- *   components      reserved for shared component classes (prefer Tailwind utilities in the JSX)
- *   utilities       Tailwind utilities: they win over every legacy rule, so new markup is never fought
+ *   atlas           Atlas globals: the ground-aware variables, the night scope, element defaults, focus, keyframes
+ *   components      shared component classes that utilities reach badly (the DataTable)
+ *   utilities       Tailwind utilities: they win over everything above, so a class in the JSX always applies
  */
-@layer theme, base, legacy, legacy-bridge, atlas, components, utilities;
+@layer theme, base, atlas, components, utilities;
 
 @import 'tailwindcss';
 @import '@fontsource-variable/funnel-display';
 @import '@fontsource-variable/funnel-sans';
 @import '@fontsource-variable/spline-sans-mono';
-
-@import './tokens.css' layer(legacy);
-@import './base.css' layer(legacy);
-@import './components.css' layer(legacy);
-@import './pages.css' layer(legacy);
-
-/* Legacy class names that are also Tailwind utilities: generating them would restyle legacy tables. */
-@source not inline('table table-caption');
 
 /* A night instrument panel: `night` on a subtree; `night:` styles something only inside one. */
 @custom-variant night (&:where(.night, .night *));
@@ -267,44 +257,6 @@
   word-break: normal;
 }
 
-/* ── The legacy stylesheets read Atlas values (docs/DESIGN.md §10.3). ── */
-@layer legacy-bridge {
-  :root,
-  :root[data-theme='light'],
-  :root[data-theme='dark'],
-  .night {
-    --bg: var(--a-ground);
-    --panel: var(--a-surface);
-    --sunk: var(--a-inset);
-    --fg: var(--a-fg);
-    --mut: var(--a-fg-2);
-    --faint: var(--a-fg-3);
-    --line: var(--a-rule);
-    --hair: var(--a-rule);
-    --accent: var(--a-fg);
-    --signal: var(--a-fg);
-    --critical: var(--a-down);
-    --ok: var(--a-up);
-    --ghost: var(--a-rule-2);
-    --font-display: 'Funnel Display Variable', 'Funnel Sans Variable', ui-sans-serif, system-ui, sans-serif;
-    --font-body: 'Funnel Sans Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-    --font-data: 'Spline Sans Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-    --radius: 6px;
-  }
-
-  :root,
-  :root[data-theme='light'],
-  :root[data-theme='dark'] {
-    color-scheme: light;
-  }
-
-  /* base.css's 12-column `.grid` (no legacy markup uses it) would hijack Tailwind's `grid` utility. */
-  .grid {
-    grid-template-columns: none;
-    gap: normal;
-  }
-}
-
 @layer atlas {
   /* Day page values of the ground-aware roles; contrast ratios in docs/DESIGN.md §2.1. */
   :root {
@@ -392,6 +344,12 @@
     text-size-adjust: 100%;
   }
 
+  /*
+   * The page. Figures are tabular twice over, by font-variant and by feature: the feature also makes `ch`
+   * the width of a tabular figure, the unit the measures were set in (`max-w-prose`, the 60ch ledes and
+   * deks, the paragraph measure below). Nothing pushes the page sideways: tables and code scroll inside
+   * their own boxes (docs/DESIGN.md §6.7, §6.9).
+   */
   body {
     background: var(--color-paper);
     color: var(--a-fg);
@@ -399,14 +357,22 @@
     font-size: var(--text-body);
     line-height: var(--text-body--line-height);
     font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
     font-optical-sizing: auto;
+    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
   }
 
   :focus-visible {
     outline: 2px solid var(--a-focus);
     outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--a-fg);
+    color: var(--a-ground);
   }
 
   h1,
@@ -420,6 +386,44 @@
   dd,
   figcaption {
     text-wrap: pretty;
+  }
+
+  /* Running text keeps a reading measure (68ch, as `type-prose`); a paragraph that may run wider says so (`max-w-none`). */
+  p {
+    max-width: 68ch;
+  }
+
+  /*
+   * Links set their colour and underline with utilities (ink, a rule-2 line that darkens on hover); the
+   * defaults under them: the line 3 px below the text, 1 px thick in running text.
+   */
+  a {
+    text-underline-offset: 3px;
+  }
+
+  :where(p, li, dd) a {
+    text-decoration-thickness: 1px;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Keys, hashes and code in running text: the mono face at the code size unless a class says otherwise. */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+  }
+
+  pre {
+    overflow-x: auto;
   }
 
   @keyframes atlas-flow {
