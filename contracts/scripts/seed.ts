@@ -798,10 +798,17 @@ class Seeder {
   async stepDesk(): Promise<void> {
     this.heading(`Step 3 · commitment desk: ${SLICE_INSTRUMENT_NAME} slices`);
     const deskR = this.core.read('CommitmentDesk');
-    if (this.live && (await deskR.read.sliceCount()) > 0n) {
-      this.skipped.push('3 desk: slices already exist on this deployment');
-      this.log('  skipped: slices already exist on this deployment');
-      return;
+    if (this.live) {
+      // a finished (or far-gone) earlier run leaves slices past Intake: skip; slices an interrupted run
+      // left in Intake (it stopped before attesting them) do not count, so a re-run seeds the desk
+      const count = await deskR.read.sliceCount();
+      let pastIntake = false;
+      for (let id = 1n; id <= count && !pastIntake; id++) pastIntake = (await deskR.read.getSlice([id])).state !== SliceState.Intake;
+      if (pastIntake) {
+        this.skipped.push('3 desk: slices already exist on this deployment');
+        this.log('  skipped: slices already exist on this deployment');
+        return;
+      }
     }
     const instrument = instrumentId(SLICE_INSTRUMENT_NAME);
     const authority = this.acct(IDX.consentAuthority);

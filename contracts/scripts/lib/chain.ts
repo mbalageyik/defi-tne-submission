@@ -181,10 +181,24 @@ export async function send(ctx: ChainContext, action: string, submit: () => Prom
   } catch (error) {
     throw new ScriptTxError(action, error);
   }
-  const receipt = await waitReceipt(ctx, hash);
+  let receipt = await waitReceipt(ctx, hash);
   ctx.stats.txs += 1;
   ctx.stats.gasUsed += receipt.gasUsed;
   ctx.stats.fees += receipt.gasUsed * (receipt.effectiveGasPrice ?? 0n);
+  if (receipt.status !== 'success' && !ctx.local) {
+    // a public RPC behind a load balancer can estimate on a node that has not seen the previous block yet;
+    // a reverted transaction changed nothing, so send it once more after the nodes catch up
+    await sleep(10_000);
+    try {
+      hash = await submit();
+    } catch (error) {
+      throw new ScriptTxError(action, error);
+    }
+    receipt = await waitReceipt(ctx, hash);
+    ctx.stats.txs += 1;
+    ctx.stats.gasUsed += receipt.gasUsed;
+    ctx.stats.fees += receipt.gasUsed * (receipt.effectiveGasPrice ?? 0n);
+  }
   if (receipt.status !== 'success') throw new ScriptTxError(action, new Error('reverted on chain'), hash);
   return receipt;
 }
