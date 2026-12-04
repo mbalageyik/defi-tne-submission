@@ -132,7 +132,7 @@ describe('the book and the filters say what is open', () => {
 
   it('sums up the Markets filters in one line for the folded bar on phones', () => {
     assert.equal(filterSummary('all', 'all', true), 'All keys · all windows · open series');
-    assert.equal(filterSummary('DGT.G1.USE.D2', 1, false), 'DGT.G1.USE.D2 · day windows · all series');
+    assert.equal(filterSummary('DGT.G1.USE.D2', 1, false), 'Nova (G1 Frontier) · US East · Zero retention · day windows · all series');
   });
 });
 

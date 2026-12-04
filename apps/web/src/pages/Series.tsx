@@ -12,7 +12,7 @@
  * scrolls the page): a ticket taller than the window moves with the page until its far edge shows.
  */
 import { useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { Side } from '@tne/sdk';
 import { ActivityNote } from '../components/ActivityNote.js';
@@ -25,11 +25,12 @@ import { DepthPanel } from '../components/series/DepthPanel.js';
 import { OrderBook } from '../components/series/OrderBook.js';
 import { PriceChart } from '../components/series/PriceChart.js';
 import { Scenarios } from '../components/series/Scenarios.js';
-import { SeriesCrumbs, SeriesHeading, SeriesRail, SeriesTitle } from '../components/series/SeriesHeader.js';
-import { SeriesFigures } from '../components/series/SeriesFigures.js';
+import { SeriesBar } from '../components/series/SeriesBar.js';
+import { SeriesCrumbs, SeriesRail, SeriesTitle } from '../components/series/SeriesHeader.js';
 import { Settlement } from '../components/series/Settlement.js';
 import { Ticket, type TicketMode } from '../components/series/Ticket.js';
 import { Trades } from '../components/series/Trades.js';
+import { TradesTape } from '../components/series/TradesTape.js';
 import { captionText } from '../components/series/caption.js';
 import { useStickyColumn } from '../components/series/stickyColumn.js';
 import { Empty, ErrorState, Loading } from '../components/States.js';
@@ -112,8 +113,12 @@ export function countdownText(detail: Pick<SeriesDetail, 'series' | 'book' | 'ph
   return `delivery ended ${relativeText(series.end, now)}`;
 }
 
-/** Left columns of the page grid from 1024 px (7 of 12, 8 from 1280). */
-const LEFT = 'min-w-0 lg:col-span-7 lg:col-start-1 xl:col-span-8';
+/**
+ * The ticket tab a link opens: `?side=sell` (the Wallet page's Trade), `?side=buy`; anything else is Buy.
+ */
+export function initialTicketMode(side: string | null): TicketMode {
+  return side === 'sell' ? 'sell' : 'buy';
+}
 
 function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
   const protocol = useDeployed();
@@ -122,7 +127,8 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
   const names = useNames(protocol);
   const symbol = useTokenSymbol(protocol);
   const clock = useChainNow(protocol.chainId, 5_000);
-  const [mode, setMode] = useState<TicketMode>('buy');
+  const [search] = useSearchParams();
+  const [mode, setMode] = useState<TicketMode>(() => initialTicketMode(search.get('side')));
   const [selectedId, setSelectedId] = useState<bigint | undefined>(undefined);
   const settlementRef = useRef<HTMLElement>(null);
   const ticketRef = useRef<HTMLDivElement>(null);
@@ -173,20 +179,39 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-14 md:gap-18 lg:gap-24">
-      <div className="min-w-0">
-        <div className="grid min-w-0 grid-cols-1 lg:grid-cols-12 lg:gap-x-6">
-          <header className={`${LEFT} lg:row-start-1`}>
-            <SeriesCrumbs seriesId={seriesId} />
-            <SeriesHeading detail={d} countdown={countdownText(d, now)} recorded={recorded} />
-            {d.paused ? (
-              <div role="status" className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm bg-caution-wash px-4 py-3 text-ui text-fg">
-                <StatusDot tone="caution" label={<span className="font-semibold">Paused</span>} />
-                <span>Trading is paused by governance: no new orders or fills. Cancels, settlement and redemption still work.</span>
-              </div>
-            ) : null}
-          </header>
+      <div className="flex min-w-0 flex-col gap-4">
+        <SeriesCrumbs seriesId={seriesId} />
+        <SeriesBar detail={d} countdown={countdownText(d, now)} symbol={symbol} recorded={recorded} />
+        <ActivityNote chainId={protocol.chainId} />
+        {d.paused ? (
+          <div role="status" className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm bg-caution-wash px-4 py-3 text-ui text-fg">
+            <StatusDot tone="caution" label={<span className="font-semibold">Paused</span>} />
+            <span>Trading is paused by governance: no new orders or fills. Cancels, settlement and redemption still work.</span>
+          </div>
+        ) : null}
 
-          <div className="mt-6 min-w-0 max-md:order-1 lg:col-span-5 lg:col-start-8 lg:row-span-12 lg:row-start-1 lg:mt-0 lg:self-stretch xl:col-span-4 xl:col-start-9">
+        {/*
+          The terminal: chart | book | ticket from 1280 px; chart and book stacked beside the ticket from 1024;
+          one column below, the ticket first (it is what the page is for).
+        */}
+        <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_19rem_21rem]">
+          <PriceChart protocol={protocol} detail={d} now={now} className="min-w-0 max-lg:order-2 lg:col-start-1 lg:row-start-1" />
+          <div className="flex min-w-0 flex-col gap-4 self-start max-lg:order-3 lg:col-start-1 lg:row-start-2 xl:col-start-2 xl:row-start-1">
+            <OrderBook
+              compact
+              protocol={protocol}
+              book={d.orders}
+              names={names}
+              account={address}
+              takeable={trading && !d.paused}
+              primaryOpen={d.phase === 'trading'}
+              selectedId={selectedId}
+              onTake={take}
+              fillOf={(o) => askFill(d, o)}
+            />
+            <TradesTape detail={d} className="max-xl:hidden" />
+          </div>
+          <div className="min-w-0 max-lg:order-1 lg:col-start-2 lg:row-span-2 lg:row-start-1 xl:col-start-3">
             {/* sticky under the header; taller than the window, it moves with the page until its far edge shows (useStickyColumn) */}
             <div ref={ticketRef} className="lg:sticky lg:top-[calc(var(--a-header)+16px)]">
               <Ticket
@@ -202,45 +227,27 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
               />
             </div>
           </div>
-
-          <SeriesRail detail={d} now={now} recorded={recorded} className={`${LEFT} mt-5 max-md:order-4`} />
-
-          <div className={`${LEFT} mt-6 max-md:order-2`}>
-            <SeriesFigures detail={d} symbol={symbol} />
-            <div className="mt-3">
-              <ActivityNote chainId={protocol.chainId} />
-            </div>
-          </div>
-
-          <PriceChart protocol={protocol} detail={d} now={now} className={`${LEFT} mt-8 max-md:order-6`} />
-
-          {/* the book beside its depth from 1440 px (the book's six columns need the room); stacked below that */}
-          <div className={`${LEFT} mt-6 grid items-start gap-6 max-md:order-5 2xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]`}>
-            <OrderBook
-              protocol={protocol}
-              book={d.orders}
-              names={names}
-              account={address}
-              takeable={trading && !d.paused}
-              primaryOpen={d.phase === 'trading'}
-              selectedId={selectedId}
-              onTake={take}
-              fillOf={(o) => askFill(d, o)}
-            />
-            <DepthPanel book={d.orders} seriesId={d.id} />
-          </div>
-
-          {/* the trades, after the book they came from: beside the ticket from 1280 px, the full width from 1024 to 1279 (below the ticket's rows) */}
-          <section aria-labelledby="trades-head" className="mt-10 min-w-0 max-md:order-7 lg:col-span-12 lg:col-start-1 xl:col-span-8">
-            <h2 id="trades-head" className="type-display text-h3 text-fg">
-              Recent trades
-            </h2>
-            <div className="mt-3 min-w-0">
-              <Trades protocol={protocol} detail={d} names={names} account={address} />
-            </div>
-          </section>
         </div>
       </div>
+
+      <section aria-labelledby="trades-head" className="min-w-0">
+        <h2 id="trades-head" className="type-display text-h3 text-fg">
+          Recent trades
+        </h2>
+        <div className="mt-3 min-w-0">
+          <Trades protocol={protocol} detail={d} names={names} account={address} />
+        </div>
+      </section>
+
+      <section aria-labelledby="phases-head" className="min-w-0">
+        <h2 id="phases-head" className="type-display text-h3 text-fg">
+          Timeline and depth
+        </h2>
+        <div className="mt-4 grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          <SeriesRail detail={d} now={now} recorded={recorded} />
+          <DepthPanel book={d.orders} seriesId={d.id} />
+        </div>
+      </section>
 
       <section ref={settlementRef} tabIndex={-1} aria-labelledby="settlement-head" className="min-w-0">
         <SheetHeader

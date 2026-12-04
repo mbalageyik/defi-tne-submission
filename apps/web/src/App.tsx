@@ -1,5 +1,5 @@
 /**
- * Routes (SPEC §6): Overview, Markets, Series, Provide, Use, Desk (and one slice), Index (and one key),
+ * Routes (SPEC §6): Overview, Markets, Series, Provide, Use, Wallet, Desk (and one slice), Index (and one key),
  * Assurance and Network. Each page is its own chunk, loaded when its route is first visited, so the
  * first load carries the shell and one page; the shell stays up while a page loads. Each route sets the
  * document title and starts at the top.
@@ -22,6 +22,7 @@ const MarketsPage = page(() => import('./pages/Markets.js'), 'MarketsPage');
 const SeriesPage = page(() => import('./pages/Series.js'), 'SeriesPage');
 const ProvidePage = page(() => import('./pages/Provide.js'), 'ProvidePage');
 const UsePage = page(() => import('./pages/Use.js'), 'UsePage');
+const WalletPage = page(() => import('./pages/Wallet.js'), 'WalletPage');
 const DeskPage = page(() => import('./pages/Desk.js'), 'DeskPage');
 const SlicePage = page(() => import('./pages/Desk.js'), 'SlicePage');
 const IndexPage = page(() => import('./pages/IndexPage.js'), 'IndexPage');
@@ -77,6 +78,7 @@ export function App() {
           <Route path="/series/:id" element={<SeriesPage />} />
           <Route path="/provide" element={<ProvidePage />} />
           <Route path="/use" element={<UsePage />} />
+          <Route path="/wallet" element={<WalletPage />} />
           <Route path="/desk" element={<DeskPage />} />
           <Route path="/desk/:id" element={<SlicePage />} />
           <Route path="/index" element={<IndexPage />} />

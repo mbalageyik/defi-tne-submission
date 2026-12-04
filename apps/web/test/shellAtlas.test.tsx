@@ -185,7 +185,7 @@ describe('footer', () => {
     const hrefs = [...out.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
     const routes = hrefs.filter((h) => h !== '/');
     assert.deepEqual(new Set(routes).size, routes.length, `one link per route: ${routes.join(', ')}`);
-    assert.deepEqual([...routes].sort(), ['/assurance', '/desk', '/index', '/markets', '/network', '/provide', '/use']);
+    assert.deepEqual([...routes].sort(), ['/assurance', '/desk', '/index', '/markets', '/network', '/provide', '/use', '/wallet']);
     assert.ok(text(out).includes('Index and methodology') && text(out).includes('Network and contracts'));
     assert.doesNotMatch(text(out), /\b\d{1,2}:\d{2}\b/, 'no clock time before the chain head is read');
     assert.doesNotMatch(text(out), /Istanbul|US East \d|EU West \d/);

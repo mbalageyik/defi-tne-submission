@@ -37,6 +37,7 @@ export const NAV: readonly { readonly to: string; readonly label: string }[] = [
   { to: '/index', label: 'Index' },
   { to: '/provide', label: 'Provide' },
   { to: '/use', label: 'Use' },
+  { to: '/wallet', label: 'Wallet' },
   { to: '/desk', label: 'Desk' },
   { to: '/assurance', label: 'Assurance' },
   { to: '/network', label: 'Network' },

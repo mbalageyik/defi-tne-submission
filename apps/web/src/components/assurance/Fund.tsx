@@ -6,6 +6,7 @@
  * levies by source; and the cover log: every claim the fund paid, by series and seller, with what the
  * cap or the idle assets left uncovered in caution.
  */
+import { SeriesLabel } from '../atlas/SeriesLabel.js';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { coverCap, explorerUrl, formatDecimal } from '@tne/sdk';
@@ -32,7 +33,6 @@ import type { DeployedProtocol } from '../../lib/protocol.js';
 import { isSnapshotChain } from '../../lib/snapshot.js';
 import { cx, LABEL, PANEL } from '../atlas/classes.js';
 import { ExternalMark } from '../atlas/icons.js';
-import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot } from '../atlas/StatusDot.js';
 import { TimeRail, type TimeRailProps } from '../atlas/TimeRail.js';
 import { useMinWidth } from '../atlas/useMediaQuery.js';
@@ -402,7 +402,7 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
         c.seriesId !== undefined && c.seller ? (
           <span className="flex min-w-0 flex-col">
             <Link className={cx(INK_LINK, TAP_LINK, 'self-start')} to={`/series/${c.seriesId}`}>
-              {c.ticker ? <KeyText text={c.ticker} /> : `#${c.seriesId}`}
+              {c.ticker ? <SeriesLabel ticker={c.ticker} inline /> : `#${c.seriesId}`}
             </Link>
             <span className="text-caption text-fg-2">
               <Who address={c.seller} names={names} chainId={protocol.chainId} />

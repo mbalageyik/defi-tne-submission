@@ -247,7 +247,11 @@ Screenshots of the product (these show the earlier UI design; the live demo uses
 5. **Markets** → pick a series with resting asks → **Approve and buy** → your units and the escrowed amount
    appear on the series page. Primary sales close when a series' window starts; new series appear when the
    Fuji keeper lists them (section 13).
-6. **Desk**, **Index** and **Network** show the commitment desk lifecycle, the index points and every
+6. **Wallet** lists everything the connected wallet holds: tUSDC, gas, capacity units with the time left in
+   their delivery window and an estimate in tUSDC, Assurance Fund shares and a provider's collateral.
+   **Deposit** shows the wallet's address and the faucets, **Withdraw** sends tUSDC to another address, and
+   **Trade** on a unit opens its series on the Sell ticket.
+7. **Desk**, **Index** and **Network** show the commitment desk lifecycle, the index points and every
    contract with its explorer link.
 
 **Local, the whole flow including delivery and settlement** (Node 22, pnpm 10): `pnpm install && pnpm build && pnpm dev`,
@@ -279,7 +283,7 @@ flowchart LR
 | `services/node` (`tne-node`) | Provider agent: key, registration, collateral, asks, `serve` against a model backend | TypeScript, ws, viem |
 | `services/keeper` | Series listing, index publication, settlement, ICM relay (local), market simulator | TypeScript, viem |
 | `contracts/scripts/fuji-keeper.ts` + `.github/workflows/fuji-keeper.yml` | The keeper on Fuji, scheduled twice an hour | GitHub Actions |
-| `apps/web` | dApp: markets, series, provide, use, desk, index, assurance, network | React 19, Vite 7, wagmi 2, Tailwind 4 |
+| `apps/web` | dApp: markets, series, provide, use, wallet, desk, index, assurance, network | React 19, Vite 7, wagmi 2, Tailwind 4 |
 | `l1/` | L1 genesis, scripts and guide | Subnet-EVM |
 
 **Key flows:** when a buyer calls `CapacityExchange.buy(askId, lots, maxCost)`, the contract checks the
@@ -309,6 +313,7 @@ test, 2 accepted, 0 open) and `docs/THREAT-MODEL.md`. Tests named below are in `
 | Access control (admin, upgrade, pause) | Yes | OpenZeppelin AccessControl roles; hard caps on every parameter; pause stops only new risk (cancels, withdrawals of free collateral, settlement, redemption, refunds stay open); no upgradeable proxies. Accepted testnet risk: one Ops key holds admin and governor roles on Fuji (review C20); multisig + timelock before mainnet | `CapacityExchange.t.sol` `test_pause_blocksOnlyNewRisk`, `test_pause_needsThePauserRole`; `AssuranceVault.t.sol` `test_cover_revertsForNonCoverRole`; `SecurityRegressionsVault.t.sol` `test_F20_capAbsoluteIsBounded` |
 | Decimals and rounding | Yes: 6-decimal USDC, dTok units, pro-rata redemption | Floor division wherever value leaves; bid locks give the last fill the rounding dust; ERC-4626 shares use a decimals offset of 6 | `CapacityExchange.t.sol` `test_bidLock_finalFillTakesTheRoundingDust`; `AssuranceVault.t.sol` `testFuzz_solvencyAndBookkeeping`; `ExchangeInvariants.t.sol` `invariant_booksBalance` |
 | Front-running / MEV | Yes: resting orders and desk matches | Orders are taken by id at their price; `maxCost` bounds the taker; no on-chain matching engine to sandwich; desk delisting and backing out of a match are separate calls, so a front-run match makes a delisting revert | `CapacityExchange.t.sol` `test_buy_reverts` (SlippageExceeded); `SecurityRegressionsDesk.t.sol` `test_F9_delistingAfterAFrontRunMatchReverts` |
+| Funds sent to a wrong address from the web app | Yes: Wallet → Withdraw sends tUSDC with an ERC-20 `transfer` from the user's own wallet (no contract of ours holds it) | The form refuses a malformed address, the zero address, the wallet itself and every protocol contract (a plain transfer there is credited to no one), an amount of zero or above the balance, and more than 6 decimals; the wallet shows the transaction for confirmation before it is sent | `apps/web/test/walletPage.test.tsx` "refuses a bad, zero, own or contract address", "refuses no amount, zero, too many decimals and more than the balance", "plans one transfer of the settlement token" |
 | First-depositor / share inflation (vaults) | Yes: `AssuranceVault` is ERC-4626 | OpenZeppelin virtual shares with `_decimalsOffset() = 6` | `AssuranceVault.t.sol` `test_inflationAttackIsUnprofitable` |
 
 **Static analysis:** Slither not run. Tests: 594 contract tests (544 Solidity unit, fuzz and invariant, 50
@@ -387,6 +392,7 @@ gateway, node agent, keeper, web and scripts. `pnpm e2e` runs five browser journ
 | Commitment Desk full lifecycle on Fuji | ✅ Working | Slice 7, intake to settled, in section 3.2; consent is signed by a simulated authority |
 | Contract source verification | ✅ Working | All 14 on Routescan/Snowtrace |
 | Live web app on Fuji | 🟡 Partial | Reads and writes the Fuji contracts; the Use page (API keys, usage) needs a gateway, and none runs publicly |
+| Wallet page (balances, estimates, deposit, withdraw, trade) | ✅ Working | Reads the same contracts as the other pages; a withdrawal is one tUSDC `transfer` from the user's wallet, checked on the local stack. Units of a finalized series are valued at their redemption payout, open ones at the best bid, else the last print, labelled as estimates |
 | Compute Price Index on Fuji | 🟡 Partial | Prints are recorded; the published points so far are empty (n = 0, 4 Dec 05:00 UTC period), so the feeds hold no official value yet. Publishing the next periods needs the keeper |
 | Fuji keeper (listing new series, publishing index periods, settling) | 🟡 Partial | Scheduled in GitHub Actions twice an hour, but no run has happened yet; until it runs, no new hourly series are listed and the last open daily series closes for primary sales at 5 Dec 2026 00:00 UTC |
 | Gateway metering, provider node, attestor reports, seller settlement, redemption | 🧪 Local only | Runs end to end on the local stack (`pnpm dev`, `pnpm e2e`); no delivery report or seller settlement exists on Fuji yet |

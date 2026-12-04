@@ -3,6 +3,7 @@
  * with the key in use, drawing on a series the wallet holds in delivery; the answer streams into a box
  * that scrolls on its own, then the line of what was served and metered.
  */
+import { fullNameOf } from '../atlas/SeriesLabel.js';
 import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { explainError } from '../../lib/errors.js';
@@ -139,7 +140,7 @@ export function TryIt({
   };
 
   const modelOptions = [{ value: 'auto', label: 'auto · any model your sellers serve' }, ...(models.data ?? []).map((m) => ({ value: m.id, label: m.id }))];
-  const seriesOptions = [{ value: 'any', label: 'any series you hold in delivery' }, ...drawable.map((h) => ({ value: String(h.seriesId), label: h.ticker }))];
+  const seriesOptions = [{ value: 'any', label: 'any series you hold in delivery' }, ...drawable.map((h) => ({ value: String(h.seriesId), label: fullNameOf(h.ticker) }))];
   const meta = run.kind === 'done' ? run.result : null;
   const state = streaming ? (
     <StatusDot tone={recorded ? 'ink' : 'live'} label="Streaming" />

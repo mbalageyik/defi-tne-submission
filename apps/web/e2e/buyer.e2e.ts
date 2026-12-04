@@ -54,7 +54,7 @@ describe('buyer', () => {
       let apiKey = '';
       await session.step('see the holding and sign an API key on Use', async () => {
         await session.go('/use');
-        await session.page.getByText(series.ticker).first().waitFor({ state: 'visible', timeout: 30_000 });
+        await session.page.getByRole('link', { name: series.name, exact: true }).first().waitFor({ state: 'visible', timeout: 30_000 });
         await button(session.page, /^Sign (an )?API key$/).click();
         // the key is shown once, as text in the SDK's format: tne_ + base64url(payload) + . + base64url(signature)
         const key = session.page.getByText(/^tne_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/).first();
@@ -119,7 +119,7 @@ describe('buyer', () => {
         await session.go('/use');
         const fold = session.page.getByRole('button', { name: /^Show them$/ });
         if (payout === 0n && (await fold.count()) > 0) await fold.first().click();
-        const row = session.page.getByRole('row').filter({ hasText: series.ticker }).first();
+        const row = session.page.getByRole('row').filter({ has: session.page.getByRole('link', { name: series.name, exact: true }) }).first();
         await row.waitFor({ state: 'visible', timeout: 30_000 });
         if (payout > 0n) {
           const usdc1 = await usdcOf(buyer.address);

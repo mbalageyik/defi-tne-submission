@@ -218,7 +218,7 @@ export async function playShots(d: Director, ctx: ShotContext, shots: readonly T
     await d.step('buy: act as the buyer', () => d.actAs(plan.buyer.name));
     await d.step('buy: open Markets', () => d.follow(d.nav('Markets')));
     await d.say(c.buy[1]!);
-    const link = page.getByRole('link', { name: t.series.ticker, exact: true }).first();
+    const link = page.getByRole('link', { name: t.series.name, exact: true }).first();
     await d.step(`buy: open ${t.series.ticker}`, () => d.follow(link, () => region(d, 'Trade ticket').waitFor({ state: 'visible', timeout: 30_000 })));
     await d.say(c.buy[2]!);
     await mark(page.getByText(/dTPM = [\d,]+ dTok/).first(), 2_600);
@@ -243,7 +243,7 @@ export async function playShots(d: Director, ctx: ShotContext, shots: readonly T
     const t = plan.target;
     await d.step('use: open Use', () => d.follow(d.nav('Use'), () => region(d, 'Holdings').waitFor({ state: 'visible', timeout: 30_000 })));
     await d.say(c.use[0]!);
-    const row = region(d, 'Holdings').getByRole('row').filter({ hasText: t.series.ticker }).first();
+    const row = region(d, 'Holdings').getByRole('row').filter({ has: page.getByRole('link', { name: t.series.name, exact: true }) }).first();
     await d.step('use: fast-forward into the window', async () => {
       await d.click(d.fastForward(), { highlight: true, after: 300 });
       await row.getByText(/delivering/i).first().waitFor({ state: 'visible', timeout: 60_000 });
@@ -298,7 +298,7 @@ export async function playShots(d: Director, ctx: ShotContext, shots: readonly T
       showing = seriesId;
     };
     await d.step('settle: open the series', () =>
-      d.follow(region(d, 'Holdings').getByRole('link', { name: t.series.ticker, exact: true }).first(), () => settlement().waitFor({ state: 'visible', timeout: 30_000 })),
+      d.follow(region(d, 'Holdings').getByRole('link', { name: t.series.name, exact: true }).first(), () => settlement().waitFor({ state: 'visible', timeout: 30_000 })),
     );
     await d.step('settle: fast-forward past the window', () => d.click(d.fastForward(), { highlight: true, after: 300 }));
     await d.step('settle: settlement', () =>

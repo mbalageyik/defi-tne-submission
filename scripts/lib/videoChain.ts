@@ -7,19 +7,7 @@
  * chain time to just before the target series opens.
  */
 import { createPublicClient, getAddress, http, type Address } from 'viem';
-import {
-  Side,
-  SliceState,
-  Source,
-  capacityExchangeAbi,
-  capacityTokenAbi,
-  commitmentDeskAbi,
-  contractAddress,
-  keyLabel,
-  redeemPayout,
-  seriesTicker,
-  type Deployment,
-} from '@tne/sdk';
+import { capacityExchangeAbi, capacityTokenAbi, commitmentDeskAbi, contractAddress, type Deployment, keyLabel, redeemPayout, seriesName, seriesTicker, Side, SliceState, Source } from '@tne/sdk';
 import { activeOrderIds, type OrderPager } from './providers.js';
 import type { StackAccount } from './stack.js';
 
@@ -41,6 +29,8 @@ export const LEAD_SECONDS = 55n * 60n;
 export interface SeriesInfo {
   readonly id: bigint;
   readonly ticker: string;
+  /** The plain name the app shows and names the series' links by. */
+  readonly name: string;
   /** Index key, e.g. DGT.G4.EUW.D0. */
   readonly key: string;
   readonly window: number;
@@ -132,6 +122,7 @@ export async function readSeries(rpcUrl: string, deployment: Deployment): Promis
       return {
         id,
         ticker: seriesTicker(terms as Parameters<typeof seriesTicker>[0]),
+        name: seriesName({ ...terms, end: BigInt(s.end) }).full,
         key: keyLabel(terms.grade, terms.region, terms.dataClass),
         window: terms.window,
         start: BigInt(s.start),

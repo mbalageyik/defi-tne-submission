@@ -8,16 +8,16 @@ import assert from 'node:assert/strict';
 import { DESKTOP, PHONE, Session, closeBrowser } from './lib/browser.js';
 import { allSeries, chainNow, primaryAsks, sliceStates, stack } from './lib/stack.js';
 
-type RouteName = 'overview' | 'markets' | 'series' | 'provide' | 'use' | 'desk' | 'slice' | 'index' | 'key' | 'assurance' | 'network';
-const ALL: readonly RouteName[] = ['overview', 'markets', 'series', 'provide', 'use', 'desk', 'slice', 'index', 'key', 'assurance', 'network'];
+type RouteName = 'overview' | 'markets' | 'series' | 'provide' | 'use' | 'wallet' | 'desk' | 'slice' | 'index' | 'key' | 'assurance' | 'network';
+const ALL: readonly RouteName[] = ['overview', 'markets', 'series', 'provide', 'use', 'wallet', 'desk', 'slice', 'index', 'key', 'assurance', 'network'];
 
 /** Who sees each route: a visitor and a buyer see everything, the others the pages their role changes. */
 const MATRIX: readonly { readonly persona: string | null; readonly routes: readonly RouteName[] }[] = [
   { persona: null, routes: ALL },
   { persona: 'Indie developer', routes: ALL },
-  { persona: 'Brightwater DC', routes: ['provide', 'series', 'use'] },
+  { persona: 'Brightwater DC', routes: ['provide', 'series', 'use', 'wallet'] },
   { persona: 'Lisbon Homelab (RTX 4090)', routes: ['provide'] },
-  { persona: 'Assurance LP', routes: ['assurance', 'overview'] },
+  { persona: 'Assurance LP', routes: ['assurance', 'overview', 'wallet'] },
   { persona: 'Corporate holder of an unused commitment', routes: ['desk', 'slice'] },
   { persona: 'Provider consent desk (simulated)', routes: ['slice'] },
   { persona: 'T&E Ops', routes: ['network', 'desk', 'slice', 'index'] },
@@ -48,6 +48,7 @@ before(async () => {
     series: `/series/${seriesId}`,
     provide: '/provide',
     use: '/use',
+    wallet: '/wallet',
     desk: '/desk',
     slice: `/desk/${slices[0]}`,
     index: '/index',

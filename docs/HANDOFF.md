@@ -55,6 +55,21 @@ Hâlâ insan gereken işler (`docs/SUBMISSION.md` → Team checklist):
 - **Demo videosu** ve linki (README §1 ve `hackathon.json` → `links.demoVideo`): check script'in kalan tek ✗'i.
 - Ekip bilgilerini (rol, isim) onaylayın; commit + push; teslim.
 
+## Güncelleme: Wallet sayfası (4 Aralık 2026)
+
+- Yeni `/wallet` sayfası ("Your assets"), ana menüde, footer'da ve hesap menüsünde. Gösterdikleri:
+  - tUSDC, gas, kapasite birimleri (kalan süre ve tUSDC tahmini), Assurance Fund payları, sağlayıcı teminatı;
+  - Deposit (adres ve faucet'ler), Withdraw (tUSDC `transfer`), Trade (seriyi Sell ticket'ında açar,
+    `?side=sell`).
+- Kontrat değişmedi. Kurallar `apps/web/src/lib/wallet.ts`, bileşenler `components/wallet/`, testler `apps/web/test/walletPage.test.tsx`, tasarım
+  DESIGN §4.12.
+- Snapshot kaydına ve smoke e2e'ye `/wallet` eklendi. Snapshot yeniden kaydedilmedi; `/wallet` mevcut kayıttan
+  eksiksiz okunuyor (gas hariç, o snapshot'ta okunmuyor).
+- Bilinen, bu değişiklikten önce de olan kırmızı: `test:snapshot`, site varsayılan olarak Fuji'de açıldığı için
+  kırmızı.
+- Seri adları gökyüzü temasında (DESIGN §6.10): Nova/Pulsar/Comet/Spark × Flare/Orbit/Transit/Eclipse/Epoch.
+  Logolar `SeriesMark`, Markets'te Highlights paneli, trade ekranı terminal düzeninde (DESIGN §4.2, §4.3).
+
 ## State of the project
 
 Everything is on `main`: contracts, SDK, services, web app, scripts, CI and docs.

@@ -1,19 +1,21 @@
 /**
  * The head of a series page (docs/DESIGN.md §4.3), at most two lines plus one annotation row: the
- * breadcrumb "Markets / Series #34"; the ticker as the h1, decoded like a route code with one row of
+ * breadcrumb "Markets / Series #34"; the plain name as the h1 (the contract code decoded in a disclosure),
  * meanings (KeyDecoder `rows={1}`), the phase as a StatusDot and the countdown in chain time beside it;
  * then, after the ticket in the page's order, the phases on a compact time rail (vertical on phones,
  * where the decoded key follows as a list) and the terms in one caption line.
  */
 import { Link } from 'react-router-dom';
+import { GRADE_PURPOSE, seriesName, type Grade } from '@tne/sdk';
 import { clockText, countText, lotsText, priceText, timeCell } from '../../lib/format.js';
 import type { SeriesDetail } from '../../lib/market.js';
 import { PHASE_INFO } from '../../lib/seriesState.js';
 import { cx } from '../atlas/classes.js';
-import { KeyDecoder, KeyMeanings } from '../atlas/KeyDecoder.js';
+import { KeyDecoder } from '../atlas/KeyDecoder.js';
+import { Chevron } from '../atlas/icons.js';
 import { StatusDot } from '../atlas/StatusDot.js';
 import { TimeRail, type RailStation } from '../atlas/TimeRail.js';
-import { useMediaQuery, useMinWidth } from '../atlas/useMediaQuery.js';
+import { useMinWidth } from '../atlas/useMediaQuery.js';
 
 /** "Markets / Series #34" (nav "Breadcrumb"). */
 export function SeriesCrumbs({ seriesId }: { readonly seriesId: bigint | undefined }) {
@@ -41,26 +43,46 @@ export function SeriesTitle({ seriesId }: { readonly seriesId: bigint | undefine
   return <h1 className="mt-3 type-display text-h1 text-fg">Series{seriesId !== undefined ? ` #${seriesId}` : ''}</h1>;
 }
 
-/** The ticker as the h1 with its phase and countdown on the same line where they fit. */
+/**
+ * The series' plain name as the h1 ("Workhorse Hour · EU West", `@tne/sdk` seriesName) with its phase and
+ * countdown beside it; under it the window, the data terms and what the grade is for; then the contract code
+ * in a closed disclosure ("Contract code DGT.G2.EUW.D2.H.2026-12-06T14") that opens on the code decoded
+ * segment by segment (KeyDecoder).
+ */
 export function SeriesHeading({ detail, countdown, recorded = false }: { readonly detail: SeriesDetail; readonly countdown: string; readonly recorded?: boolean | undefined }) {
-  // 1024 to 1279 px the ticker sits in seven columns: the medium size keeps it on one line there
-  const narrowColumn = useMediaQuery('(min-width: 1024px) and (max-width: 1279.98px)');
   const info = PHASE_INFO[detail.phase];
+  const n = seriesName(detail.series);
   return (
-    <KeyDecoder
-      ticker={detail.ticker}
-      as="h1"
-      size={narrowColumn ? 'md' : 'xl'}
-      rows={1}
-      list={false}
-      className="mt-3"
-      aside={
+    <div className="mt-3 min-w-0">
+      <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+        <h1 className="type-display text-h2 text-fg">
+          {n.title}
+          <span className="text-fg-2">{` · ${n.place}`}</span>
+        </h1>
         <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-ui">
           <StatusDot tone={recorded && info.dot.tone === 'live' ? 'ink' : info.dot.tone} hollow={info.dot.hollow} label={<span className="font-semibold text-fg">{info.label}</span>} title={info.description} />
           <span className="text-fg-2">{countdown}</span>
         </span>
-      }
-    />
+      </div>
+      <p className="mt-2 text-ui text-fg-2">
+        <span className="whitespace-nowrap font-medium text-fg">{n.grade}</span>
+        {' · '}
+        <span className="whitespace-nowrap">{`${n.length}, ${n.when}`}</span>
+        {' · '}
+        <span className="whitespace-nowrap">{n.privacy}</span>
+        <span className="mt-1 block text-caption text-fg-3">{`${n.title.split(' ')[0]} is ${n.grade}: ${GRADE_PURPOSE[detail.series.grade as Grade]}.`}</span>
+      </p>
+      <details className="group mt-3 min-w-0">
+        <summary className="inline-flex cursor-pointer list-none items-center gap-2 text-caption text-fg-3 hover:text-fg [&::-webkit-details-marker]:hidden">
+          <span>Contract code</span>
+          <span className="break-code font-mono text-fg-2">{detail.ticker}</span>
+          <Chevron className="shrink-0 transition-transform duration-200 ease-atlas group-open:rotate-180" />
+        </summary>
+        <div className="mt-3 min-w-0">
+          <KeyDecoder ticker={detail.ticker} as="p" size="md" rows={2} />
+        </div>
+      </details>
+    </div>
   );
 }
 
@@ -110,7 +132,6 @@ export function SeriesRail({
   const nowN = Number(now);
   return (
     <div className={cx('min-w-0', className)}>
-      <KeyMeanings ticker={detail.ticker} className="mb-5 sm:hidden" />
       <TimeRail
         stations={seriesStations(detail, nowN)}
         now={nowN}

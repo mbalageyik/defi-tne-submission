@@ -33,6 +33,7 @@ export const FOOTER_COLUMNS: readonly { readonly title: string; readonly links: 
     links: [
       { to: '/provide', label: 'Provide' },
       { to: '/use', label: 'Use' },
+      { to: '/wallet', label: 'Wallet' },
       { to: '/assurance', label: 'Assurance' },
     ],
   },

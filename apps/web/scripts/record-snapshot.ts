@@ -518,7 +518,7 @@ async function main(): Promise<void> {
     const seriesCount = Number(await ethCall(stack.urls.rpc, c['CapacityToken']!, encodeFunctionData({ abi: capacityTokenAbi, functionName: 'seriesCount' })));
     const sliceCount = c['CommitmentDesk'] ? Number(await ethCall(stack.urls.rpc, c['CommitmentDesk'], encodeFunctionData({ abi: commitmentDeskAbi, functionName: 'sliceCount' }))) : 0;
     const keys = Object.keys(deployment['feeds'] as Record<string, string>).sort();
-    const pages = ['/', '/markets', '/provide', '/use', '/desk', '/index', '/assurance', '/network'];
+    const pages = ['/', '/markets', '/provide', '/use', '/wallet', '/desk', '/index', '/assurance', '/network'];
     const routes = [
       ...pages,
       ...Array.from({ length: seriesCount }, (_, i) => `/series/${i + 1}`),

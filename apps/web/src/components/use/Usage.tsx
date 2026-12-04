@@ -5,6 +5,7 @@
  * Demo snapshot); and what the gateway metered for the key's wallet (GET /v1/usage): entitlements with
  * their rate buckets, usage per series, recent receipts.
  */
+import { SeriesLabel } from '../atlas/SeriesLabel.js';
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { formatDecimal } from '@tne/sdk';
 import { countText, provenanceText, timeCell } from '../../lib/format.js';
@@ -16,7 +17,6 @@ import type { DeployedProtocol } from '../../lib/protocol.js';
 import { isSnapshotChain, liveGatewayBase } from '../../lib/snapshot.js';
 import { placeholderNote, quickstart, sampleGateway } from '../../lib/use.js';
 import { cx, LABEL, NIGHT_PANEL, TAB_ITEM, TAB_LIST } from '../atlas/classes.js';
-import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
 import { NBSP } from '../atlas/tokens.js';
 import { CodeBlock } from '../CodeBlock.js';
@@ -168,7 +168,7 @@ export function UsagePanel({
 
   type Entitlement = GatewayUsage['entitlements'][number];
   const entitlementColumns: Column<Entitlement>[] = [
-    { key: 'series', header: 'Series', primary: true, render: (e) => <KeyText text={e.ticker} /> },
+    { key: 'series', header: 'Series', primary: true, render: (e) => <SeriesLabel ticker={e.ticker} /> },
     { key: 'lots', header: 'Units', align: 'right', render: (e) => countText(e.lots) },
     { key: 'rate', header: <Head2 first="Rate" second="dTok/min" always />, label: 'Rate dTok/min', align: 'right', render: (e) => dTokText(e.ratePerMinuteDTok) },
     {
@@ -186,7 +186,7 @@ export function UsagePanel({
 
   type SeriesUsage = GatewayUsage['series'][number];
   const usageColumns: Column<SeriesUsage>[] = [
-    { key: 'series', header: 'Series', primary: true, render: (s) => <KeyText text={ticker(s.seriesId)} /> },
+    { key: 'series', header: 'Series', primary: true, render: (s) => <SeriesLabel ticker={ticker(s.seriesId)} /> },
     { key: 'requests', header: 'Requests', align: 'right', render: (s) => countText(s.requests) },
     { key: 'failed', header: 'Failed', align: 'right', render: (s) => <span className={s.failed > 0 ? 'text-down' : undefined}>{countText(s.failed)}</span> },
     { key: 'dtok', header: <Head2 first="Metered" second="dTok" always />, label: 'Metered dTok', align: 'right', render: (s) => dTokText(s.dTok) },
@@ -202,7 +202,7 @@ export function UsagePanel({
       // The chain time the gateway routed the request at, on the page's clock (never the gateway's wall time).
       render: (r) => (r.chainTime === null ? <Missing why="the gateway sent no chain time for this request" /> : timeCell(r.chainTime)),
     },
-    { key: 'series', header: 'Series', render: (r) => <KeyText text={ticker(r.seriesId)} /> },
+    { key: 'series', header: 'Series', render: (r) => <SeriesLabel ticker={ticker(r.seriesId)} sub={false} /> },
     { key: 'seller', header: 'Served by', render: (r) => <Account address={r.seller} name={nameOf(names, protocol.chainId, r.seller)} /> },
     { key: 'model', header: 'Model', mono: true, hidePhone: true, render: (r) => <span className="break-code">{r.model}</span> },
     { key: 'status', header: 'Status', render: (r) => <StatusDot tone={STATUS_TONES[r.status]} label={STATUS_WORDS[r.status]} title={r.error ?? undefined} /> },

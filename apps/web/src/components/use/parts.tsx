@@ -4,14 +4,13 @@
  * key-value list ruled like a title block, and the head row of a night instrument panel.
  */
 import { Fragment, useEffect, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import { chainClock, useChainNow } from '../../lib/clock.js';
 import { countText, timeCell, timeText } from '../../lib/format.js';
 import { PHASE_INFO, type SeriesPhase } from '../../lib/seriesState.js';
 import { isSnapshotChain } from '../../lib/snapshot.js';
 import { GATEWAY_PLACEHOLDER, placeholderNote } from '../../lib/use.js';
 import { cx, LABEL } from '../atlas/classes.js';
-import { KeyText } from '../atlas/KeyDecoder.js';
+import { SeriesLabel } from '../atlas/SeriesLabel.js';
 import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
 import { NBSP } from '../atlas/tokens.js';
 import { useMediaQuery } from '../atlas/useMediaQuery.js';
@@ -176,19 +175,12 @@ export const useTabletTable = (): boolean => useMediaQuery('(min-width: 640px) a
 export const LINK = 'text-fg underline decoration-rule-2 underline-offset-4 transition-colors duration-150 ease-atlas hover:decoration-fg';
 
 /**
- * A series ticker as a link to its page, for tables: mono, wrapping only at its dots, never narrower than
- * its 16-character key part (144 px holds "DGT.G3.EUW.D1.H." at 14 px, so it takes two lines at most,
- * docs/DESIGN.md §6.5); in the stacked phone rows a 44 px tap target (§6.9). `id` lets a row's button name
+ * A series as a link to its page, for tables: its plain name ("Workhorse Hour · EU West") with the window
+ * and data terms under it; the contract code is in the tooltip (SeriesLabel). `id` lets a row's button name
  * its object (aria-describedby).
  */
 export function TickerLink({ seriesId, ticker, id }: { readonly seriesId: bigint; readonly ticker: string; readonly id?: string | undefined }) {
-  return (
-    <span className="type-key inline-block min-w-36 max-w-full">
-      <Link to={`/series/${seriesId}`} id={id} className={cx(LINK, 'max-sm:inline-flex max-sm:min-h-11 max-sm:items-center')}>
-        <KeyText text={ticker} />
-      </Link>
-    </span>
-  );
+  return <SeriesLabel ticker={ticker} seriesId={seriesId} id={id} mark className="min-w-40 max-w-full" />;
 }
 
 /**

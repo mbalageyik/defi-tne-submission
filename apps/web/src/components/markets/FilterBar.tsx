@@ -6,7 +6,7 @@
  * "Filters" button that says what is chosen, so the first series shows on the first screen.
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { WINDOW_INFO, windowCode } from '@tne/sdk';
+import { DATA_CLASS_WORDS, GRADE_INFO, GRADE_SKY_NAMES, parseKeyLabel, REGION_INFO, WINDOW_INFO, windowCode } from '@tne/sdk';
 import { buttonClass, cx, FIELD, FIELD_LABEL, SEGMENT, SEGMENT_ITEM } from '../atlas/classes.js';
 import { Chevron } from '../atlas/icons.js';
 import { captionText } from '../series/caption.js';
@@ -29,6 +29,16 @@ export interface FilterBarProps {
 
 const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
+/** An index key in words: "DGT.G2.EUW.D2" -> "Pulsar (G2 Workhorse) · EU West · Zero retention" (the code itself when it is not a key). */
+export function keyWords(label: string): string {
+  try {
+    const t = parseKeyLabel(label);
+    return `${GRADE_SKY_NAMES[t.grade]} (${GRADE_INFO[t.grade].code} ${GRADE_INFO[t.grade].name}) · ${REGION_INFO[t.region].name} · ${DATA_CLASS_WORDS[t.dataClass]}`;
+  } catch {
+    return label;
+  }
+}
+
 /** A control and its label: the label above it on phones and tablets, beside it from 1024 px (one 40 px row). */
 const GROUP = 'min-w-0 lg:flex lg:items-center lg:gap-3';
 const LABEL = cx(FIELD_LABEL, 'lg:mb-0');
@@ -38,7 +48,7 @@ const ITEM = cx(SEGMENT_ITEM, 'max-md:min-h-11 pointer-coarse:min-h-11');
 
 /** What the filters choose, in words: "All keys · all windows · open series". */
 export function filterSummary(keyValue: string, window: WindowFilter, openOnly: boolean): string {
-  const key = keyValue === 'all' ? 'All keys' : keyValue;
+  const key = keyValue === 'all' ? 'All keys' : keyWords(keyValue);
   const w = window === 'all' ? 'all windows' : `${(WINDOW_INFO[window as keyof typeof WINDOW_INFO]?.name ?? windowCode(window)).toLowerCase()} windows`;
   return `${key} · ${w} · ${openOnly ? 'open series' : 'all series'}`;
 }
@@ -74,11 +84,11 @@ export function FilterBar({ keys, keyValue, onKey, window, onWindow, openOnly, o
           <label htmlFor="markets-key" className={LABEL}>
             Key
           </label>
-          <select id="markets-key" className={cx(FIELD, 'w-auto min-w-48 pr-8 font-mono')} value={keyValue} onChange={(e) => onKey(e.target.value)}>
-            <option value="all">All keys</option>
+          <select id="markets-key" className={cx(FIELD, 'w-auto min-w-48 pr-8')} value={keyValue} onChange={(e) => onKey(e.target.value)}>
+            <option value="all">All grades and hubs</option>
             {keys.map((k) => (
               <option key={k} value={k}>
-                {k}
+                {keyWords(k)}
               </option>
             ))}
           </select>
@@ -92,8 +102,8 @@ export function FilterBar({ keys, keyValue, onKey, window, onWindow, openOnly, o
               All
             </button>
             {Object.values(WINDOW_INFO).map((w, i) => (
-              <button key={w.code} type="button" className={cx(ITEM, 'px-2.5 font-mono')} aria-pressed={window === i} onClick={() => onWindow(i)} title={w.name} aria-label={w.name}>
-                {windowCode(i)}
+              <button key={w.code} type="button" className={cx(ITEM, 'px-2.5')} aria-pressed={window === i} onClick={() => onWindow(i)} title={`${w.name} windows`}>
+                {w.name}
               </button>
             ))}
           </div>

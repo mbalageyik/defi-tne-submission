@@ -13,6 +13,7 @@ import type { DeployedProtocol } from '../../lib/protocol.js';
 import { CandleChart } from '../atlas/CandleChart.js';
 import { cx, NIGHT_PANEL } from '../atlas/classes.js';
 import { Provenance } from '../atlas/Figure.js';
+import { Chevron } from '../atlas/icons.js';
 import { ErrorState, Loading } from '../States.js';
 import { captionText } from './caption.js';
 
@@ -75,23 +76,27 @@ export function PriceChart({ protocol, detail, now, className }: PriceChartProps
     <section aria-labelledby={titleId} className={cx(NIGHT_PANEL, 'min-w-0 p-4 sm:p-5', className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="min-w-0">
-          <p className="type-label text-fg-3">
-            Price · <span className="type-key normal-case">{key}</span>
-          </p>
-          <h2 id={titleId} className="mt-1 type-display text-h3 text-fg">
-            Hourly prints of the key
+          <h2 id={titleId} className="text-ui font-semibold text-fg">
+            Price chart
           </h2>
+          <p className="mt-0.5 text-caption text-fg-3">hourly prints of every series of this grade and hub</p>
         </div>
         {range ? <p className="text-caption text-fg-3">{rangeWords(range)}, chain time</p> : null}
       </div>
       <div className="mt-4 min-w-0" style={prints.data || prints.isError ? undefined : { minHeight: HEIGHT }}>
         {body}
       </div>
-      <p className="mt-3 max-w-prose text-caption text-fg-2">
+      <details className="group mt-3 max-w-prose text-caption text-fg-2">
+        <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-fg-3 hover:text-fg [&::-webkit-details-marker]:hidden">
+          How to read this chart
+          <Chevron className="shrink-0 transition-transform duration-200 ease-atlas group-open:rotate-180" />
+        </summary>
+        <p className="mt-2">
         One candle per hour: the first, highest, lowest and last price the index recorded for {key} in that hour, across every series of the key; hollow when it
         closed at or above its open, filled when below. Bars: dTok printed.
         {ref ? (ref.source === 'index' ? " Dashed line: the key's official index value." : ' Dashed line: the reference price governance set until the key has an index value.') : ''}
-      </p>
+        </p>
+      </details>
       {prints.data ? (
         <Provenance className="mt-3">
           {captionText(

@@ -14,20 +14,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { maxUint256, zeroAddress, zeroHash, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import {
-  DEFAULT_EXCHANGE_PARAMS,
-  IndexFlag,
-  INDEX_FLAG_INFO,
-  instrumentId,
-  ProviderKind,
-  ProviderStatus,
-  providerEntityId,
-  SaleMode,
-  seriesTicker,
-  SliceState,
-  Source,
-  TNE_L1_CHAIN_ID,
-} from '@tne/sdk';
+import { DEFAULT_EXCHANGE_PARAMS, IndexFlag, INDEX_FLAG_INFO, instrumentId, ProviderKind, ProviderStatus, providerEntityId, SaleMode, seriesTicker, SliceState, Source, TNE_L1_CHAIN_ID, seriesName } from '@tne/sdk';
 import { CoverLog, LevyTable, YourShare } from '../src/components/assurance/Fund.js';
 import { CodeBlock } from '../src/components/CodeBlock.js';
 import { ConnectPrompt } from '../src/components/ConnectPrompt.js';
@@ -119,6 +106,7 @@ const HEAD = { number: 420n, timestamp: START + 1_800n };
 const NAMES: ReadonlyMap<string, string> = new Map([[ADDR.kestrel.toLowerCase(), 'Kestrel DC']]);
 const NO_NAMES: ReadonlyMap<string, string> = new Map();
 const TICKER = seriesTicker(SERIES);
+const NAME = seriesName(SERIES);
 const tx = (n: number): Hex => `0x${n.toString(16).padStart(64, '0')}`;
 const BOOK: SeriesBookData = { primaryLots: 6n, settledLots: 0n, redeemedLots: 0n, sellerCount: 2, settledSellers: 0, escrow: 0n, buyerPool: 0n, redeemedAmount: 0n, finalized: false };
 
@@ -855,7 +843,7 @@ describe('collateral, asks and positions', () => {
     assert.match(out, /href="\/series\/7"/);
     assert.match(out, />\$2\.450<\/span>/);
     const t = flat(out);
-    assert.ok(t.includes(`${TICKER} #5 Primary $2.450 2 of 4 — this deployment has no default-exposure rule ${timeCell(START - 2n * HOUR)} Cancel Connect a wallet`), t);
+    assert.ok(t.includes(`${NAME.short} ${NAME.grade} · ${NAME.when} · ${NAME.privacy} #5 Primary $2.450 2 of 4 — this deployment has no default-exposure rule ${timeCell(START - 2n * HOUR)} Cancel Connect a wallet`), t);
     assert.ok(missing(out, 'this deployment has no default-exposure rule'));
     // with the rule: all, part, or none of the ask, and why
     const reference = { price: 2_500_000n, source: 'index' as const, floorBps: 7_000n };
@@ -1307,7 +1295,7 @@ describe('assurance fund', () => {
     assert.match(out, /<a class="[^"]*" href="\/series\/7"[^>]*>/);
     const t = text(out).replace(/ \. /g, '.');
     // five columns: the transaction that paid the claim sits under its time
-    assert.ok(t.includes(`${timeCell(START + 2n * HOUR)} ${tx(30).slice(0, 6)}…${tx(30).slice(-4)} ${TICKER} Kestrel DC $20.00 $20.00`), t);
+    assert.ok(t.includes(`${timeCell(START + 2n * HOUR)} ${tx(30).slice(0, 6)}…${tx(30).slice(-4)} ${NAME.short}, ${NAME.when} Kestrel DC $20.00 $20.00`), t);
     assert.ok(t.startsWith('Time (UTC) Claim Requested · tUSDC Paid · tUSDC Not covered '), t);
     // the token keeps its casing in the label face's caps
     assert.match(out, /Requested\u00a0· <span class="normal-case">tUSDC<\/span>/);

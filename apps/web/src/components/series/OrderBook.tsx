@@ -37,6 +37,11 @@ export interface OrderBookProps {
    */
   readonly fillOf?: (order: BookOrder) => { readonly blocker: string | undefined; readonly fillable: bigint | undefined } | undefined;
   readonly className?: string | undefined;
+  /**
+   * The narrow trade-screen column: price, lots and the action only, the depth bar behind the price; the
+   * order's id, source and maker move into the row's tooltip.
+   */
+  readonly compact?: boolean;
 }
 
 /** Why an order cannot be taken now, or undefined when it can. */
@@ -73,7 +78,8 @@ export function bookCaption(takeable: boolean, primaryOpen: boolean, orders: num
   return orders > 0 ? 'resting orders can still be cancelled' : 'no resting orders';
 }
 
-export function OrderBook({ protocol, book, names, account, takeable, primaryOpen = true, selectedId, onTake, fillOf, className }: OrderBookProps) {
+export function OrderBook({ protocol, book, names, account, takeable, primaryOpen = true, selectedId, onTake, fillOf, className, compact = false }: OrderBookProps) {
+  const wide = (c: string): string => (compact ? 'hidden' : c);
   const titleId = useId();
   const deepest = [...book.asks, ...book.bids].reduce((m, o) => (o.remaining > m ? o.remaining : m), 0n);
   const fill = (o: BookOrder) => (o.side === Side.Ask ? fillOf?.(o) : undefined);
@@ -84,19 +90,19 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
     <table aria-label={side === 'ask' ? 'Asks' : 'Bids'} className="w-full table-fixed border-collapse text-ui text-fg">
       <thead>
         <tr className="border-b border-rule">
-          <th scope="col" className={cx(HEAD, COL.id)}>
+          <th scope="col" className={cx(HEAD, wide(COL.id))}>
             {side === 'ask' ? 'Asks' : 'Bids'}
           </th>
-          <th scope="col" className={cx(HEAD, COL.price, 'text-right')}>
+          <th scope="col" className={cx(HEAD, compact ? 'text-left' : cx(COL.price, 'text-right'))}>
             Price
           </th>
           <th scope="col" className={cx(HEAD, COL.lots, 'text-right')}>
             Lots
           </th>
-          <th scope="col" className={cx(HEAD, COL.source)}>
+          <th scope="col" className={cx(HEAD, wide(COL.source))}>
             Source
           </th>
-          <th scope="col" className={cx(HEAD, COL.maker)}>
+          <th scope="col" className={cx(HEAD, wide(COL.maker))}>
             Maker
           </th>
           <th scope="col" className={cx(HEAD, COL.action, 'text-right')}>
@@ -118,13 +124,21 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
             const picked = o.id === selectedId;
             const share = deepest > 0n ? Number(o.remaining) / Number(deepest) : 0;
             return (
-              <tr key={String(o.id)} className={cx('relative border-b border-rule last:border-b-0', picked && 'bg-inset')}>
-                <td className={cx(CELL, 'relative overflow-hidden border-l-2 pl-2 font-mono text-fg-3 tabular-nums', picked ? 'border-fg text-fg' : 'border-transparent')}>
+              <tr
+                key={String(o.id)}
+                className={cx('relative border-b border-rule last:border-b-0', picked && 'bg-inset')}
+                title={compact ? `#${o.id} · ${side === 'ask' ? (o.source === Source.Resale ? 'resale' : 'primary') : 'bid'} · ${nameOf(names, protocol.chainId, o.maker) ?? shortAddress(o.maker)}${mine(o) ? ' (you)' : ''}` : undefined}
+              >
+                <td className={cx(CELL, 'relative overflow-hidden border-l-2 pl-2 font-mono text-fg-3 tabular-nums', picked ? 'border-fg text-fg' : 'border-transparent', compact && 'hidden')}>
                   <DepthBar side={side} share={share} />
                   <span className="relative">#{String(o.id)}</span>
                 </td>
-                <td className={cx(CELL, 'text-right')}>
-                  <SidePrice side={side}>{priceText(o.price)}</SidePrice>
+                <td className={cx(CELL, compact ? cx('relative overflow-hidden border-l-2 pl-2', picked ? 'border-fg' : 'border-transparent') : 'text-right')}>
+                  {compact ? <DepthBar side={side} share={share} /> : null}
+                  <span className="relative">
+                    <SidePrice side={side}>{priceText(o.price)}</SidePrice>
+                    {compact && mine(o) ? <span className="type-label ml-1.5 text-fg">you</span> : null}
+                  </span>
                 </td>
                 <td className={cx(CELL, 'relative whitespace-nowrap text-right tabular-nums')}>
                   {f?.blocker ? (
@@ -138,7 +152,7 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
                     countText(o.remaining)
                   )}
                 </td>
-                <td className={cx(CELL, 'relative text-fg-2 max-sm:hidden')}>
+                <td className={cx(CELL, 'relative text-fg-2 max-sm:hidden', compact && 'hidden')}>
                   {side === 'ask' ? (
                     o.source === Source.Resale ? 'Resale' : 'Primary'
                   ) : (
@@ -147,7 +161,7 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
                     </span>
                   )}
                 </td>
-                <td className={cx(CELL, 'relative max-sm:hidden')}>
+                <td className={cx(CELL, 'relative max-sm:hidden', compact && 'hidden')}>
                   <MakerName address={o.maker} name={nameOf(names, protocol.chainId, o.maker)} mine={mine(o)} />
                 </td>
                 <td className={cx(CELL, 'relative text-right')}>
@@ -189,20 +203,21 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
   );
 
   return (
-    <section aria-labelledby={titleId} className={cx(NIGHT_PANEL, 'min-w-0 p-4 sm:p-5', className)}>
+    <section aria-labelledby={titleId} className={cx(NIGHT_PANEL, 'min-w-0', compact ? 'p-4' : 'p-4 sm:p-5', className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id={titleId} className="type-display text-h3 text-fg">
+        <h2 id={titleId} className={compact ? 'text-ui font-semibold text-fg' : 'type-display text-h3 text-fg'}>
           Order book
         </h2>
-        <p className="text-caption text-fg-3">{captionText(bookCaption(takeable, primaryOpen, book.asks.length + book.bids.length))}</p>
+        <p className="text-caption text-fg-3">{compact ? '$/M dTok · lots' : captionText(bookCaption(takeable, primaryOpen, book.asks.length + book.bids.length))}</p>
       </div>
       <div className="mt-3 min-w-0">
         {table('ask', asksForDisplay(book))}
         <div aria-label="Spread" role="group" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-y border-edge py-2 text-caption">
           <span className="font-mono text-fg">{spreadText(book)}</span>
-          <span className="text-fg-3">{captionText(`${lotsText(book.askLots)} offered · ${lotsText(book.bidLots)} bid · $/M dTok`)}</span>
+          <span className="text-fg-3">{captionText(compact ? `${lotsText(book.askLots)} · ${lotsText(book.bidLots)}` : `${lotsText(book.askLots)} offered · ${lotsText(book.bidLots)} bid · $/M dTok`)}</span>
         </div>
         {table('bid', book.bids)}
+        {compact ? <p className="mt-3 text-caption text-fg-3">{captionText(bookCaption(takeable, primaryOpen, book.asks.length + book.bids.length))}</p> : null}
       </div>
     </section>
   );

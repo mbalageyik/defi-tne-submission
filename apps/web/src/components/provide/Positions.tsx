@@ -4,6 +4,7 @@
  * from collateral, then the fund), or settled without a report (counted as delivered in full). A
  * shortfall reads in caution, with its numbers in words (docs/DESIGN.md §2.2).
  */
+import { fullNameOf } from '../atlas/SeriesLabel.js';
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Source } from '@tne/sdk';
@@ -101,7 +102,7 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
           small
           variant="danger"
           label="Cancel"
-          ariaLabel={`Cancel ask #${a.id} on ${a.ticker}`}
+          ariaLabel={`Cancel ask #${a.id} on ${fullNameOf(a.ticker)}`}
           plan={planCancel(protocol, a)}
           note={a.source === Source.Primary && data.now >= a.start ? glueLast('delivery started: no longer fillable, cancel to free its reserve') : undefined}
         />
@@ -228,7 +229,7 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
               small
               variant="secondary"
               label="Settle"
-              ariaLabel={`Settle ${p.ticker}`}
+              ariaLabel={`Settle ${fullNameOf(p.ticker)}`}
               plan={planSettle(protocol, p.seriesId, data.account)}
               note={p.settle.can && p.settle.basis === 'grace' ? 'no report: full delivery' : undefined}
             />

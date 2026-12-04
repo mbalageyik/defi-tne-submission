@@ -17,6 +17,7 @@ import { loadNetworkLive } from './networkInfo.js';
 import type { DeployedProtocol } from './protocol.js';
 import { loadProviderConsole } from './provide.js';
 import { refreshMs, useClient } from './queries.js';
+import { isSnapshotChain } from './snapshot.js';
 import { untilFailure, useKeeperService } from './services.js';
 import { loadHoldings } from './use.js';
 
@@ -40,6 +41,20 @@ export function useHoldings(protocol: DeployedProtocol, account: Address | undef
     enabled: client !== undefined && account !== undefined,
     refetchInterval: refreshMs(protocol.chainId),
     queryFn: () => loadHoldings(client!, protocol, account!, observeHead(protocol.chainId)),
+  });
+}
+
+/**
+ * The wallet's native balance (AVAX on Fuji, the gas token on an L1). Not read on the Demo snapshot: the
+ * recording holds no balance queries, so the page shows the em dash there.
+ */
+export function useNativeBalance(chainId: number, account: Address | undefined) {
+  const client = useClient(chainId);
+  return useQuery({
+    queryKey: [chainId, 'native-balance', account],
+    enabled: client !== undefined && account !== undefined && !isSnapshotChain(chainId),
+    refetchInterval: refreshMs(chainId),
+    queryFn: () => client!.getBalance({ address: account! }),
   });
 }
 

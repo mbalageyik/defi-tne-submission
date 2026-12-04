@@ -5,13 +5,14 @@
  * reported, settled), each linked to its transaction where the network has an explorer, then where the
  * money went. Built from ALL of the series' trades, never the newest page of them.
  */
+import { SeriesLabel } from '../atlas/SeriesLabel.js';
 import { useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { Hex } from 'viem';
 import { explorerUrl } from '@tne/sdk';
 import { useChainNow } from '../../lib/clock.js';
 import { shortDemoName } from '../../lib/demoAccounts.js';
-import { clockText, countText, durationText, lotsText, moneyText, noun, plural, timeCell, windowText } from '../../lib/format.js';
+import { clockText, countText, durationText, lotsText, moneyText, noun, plural, timeCell } from '../../lib/format.js';
 import { nameOf } from '../../lib/market.js';
 import { buyerLines, deliveredText, storyFlow, storyHeadline, storyTotals, type SeriesStory as Story } from '../../lib/overview.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
@@ -19,11 +20,9 @@ import { useMarket, useNames } from '../../lib/queries.js';
 import { cx, INSET } from '../atlas/classes.js';
 import { Figure } from '../atlas/Figure.js';
 import { LinkArrow } from '../atlas/icons.js';
-import { KeyText } from '../atlas/KeyDecoder.js';
 import { SettlementFlow } from '../atlas/SettlementFlow.js';
 import { SheetHeader } from '../atlas/SheetHeader.js';
 import { TimeRail, type RailStation } from '../atlas/TimeRail.js';
-import { NBSP } from '../atlas/tokens.js';
 import { ErrorState } from '../States.js';
 import { glueLast, TAP_LINK } from './Parts.js';
 import { useStory } from './queries.js';
@@ -225,10 +224,8 @@ export function SeriesStory({ protocol }: { readonly protocol: DeployedProtocol 
           </div>
         ) : s && flow ? (
           <>
-            <p className="font-mono text-label text-fg-3">
-              <KeyText text={s.ticker} className="text-label" />
-              {`${NBSP}· `}
-              <span className="whitespace-nowrap">{windowText(s.series.start, s.series.end)}</span>
+            <p className="text-caption text-fg-3">
+              <SeriesLabel ticker={s.ticker} inline />
             </p>
             <TimeRail className="mt-6" stations={stations(s, protocol, names)} now={Number(now)} timeText={(t) => clockText(t)} variant="full" label={`Life of series #${s.id}`} />
             <Figure

@@ -167,6 +167,7 @@ describe('the static site on the Demo snapshot', { skip }, () => {
     '/markets',
     '/provide',
     '/use',
+    '/wallet',
     '/desk',
     '/index',
     '/assurance',

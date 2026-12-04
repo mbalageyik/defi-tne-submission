@@ -3,6 +3,7 @@
  * (a strip with one lead figure), the demo-activity note, then two charts that answer real questions:
  * how much traded in each of the last 24 hours of chain time, and how deep the busiest open book is.
  */
+import { SeriesLabel } from '../atlas/SeriesLabel.js';
 import { Link } from 'react-router-dom';
 import { ProviderKind, ProviderStatus } from '@tne/sdk';
 import { countText, lotsText, moneyText, plural, priceText, provenanceText, timeCell } from '../../lib/format.js';
@@ -16,7 +17,6 @@ import { DepthChart } from '../atlas/DepthChart.js';
 import { Figure } from '../atlas/Figure.js';
 import { HourBars } from '../atlas/HourBars.js';
 import { LinkArrow } from '../atlas/icons.js';
-import { KeyText } from '../atlas/KeyDecoder.js';
 import { SheetHeader } from '../atlas/SheetHeader.js';
 import { StatStrip } from '../atlas/StatStrip.js';
 import { Stat } from '../Stat.js';
@@ -202,7 +202,7 @@ function BusiestBook({ chainId, busiest, marketError }: { readonly chainId: numb
       caption={
         b ? (
           <>
-            Resting lots of <KeyText text={b.row.ticker} /> by price in $/M dTok: bids left of the mid, asks right of it, each step one price level; the open series with the most resting lots.
+            Resting lots of <SeriesLabel ticker={b.row.ticker} inline /> by price in $/M dTok: bids left of the mid, asks right of it, each step one price level; the open series with the most resting lots.
           </>
         ) : (
           'Resting lots by price of the open series with the most resting lots.'

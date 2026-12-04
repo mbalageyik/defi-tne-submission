@@ -7,19 +7,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { createPublicClient, createWalletClient, getAddress, http, type Address, type Hex } from 'viem';
-import {
-  DEV_ACCOUNTS,
-  Side,
-  Source,
-  capacityExchangeAbi,
-  capacityTokenAbi,
-  commitmentDeskAbi,
-  contractAddress,
-  devAccount,
-  parseDeployment,
-  seriesTicker,
-  type Deployment,
-} from '@tne/sdk';
+import { capacityExchangeAbi, capacityTokenAbi, commitmentDeskAbi, contractAddress, type Deployment, DEV_ACCOUNTS, devAccount, parseDeployment, seriesName, seriesTicker, Side, Source } from '@tne/sdk';
 
 /** The part of stack.json the journeys read. */
 interface StackFile {
@@ -116,6 +104,8 @@ export async function advance(seconds: number): Promise<void> {
 export interface SeriesView {
   readonly id: bigint;
   readonly ticker: string;
+  /** The plain name the app shows (and names the series' links by): `@tne/sdk` seriesName(...).full. */
+  readonly name: string;
   readonly start: bigint;
   readonly end: bigint;
   readonly window: number;
@@ -136,7 +126,7 @@ export async function allSeries(): Promise<SeriesView[]> {
       const s = await c.readContract({ address: token, abi: capacityTokenAbi, functionName: 'getSeries', args: [id] });
       const terms = { grade: Number(s.grade), region: Number(s.region), dataClass: Number(s.dataClass), window: Number(s.window), start: BigInt(s.start) };
       const ticker = seriesTicker(terms as Parameters<typeof seriesTicker>[0]);
-      return { id, ticker, start: BigInt(s.start), end: BigInt(s.end), window: terms.window, grade: terms.grade, region: terms.region, dataClass: terms.dataClass, label: ticker.split('.').slice(0, 4).join('.') };
+      return { id, ticker, name: seriesName({ ...terms, end: BigInt(s.end) }).full, start: BigInt(s.start), end: BigInt(s.end), window: terms.window, grade: terms.grade, region: terms.region, dataClass: terms.dataClass, label: ticker.split('.').slice(0, 4).join('.') };
     }),
   );
 }

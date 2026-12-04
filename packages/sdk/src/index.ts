@@ -18,5 +18,6 @@ export * from './nodeProtocol.js';
 export * from './providerMetadata.js';
 export * from './readiness.js';
 export * from './roles.js';
+export * from './seriesName.js';
 export * from './sse.js';
 export * from './tx.js';

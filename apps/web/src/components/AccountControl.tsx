@@ -7,6 +7,7 @@
  * the arrow keys, Home and End.
  */
 import { useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
 import { FUJI_CHAIN_ID, isLocalChain, shortAddress } from '@tne/sdk';
 import { networkInfo } from '../lib/chains.js';
@@ -122,6 +123,10 @@ export function AccountControl({ onOpen }: AccountControlProps = {}) {
                   </span>
                 ) : null}
               </div>
+              <Link to="/wallet" role="menuitem" tabIndex={-1} className={MENU_ITEM} onClick={close}>
+                <span>Your assets</span>
+                <MenuMeta>Wallet</MenuMeta>
+              </Link>
               <div className="flex flex-wrap gap-2 px-2.5 py-1.5" role="presentation">
                 {wrongChain ? (
                   <button type="button" role="menuitem" tabIndex={-1} className={buttonClass('ink', 'sm')} onClick={() => void switchWallet()}>
