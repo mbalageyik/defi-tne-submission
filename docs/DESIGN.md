@@ -879,6 +879,20 @@ PageHeader: kicker "Markets", h1 "Series", lede, Glossary (dgt, lot, price, prim
    because the name's sub line and the group rows say them. On phones each row is a block: the series full
    width, then the figures two by two, then Trade.
 
+**What a series delivers.** Every series shows its performance where people choose it (rules in
+`lib/performance.ts`, parts in `components/markets/Performance.tsx`):
+- **Markets** has a Performance column (from 1024 px) with two meters. Speed is the grade's floor ("min 60
+  tok/s"), or, while the series delivers and the gateway answers, the median of its sellers' last probes
+  ("84 tok/s measured", live colour); it is on a log scale from 20 to 500 tok/s. Quality is the grade's
+  capability floor ("quality 42+"), against 60. The tooltip gives the full guarantee.
+- **The series page** has the panel "What you get" under the terminal. It lists the grade's guarantees:
+  speed, first token, quality, tool calls, context and availability, from @tne/sdk GRADE_SPECS, the
+  rulebook sellers are qualified and settled against. The gateway's measurement sits beside speed and
+  availability while the series delivers, labelled "measured now".
+
+A floor is a guarantee, and a shortfall is paid back with an imbalance payment. A measurement is the latest
+probes, never a promise.
+
 **Series logos** (`components/atlas/SeriesMark.tsx`). Like a pair's coin mark, a series' logo is a disc in
 its grade's ink (`grade-1` darkest to `grade-4`) with the grade's sky glyph in white: Nova a four-point star,
 Pulsar a core with rings, Comet a head with its tail, Spark a burst. A small tab carries the window's letter.

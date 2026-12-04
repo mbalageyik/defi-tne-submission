@@ -23,6 +23,9 @@ import { provenanceText } from '../lib/format.js';
 import type { SeriesRow } from '../lib/market.js';
 import { useProtocol } from '../lib/protocol.js';
 import { useMarket, useTokenSymbol } from '../lib/queries.js';
+import { useGatewayProviders } from '../lib/gatewayQueries.js';
+import { measuredBySeries } from '../lib/performance.js';
+import { useGatewayStatus } from '../lib/services.js';
 import { isSnapshotChain } from '../lib/snapshot.js';
 import { isOpenPhase } from '../lib/seriesState.js';
 
@@ -73,6 +76,10 @@ export function filterRows(
 function SeriesTimetable() {
   const protocol = useDeployed();
   const market = useMarket(protocol);
+  // the gateway's probes of the series in delivery (local stack, or a build with a gateway URL)
+  const gateway = useGatewayStatus(protocol.chainId);
+  const gatewayView = useGatewayProviders(protocol.chainId, gateway.state === 'up');
+  const measured = useMemo(() => (gatewayView.data ? measuredBySeries(gatewayView.data) : undefined), [gatewayView.data]);
   const symbol = useTokenSymbol(protocol);
   const clock = useChainNow(protocol.chainId, 5_000);
   // the Index page's Trade opens Markets on one key: /markets?key=DGT.G1.USE.D2
@@ -137,7 +144,7 @@ function SeriesTimetable() {
         onHeight={onFilterHeight}
       />
       <div className="mt-2 min-w-0">
-        <Timetable groups={groups} symbol={symbol} recorded={isSnapshotChain(protocol.chainId)} state={state} />
+        <Timetable groups={groups} symbol={symbol} recorded={isSnapshotChain(protocol.chainId)} state={state} measured={measured} />
       </div>
       {/* where the figures come from, under the table they describe (the head stays short on phones) */}
       {m ? (

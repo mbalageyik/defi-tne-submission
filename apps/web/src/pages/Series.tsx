@@ -11,10 +11,10 @@
  * rail and the chart after the depth. The ticket column has no scroller of its own (the wheel always
  * scrolls the page): a ticket taller than the window moves with the page until its far edge shows.
  */
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useAccount } from 'wagmi';
-import { Side } from '@tne/sdk';
+import { seriesName, Side } from '@tne/sdk';
 import { ActivityNote } from '../components/ActivityNote.js';
 import { LinkArrow } from '../components/atlas/icons.js';
 import { SheetHeader } from '../components/atlas/SheetHeader.js';
@@ -26,6 +26,10 @@ import { OrderBook } from '../components/series/OrderBook.js';
 import { PriceChart } from '../components/series/PriceChart.js';
 import { Scenarios } from '../components/series/Scenarios.js';
 import { SeriesBar } from '../components/series/SeriesBar.js';
+import { PerformancePanel } from '../components/markets/Performance.js';
+import { useGatewayProviders } from '../lib/gatewayQueries.js';
+import { measuredBySeries } from '../lib/performance.js';
+import { useGatewayStatus } from '../lib/services.js';
 import { SeriesCrumbs, SeriesRail, SeriesTitle } from '../components/series/SeriesHeader.js';
 import { Settlement } from '../components/series/Settlement.js';
 import { Ticket, type TicketMode } from '../components/series/Ticket.js';
@@ -127,6 +131,9 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
   const names = useNames(protocol);
   const symbol = useTokenSymbol(protocol);
   const clock = useChainNow(protocol.chainId, 5_000);
+  const gateway = useGatewayStatus(protocol.chainId);
+  const gatewayView = useGatewayProviders(protocol.chainId, gateway.state === 'up');
+  const measured = useMemo(() => measuredBySeries(gatewayView.data), [gatewayView.data]);
   const [search] = useSearchParams();
   const [mode, setMode] = useState<TicketMode>(() => initialTicketMode(search.get('side')));
   const [selectedId, setSelectedId] = useState<bigint | undefined>(undefined);
@@ -229,6 +236,14 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
           </div>
         </div>
       </div>
+
+      {/* what the series delivers: its grade's guarantees, and the gateway's probes while it delivers */}
+      <PerformancePanel
+        grade={d.series.grade}
+        gradeName={seriesName(d.series).grade}
+        measured={measured.get(String(d.id))}
+        delivering={d.phase === 'delivering'}
+      />
 
       <section aria-labelledby="trades-head" className="min-w-0">
         <h2 id="trades-head" className="type-display text-h3 text-fg">

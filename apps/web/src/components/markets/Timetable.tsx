@@ -19,6 +19,8 @@ import { lotsText, moneyText, priceText } from '../../lib/format.js';
 import type { SeriesRow } from '../../lib/market.js';
 import { isOpenPhase, PHASE_INFO } from '../../lib/seriesState.js';
 import type { TimetableGroup } from './timetableModel.js';
+import type { Measured } from '../../lib/performance.js';
+import { PerfCell } from './Performance.js';
 
 interface Col {
   readonly key: string;
@@ -35,7 +37,7 @@ interface Col {
 
 const num = (v: bigint | null | undefined): number | null => (v === null || v === undefined ? null : Number(v));
 
-function columns(symbol: string, recorded: boolean): Col[] {
+function columns(symbol: string, recorded: boolean, measured: ReadonlyMap<string, Measured> | undefined): Col[] {
   return [
     {
       key: 'ticker',
@@ -43,6 +45,14 @@ function columns(symbol: string, recorded: boolean): Col[] {
       label: 'Series',
       // the plain name with its window under it; the contract code is in the tooltip (SeriesLabel)
       render: (r) => <SeriesLabel ticker={r.ticker} seriesId={r.id} mark />,
+    },
+    // what the series delivers: the grade's guaranteed speed (or the gateway's measured one) and quality, from 1024 px
+    {
+      key: 'perf',
+      header: 'Performance',
+      label: 'Performance',
+      show: 'hidden lg:table-cell',
+      render: (r) => <PerfCell grade={r.series.grade} measured={measured?.get(String(r.id))} />,
     },
     {
       key: 'last',
@@ -146,10 +156,12 @@ export interface TimetableProps {
   readonly recorded?: boolean | undefined;
   /** Rendered in the body instead of the groups: the loading line, an error, an empty state. */
   readonly state?: ReactNode | undefined;
+  /** The gateway's measurements per series id (series in delivery), when the gateway answers. */
+  readonly measured?: ReadonlyMap<string, Measured> | undefined;
 }
 
-export function Timetable({ groups, symbol, recorded = false, state }: TimetableProps) {
-  const cols = columns(symbol, recorded);
+export function Timetable({ groups, symbol, recorded = false, state, measured }: TimetableProps) {
+  const cols = columns(symbol, recorded, measured);
   return (
     <table aria-label="Series" className="w-full min-w-0 border-collapse text-ui text-fg">
       <thead className="max-md:hidden">
