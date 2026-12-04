@@ -65,7 +65,7 @@ export function SeriesFigures({ detail, symbol, className }: { readonly detail: 
         value={d.tradeCount > 0 ? countText(d.volumeLots) : null}
         unit={d.volumeLots === 1n ? 'lot' : 'lots'}
         missing="no trade yet"
-        note={d.tradeCount > 0 ? `${moneyText(d.volumeNotional)} ${symbol} ·${NBSP}${countText(d.tradeCount)}${NBSP}${d.tradeCount === 1 ? 'trade' : 'trades'}` : undefined}
+        note={d.tradeCount > 0 ? `${moneyText(d.volumeNotional)} ${symbol}${NBSP}· ${countText(d.tradeCount)}${NBSP}${d.tradeCount === 1 ? 'trade' : 'trades'}` : undefined}
       />
       <Stat size="m" className={FIGURE_CELL} label="Open interest" value={countText(outstanding)} unit={outstanding === 1n ? 'lot' : 'lots'} note={`${moneyText(d.book.escrow)} ${symbol} escrowed`} />
     </div>

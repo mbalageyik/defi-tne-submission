@@ -9,6 +9,7 @@ import { countText, moneyText, priceText, provenanceText, timeCell } from '../..
 import { nameOf, type SeriesDetail, type TradeRow } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { ExternalMark } from '../atlas/icons.js';
+import { captionText } from './caption.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Account } from '../Value.js';
 
@@ -60,13 +61,13 @@ export function Trades({ protocol, detail, names, account }: TradesProps) {
       rows={detail.trades}
       rowKey={(t) => `${t.transactionHash}:${t.logIndex}`}
       empty={<span className="text-caption text-fg-3">No trades in this series yet. The first primary fill prints here and feeds the index.</span>}
-      caption={provenanceText({
+      caption={captionText(provenanceText({
         chainId: protocol.chainId,
         block: detail.head.number,
         at: detail.now,
         n: [detail.tradeCount, detail.tradeCount === 1 ? 'trade' : 'trades'],
         extra: [...(shown < detail.tradeCount ? [`latest ${shown} shown`] : []), 'prices $/M dTok', `notional ${protocol.network.tokenSymbol}`],
-      })}
+      }))}
     />
   );
 }

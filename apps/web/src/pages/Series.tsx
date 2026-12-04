@@ -28,6 +28,7 @@ import { SeriesFigures } from '../components/series/SeriesFigures.js';
 import { Settlement } from '../components/series/Settlement.js';
 import { Ticket, type TicketMode } from '../components/series/Ticket.js';
 import { Trades } from '../components/series/Trades.js';
+import { captionText } from '../components/series/caption.js';
 import { Empty, ErrorState, Loading } from '../components/States.js';
 import type { BookOrder } from '../lib/book.js';
 import { useChainNow } from '../lib/clock.js';
@@ -121,6 +122,8 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
 
   const d = query.data;
   const now = clock > d.now ? clock : d.now;
+  // the Demo snapshot is a recording: nothing on it is live (DESIGN §2.2.1)
+  const recorded = isSnapshotChain(protocol.chainId);
   const trading = d.phase === 'trading' || d.phase === 'delivering';
   const take = (o: BookOrder) => {
     setMode(o.side === Side.Ask ? 'buy' : 'sell');
@@ -129,51 +132,54 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-14 md:gap-18 lg:gap-24">
-      <div className="grid min-w-0 grid-cols-1 lg:grid-cols-12 lg:gap-x-6">
-        <header className={`${LEFT} lg:row-start-1`}>
-          <SeriesCrumbs seriesId={seriesId} />
-          <SeriesHeading detail={d} countdown={countdownText(d, now)} recorded={isSnapshotChain(protocol.chainId)} />
-          {d.paused ? (
-            <div role="status" className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm bg-caution-wash px-4 py-3 text-ui text-fg">
-              <StatusDot tone="caution" label={<span className="font-semibold">Paused</span>} />
-              <span>Trading is paused by governance: no new orders or fills. Cancels, settlement and redemption still work.</span>
+      <div className="min-w-0">
+        <div className="grid min-w-0 grid-cols-1 lg:grid-cols-12 lg:gap-x-6">
+          <header className={`${LEFT} lg:row-start-1`}>
+            <SeriesCrumbs seriesId={seriesId} />
+            <SeriesHeading detail={d} countdown={countdownText(d, now)} recorded={recorded} />
+            {d.paused ? (
+              <div role="status" className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm bg-caution-wash px-4 py-3 text-ui text-fg">
+                <StatusDot tone="caution" label={<span className="font-semibold">Paused</span>} />
+                <span>Trading is paused by governance: no new orders or fills. Cancels, settlement and redemption still work.</span>
+              </div>
+            ) : null}
+          </header>
+
+          <div className="mt-6 min-w-0 max-md:order-1 lg:col-span-5 lg:col-start-8 lg:row-span-12 lg:row-start-1 lg:mt-0 lg:self-stretch xl:col-span-4 xl:col-start-9">
+            <div className="lg:sticky lg:top-[calc(var(--a-header)+16px)]">
+              <Ticket protocol={protocol} detail={d} names={names} symbol={symbol} mode={mode} onMode={setMode} selectedId={selectedId} onSelect={setSelectedId} />
             </div>
-          ) : null}
-        </header>
+          </div>
 
-        <div className="mt-6 min-w-0 max-md:order-1 lg:col-span-5 lg:col-start-8 lg:row-span-12 lg:row-start-1 lg:mt-0 lg:self-stretch xl:col-span-4 xl:col-start-9">
-          <div className="lg:sticky lg:top-[calc(var(--a-header)+16px)]">
-            <Ticket protocol={protocol} detail={d} names={names} symbol={symbol} mode={mode} onMode={setMode} selectedId={selectedId} onSelect={setSelectedId} />
+          <SeriesRail detail={d} now={now} recorded={recorded} className={`${LEFT} mt-5 max-md:order-4`} />
+
+          <div className={`${LEFT} mt-6 max-md:order-2`}>
+            <SeriesFigures detail={d} symbol={symbol} />
+            <div className="mt-3">
+              <ActivityNote chainId={protocol.chainId} />
+            </div>
+          </div>
+
+          <PriceChart protocol={protocol} detail={d} now={now} className={`${LEFT} mt-8 max-md:order-6`} />
+
+          <div className={`${LEFT} mt-6 grid items-start gap-6 max-md:order-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]`}>
+            <OrderBook
+              protocol={protocol}
+              book={d.orders}
+              names={names}
+              account={address}
+              takeable={trading && !d.paused}
+              primaryOpen={d.phase === 'trading'}
+              selectedId={selectedId}
+              onTake={take}
+              fillOf={(o) => askFill(d, o)}
+            />
+            <DepthPanel book={d.orders} seriesId={d.id} />
           </div>
         </div>
 
-        <SeriesRail detail={d} now={now} className={`${LEFT} mt-5 max-md:order-4`} />
-
-        <div className={`${LEFT} mt-6 max-md:order-2`}>
-          <SeriesFigures detail={d} symbol={symbol} />
-          <div className="mt-3">
-            <ActivityNote chainId={protocol.chainId} />
-          </div>
-        </div>
-
-        <PriceChart protocol={protocol} detail={d} now={now} className={`${LEFT} mt-8 max-md:order-6`} />
-
-        <div className={`${LEFT} mt-6 grid items-start gap-6 max-md:order-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]`}>
-          <OrderBook
-            protocol={protocol}
-            book={d.orders}
-            names={names}
-            account={address}
-            takeable={trading && !d.paused}
-            primaryOpen={d.phase === 'trading'}
-            selectedId={selectedId}
-            onTake={take}
-            fillOf={(o) => askFill(d, o)}
-          />
-          <DepthPanel book={d.orders} seriesId={d.id} />
-        </div>
-
-        <section aria-labelledby="trades-head" className={`${LEFT} mt-10 max-md:order-7`}>
+        {/* the trades run the full width (eight columns of figures and names), after the book they came from */}
+        <section aria-labelledby="trades-head" className="mt-10 min-w-0">
           <h2 id="trades-head" className="type-display text-h3 text-fg">
             Recent trades
           </h2>
@@ -190,7 +196,7 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
           id="settlement-head"
           title="Settlement"
           dek="Permissionless: anyone may settle a seller once the window has ended and its delivery report is in, or the report grace is over."
-          aside={provenanceText({ chainId: protocol.chainId, block: d.head.number, at: d.now })}
+          aside={captionText(provenanceText({ chainId: protocol.chainId, block: d.head.number, at: d.now }))}
         />
         <div className="mt-8">
           <Settlement protocol={protocol} detail={d} names={names} account={address} />

@@ -14,6 +14,7 @@ import { CandleChart } from '../atlas/CandleChart.js';
 import { cx, NIGHT_PANEL } from '../atlas/classes.js';
 import { Provenance } from '../atlas/Figure.js';
 import { ErrorState, Loading } from '../States.js';
+import { captionText } from './caption.js';
 
 const HEIGHT = 300;
 
@@ -93,12 +94,14 @@ export function PriceChart({ protocol, detail, now, className }: PriceChartProps
       </p>
       {prints.data ? (
         <Provenance className="mt-3">
-          {provenanceText({
-            chainId: protocol.chainId,
-            block: prints.data.head.number,
-            n: [shownPrints, shownPrints === 1 ? 'print' : 'prints'],
-            extra: [`${countText(candles.length)} ${candles.length === 1 ? 'hour' : 'hours'}`, 'prices $/M dTok'],
-          })}
+          {captionText(
+            provenanceText({
+              chainId: protocol.chainId,
+              block: prints.data.head.number,
+              n: [shownPrints, shownPrints === 1 ? 'print' : 'prints'],
+              extra: [`${countText(candles.length)} ${candles.length === 1 ? 'hour' : 'hours'}`, 'prices $/M dTok'],
+            }),
+          )}
         </Provenance>
       ) : null}
     </section>

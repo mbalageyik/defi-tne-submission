@@ -7,9 +7,11 @@ import { useMemo, useState } from 'react';
 import { keyLabel } from '@tne/sdk';
 import { ActivityNote } from '../components/ActivityNote.js';
 import { buttonClass } from '../components/atlas/classes.js';
+import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { FilterBar, type WindowFilter } from '../components/markets/FilterBar.js';
 import { Timetable } from '../components/markets/Timetable.js';
-import { timetableGroups } from '../components/markets/timetable.js';
+import { captionText } from '../components/series/caption.js';
+import { timetableGroups, timetableHead } from '../components/markets/timetable.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { Empty, ErrorState, Loading } from '../components/States.js';
@@ -63,6 +65,7 @@ function SeriesTimetable() {
   const m = market.data;
   const now = m && m.now > clock ? m.now : clock;
   const groups = useMemo(() => (rows ? timetableGroups(rows, now) : []), [rows, now]);
+  const head = useMemo(() => timetableHead(market.isError ? undefined : all, now), [market.isError, all, now]);
   const filtered = all !== undefined && rows !== undefined && rows.length === 0 && all.length > 0;
 
   let state;
@@ -90,7 +93,16 @@ function SeriesTimetable() {
   }
 
   return (
-    <section aria-label="Series" className="min-w-0">
+    <section aria-labelledby="timetable-head" className="min-w-0">
+      <SheetHeader
+        sheet={1}
+        label="Timetable"
+        id="timetable-head"
+        title={head.title}
+        dek={head.dek}
+        aside={m ? captionText(provenanceText({ chainId: protocol.chainId, block: m.head.number, at: m.now })) : undefined}
+        className="mb-6"
+      />
       <FilterBar
         keys={keys}
         keyValue={key}
@@ -108,14 +120,8 @@ function SeriesTimetable() {
         <Timetable groups={groups} symbol={symbol} recorded={isSnapshotChain(protocol.chainId)} state={state} />
       </div>
       {m ? (
-        <p className="mt-4 text-caption text-fg-3">
-          {provenanceText({
-            chainId: protocol.chainId,
-            block: m.head.number,
-            at: m.now,
-            n: [m.rows.length, 'series'],
-            extra: ['prices $/M dTok', 'best bid and ask resting, last print transacted'],
-          })}
+        <p className="mt-4 max-w-none text-caption text-fg-3">
+          {captionText(`n = ${m.rows.length} series · prices $/M dTok · best bid and ask resting, last print transacted · volume in lots and ${symbol}`)}
         </p>
       ) : null}
     </section>

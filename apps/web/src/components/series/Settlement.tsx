@@ -16,11 +16,13 @@ import { useGatewayStatus } from '../../lib/services.js';
 import { graceEndsAt, settleAvailability } from '../../lib/seriesState.js';
 import { provenanceText } from '../../lib/format.js';
 import { cx } from '../atlas/classes.js';
+import { StatStrip } from '../atlas/StatStrip.js';
 import { StatusDot } from '../atlas/StatusDot.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Stat } from '../Stat.js';
 import { TxButton } from '../TxButton.js';
 import { Account, Missing } from '../Value.js';
+import { captionText } from './caption.js';
 
 export interface SettlementProps {
   readonly protocol: DeployedProtocol;
@@ -82,8 +84,8 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
           return <span title={`evidence ${s.report.evidenceHash}`}>signed{at ? ` ${shortTime(at, series.end)}` : ''}</span>;
         }
         if (s.settled) return <span className="text-fg-2">none · settled as full delivery</span>;
-        if (now < series.end) return <span className="text-fg-3">after {shortTime(series.end, series.end)}</span>;
-        if (now < graceEnd) return <span className="text-caution">grace to {shortTime(graceEnd, series.end)}</span>;
+        if (now < series.end) return <span className="text-fg-3">after <span className="whitespace-nowrap">{shortTime(series.end, series.end)}</span></span>;
+        if (now < graceEnd) return <span className="text-caution">grace to <span className="whitespace-nowrap">{shortTime(graceEnd, series.end)}</span></span>;
         return <span className="text-fg-2">none · grace over</span>;
       },
     },
@@ -132,7 +134,13 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
         if (!a.can) {
           return (
             <span className="text-caution" title={a.reason}>
-              {a.until !== undefined ? `waiting · ${shortTime(a.until, series.end)}` : a.reason}
+              {a.until !== undefined ? (
+                <>
+                  waiting · <span className="whitespace-nowrap">{shortTime(a.until, series.end)}</span>
+                </>
+              ) : (
+                a.reason
+              )}
             </span>
           );
         }
@@ -160,13 +168,14 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
   const provisional = gateway.data?.observed ? gateway.data.sellers.filter((s) => s.provisional) : [];
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <div role="group" aria-label="Settlement figures" className={cx(FIGURE_GRID, 'xl:grid-cols-5')}>
-        <Stat size="m" className={FIGURE_CELL} label="Primary lots" value={countText(book.primaryLots)} />
-        <Stat size="m" className={FIGURE_CELL} label="Sellers settled" value={`${book.settledSellers} of ${book.sellerCount}`} />
-        <Stat size="m" className={FIGURE_CELL} label={`Escrow · ${symbol}`} value={moneyText(book.escrow)} />
-        <Stat size="m" className={FIGURE_CELL} label={`Buyer pool · ${symbol}`} value={moneyText(book.buyerPool)} note="refunds, slashed collateral and cover for holders" />
-        <Stat size="m" className={FIGURE_CELL} label="Redeemed" value={lotsText(book.redeemedLots)} note={book.redeemedLots > 0n ? moneyText(book.redeemedAmount) : undefined} />
-      </div>
+      {/* the escrow leads: what the buyers paid in and the contract holds until every seller is settled */}
+      <StatStrip lead label="Settlement figures">
+        <Stat size="l" label={`Escrow · ${symbol}`} value={moneyText(book.escrow)} note={book.finalized ? 'every seller settled' : 'held until each seller is settled'} />
+        <Stat size="m" label="Primary lots" value={countText(book.primaryLots)} />
+        <Stat size="m" label="Sellers settled" value={`${book.settledSellers} of ${book.sellerCount}`} />
+        <Stat size="m" label={`Buyer pool · ${symbol}`} value={moneyText(book.buyerPool)} note="refunds, slashed collateral and cover for holders" />
+        <Stat size="m" label="Redeemed" value={lotsText(book.redeemedLots)} note={book.redeemedLots > 0n ? moneyText(book.redeemedAmount) : undefined} />
+      </StatStrip>
       <DataTable
         label="Sellers"
         mobile="stack2"
@@ -180,13 +189,15 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
               : 'No primary fills yet. Each seller appears here once one of its asks, or a bid it sold into, is filled.'}
           </span>
         }
-        caption={provenanceText({
-          chainId: protocol.chainId,
-          block: detail.head.number,
-          at: detail.now,
-          n: [detail.sellers.length, detail.sellers.length === 1 ? 'seller' : 'sellers'],
-          extra: [`amounts ${symbol}`, `report grace ${countText(params.reportGrace / 60n)} min after the window ends`],
-        })}
+        caption={captionText(
+          provenanceText({
+            chainId: protocol.chainId,
+            block: detail.head.number,
+            at: detail.now,
+            n: [detail.sellers.length, detail.sellers.length === 1 ? 'seller' : 'sellers'],
+            extra: [`amounts ${symbol}`, `report grace ${countText(params.reportGrace / 60n)} min after the window ends`],
+          }),
+        )}
       />
       {provisional.length > 0 ? (
         <p className="text-caption text-fg-2">

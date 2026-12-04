@@ -1,8 +1,9 @@
 /**
  * The series as a timetable (docs/DESIGN.md §4.2): one table, its rows grouped under group rows by
  * delivery start ("Delivering now", "Starts 14:00 UTC · in 55 min", "Settling", "Finalized"), 40 px rows.
- * Columns: ticker (a link, wrapping only at its dots), window, start, end (from 1280 px), best bid and
- * best ask in their side colours, the last print in ink with its change, volume, state. Below 768 px
+ * Columns: ticker (a link, wrapping only at its dots), window (from 1024 px), start, end (from 1280 px),
+ * best bid and best ask in their side colours, the last print in ink with its change, volume (lots and
+ * the token amount), state. Below 768 px
  * each row is a block: the ticker with its state, then start, bid, ask, last and volume two by two,
  * each cell labelled from its column (one DOM, restyled by CSS).
  */
@@ -43,11 +44,12 @@ function columns(symbol: string, recorded: boolean): Col[] {
       label: 'Series',
       render: (r) => (
         <Link to={`/series/${r.id}`} className="text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
-          <KeyText text={r.ticker} />
+          <KeyText text={r.ticker} dots="muted" />
         </Link>
       ),
     },
-    { key: 'window', header: 'Window', label: 'Window', show: 'max-md:hidden', render: (r) => <span className="whitespace-nowrap text-fg-2">{windowLengthText(r.series.window)}</span> },
+    // the window from 1024 px (the ticker's letter and the group row say it below that)
+    { key: 'window', header: 'Window', label: 'Window', show: 'hidden lg:table-cell', render: (r) => <span className="whitespace-nowrap text-fg-2">{windowLengthText(r.series.window)}</span> },
     { key: 'start', header: 'Start (UTC)', label: 'Start (UTC)', align: 'right', render: (r) => <span className="whitespace-nowrap">{timeCell(r.series.start)}</span> },
     { key: 'end', header: 'End (UTC)', label: 'End (UTC)', align: 'right', show: 'hidden xl:table-cell', render: (r) => <span className="whitespace-nowrap">{timeCell(r.series.end)}</span> },
     {
@@ -81,7 +83,7 @@ function columns(symbol: string, recorded: boolean): Col[] {
     },
     {
       key: 'volume',
-      header: `Volume · lots, ${symbol}`,
+      header: 'Volume',
       label: 'Volume',
       align: 'right',
       render: (r) =>

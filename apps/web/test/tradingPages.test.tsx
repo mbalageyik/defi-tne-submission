@@ -1,13 +1,17 @@
 /**
  * Pure helpers of the Markets and Series pages: the timetable's groups (delivering now, then by delivery
- * start with a countdown in chain time, then settling, finalized, closed), the series' phases as rail
- * stations, the spread as a share of the mid, a delivery shortfall in words, and the phase dots.
+ * start with a countdown in chain time, then settling, finalized, closed) and its sheet head, the series'
+ * phases as rail stations, the ticket's window text, the spread as a share of the mid, a delivery
+ * shortfall in words, the phase dots, and the rail's "now" drawn in ink on a recording.
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { DEFAULT_EXCHANGE_PARAMS, seriesTicker } from '@tne/sdk';
-import { startText, timetableGroups } from '../src/components/markets/timetable.js';
+import { TimeRail } from '../src/components/atlas/TimeRail.js';
+import { startText, timetableGroups, timetableHead } from '../src/components/markets/timetable.js';
 import { seriesStations } from '../src/components/series/SeriesHeader.js';
+import { windowShort } from '../src/components/series/Ticket.js';
 import { spreadShare } from '../src/components/series/SeriesFigures.js';
 import { shortText } from '../src/components/series/Settlement.js';
 import { spreadText } from '../src/components/series/OrderBook.js';
@@ -48,6 +52,21 @@ describe('the Markets timetable', () => {
     assert.equal(startText(START, START - HOUR), '11:00 UTC');
     assert.equal(startText(START + 24n * HOUR, START), '5 Dec 11:00 UTC');
   });
+
+  it('heads the sheet with what is open now and when the next delivery starts, over every listed series', () => {
+    const now = START - 55n * 60n;
+    assert.deepEqual(timetableHead(undefined, now).title, 'Series by delivery start');
+    assert.equal(timetableHead([], now).title, 'Nothing listed yet');
+    const open = timetableHead([row(1n, 'trading', 0n), row(2n, 'trading', 1n), row(3n, 'finalized', -3n)], now);
+    assert.equal(open.title, '2 series open');
+    assert.match(open.dek, /^The next delivery starts at 11:00 UTC, in 55 min\. Grouped by delivery start/);
+    // open as the Open filter counts it: settling series too
+    const delivering = timetableHead([row(4n, 'delivering', -1n), row(5n, 'trading', 1n), row(8n, 'awaiting-reports', -2n)], START + 600n);
+    assert.equal(delivering.title, '3 series open');
+    assert.match(delivering.dek, /^1 is delivering now and 1 settling\. The next delivery starts at 12:00 UTC, in 50 min\./);
+    const none = timetableHead([row(6n, 'finalized', -3n), row(7n, 'closed', -2n)], now);
+    assert.deepEqual([none.title, none.dek.startsWith('2 listed, every one finalized or closed.')], ['No series open', true]);
+  });
 });
 
 describe('the series page', () => {
@@ -69,6 +88,28 @@ describe('the series page', () => {
     assert.deepEqual([st[1]!.at, st[1]!.until, st[2]!.at, st[3]!.at], [Number(START), Number(END), Number(END), Number(END) + 3_600]);
     const settled = seriesStations({ ...detail, book: { ...BOOK, finalized: true } }, Number(END) + 600);
     assert.deepEqual([settled[3]!.label, settled[3]!.when, settled[3]!.at <= Number(END) + 600], ['Settled', 'finalized', true]);
+  });
+
+  it('dates the stations of a series that delivers on another day, and ends a day window on the next day', () => {
+    const day = { ...SERIES, window: 1, start: START + 13n * HOUR, end: START + 37n * HOUR }; // 5 Dec 00:00 to 6 Dec 00:00
+    const st = seriesStations({ series: day, params: DEFAULT_EXCHANGE_PARAMS, book: BOOK }, Number(START));
+    assert.deepEqual(
+      st.map((s) => s.when),
+      ['until 5 Dec 00:00', '5 Dec 00:00–6 Dec 00:00', 'by 6 Dec 01:00', 'from 6 Dec 01:00'],
+    );
+    assert.equal(windowShort(day.start, day.end), '5 Dec 00:00 – 6 Dec 00:00 UTC', 'a day window never reads 00:00–00:00');
+    assert.equal(windowShort(START, END), '4 Dec 11:00–12:00 UTC');
+    assert.equal(windowShort(START + 12n * HOUR, START + 13n * HOUR), '4 Dec 23:00 – 5 Dec 00:00 UTC');
+  });
+
+  it('draws "now" on the rail in the live colour, and in ink on a recording', () => {
+    const stations = seriesStations(detail, Number(START) - 1_800);
+    const live = renderToStaticMarkup(<TimeRail stations={stations} now={Number(START) - 1_800} timeText={String} variant="vertical" label="Phases" />);
+    const recorded = renderToStaticMarkup(<TimeRail stations={stations} now={Number(START) - 1_800} timeText={String} variant="vertical" label="Phases" recorded />);
+    assert.match(live, /bg-live-mark/);
+    assert.match(live, /text-live/);
+    assert.doesNotMatch(recorded, /live-mark|text-live/);
+    assert.match(recorded, /text-caption font-semibold text-fg/);
   });
 
   it('gives the spread as a share of the mid, and the book spread in words', () => {

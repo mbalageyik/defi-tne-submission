@@ -179,11 +179,16 @@ export function CandleChart({
   return (
     <div className={cx('min-w-0', className)}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p id={readoutId} aria-live={focused ? 'polite' : undefined} className="min-w-0 grow basis-72 font-mono text-label text-fg-2">
+        <p id={readoutId} aria-live={focused ? 'polite' : undefined} className="min-w-0 max-w-none grow basis-72 font-mono text-label text-fg-2">
           {shown ? (
             <>
-              <span className="whitespace-nowrap text-fg">{timeText(shown.t)}</span>{' '}
-              {inProgress ? <span className="whitespace-nowrap text-fg">(hour in progress)</span> : null}
+              <span className="whitespace-nowrap text-fg">{timeText(shown.t)}</span>
+              {inProgress ? (
+                <>
+                  {' '}
+                  <span className="whitespace-nowrap text-fg">(hour in progress)</span>
+                </>
+              ) : null}
               {'\u00a0\u00b7 '}
               {[`O ${valueText(shown.o)}`, `H ${valueText(shown.h)}`, `L ${valueText(shown.l)}`, `C ${valueText(shown.c)}`, ...(shown.v !== undefined ? [volumeText(shown.v)] : [])].map((part, i, all) => (
                 <Fragment key={i}>

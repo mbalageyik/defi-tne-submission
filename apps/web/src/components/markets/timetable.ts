@@ -29,6 +29,34 @@ export function startText(start: bigint, now: bigint): string {
 
 const RANK: Readonly<Record<GroupKind, number>> = { delivering: 0, starts: 1, settling: 2, finalized: 3, closed: 4 };
 
+/** The timetable sheet's title and dek: what is open now, in numbers, and when the next delivery starts. */
+export interface TimetableHead {
+  readonly title: string;
+  readonly dek: string;
+}
+
+const GROUPING = 'Grouped by delivery start, soonest first, then the series settling and the finalized ones.';
+
+/** The sheet's head for the listed series (all of them, whatever the filters), `now` being chain time. */
+export function timetableHead(rows: readonly SeriesRow[] | undefined, now: bigint): TimetableHead {
+  if (rows === undefined) return { title: 'Series by delivery start', dek: GROUPING };
+  if (rows.length === 0) return { title: 'Nothing listed yet', dek: GROUPING };
+  // open as the filter means it (isOpenPhase): not finalized and not closed
+  const open = rows.filter((r) => r.phase !== 'finalized' && r.phase !== 'closed').length;
+  if (open === 0) return { title: 'No series open', dek: `${rows.length} listed, every one finalized or closed. ${GROUPING}` };
+  const delivering = rows.filter((r) => r.phase === 'delivering').length;
+  const settling = rows.filter((r) => r.phase === 'awaiting-reports' || r.phase === 'settling').length;
+  const upcoming = rows.filter((r) => r.phase === 'trading' && r.series.start > now);
+  const next = upcoming.reduce<bigint | undefined>((m, r) => (m === undefined || r.series.start < m ? r.series.start : m), undefined);
+  const active = [...(delivering > 0 ? [`${delivering} ${delivering === 1 ? 'is' : 'are'} delivering now`] : []), ...(settling > 0 ? [`${settling} settling`] : [])];
+  const parts = [
+    ...(active.length > 0 ? [`${active.join(' and ')}.`] : []),
+    ...(next !== undefined ? [`The next delivery starts at ${startText(next, now)}, ${relativeText(next, now)}.`] : []),
+    GROUPING,
+  ];
+  return { title: `${open} series open`, dek: parts.join(' ') };
+}
+
 /** Groups the rows for the timetable, `now` being chain time. */
 export function timetableGroups(rows: readonly SeriesRow[], now: bigint): TimetableGroup[] {
   const groups = new Map<string, { kind: GroupKind; start: bigint; rows: SeriesRow[] }>();

@@ -38,6 +38,11 @@ export interface TimeRailProps {
   readonly label: string;
   /** The now plate's text; default "Now · " + timeText(now). */
   readonly nowText?: string | undefined;
+  /**
+   * The Demo snapshot or a stale head (docs/DESIGN.md §2.2.1): nothing is live, so "now" is drawn in
+   * ink (the recorded time), not in the live colour. Default false.
+   */
+  readonly recorded?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
@@ -188,7 +193,7 @@ function whenText(s: RailStation, timeText: (t: number) => string): string {
   return s.until !== undefined ? `${timeText(s.at)}–${timeText(s.until)}` : timeText(s.at);
 }
 
-export function TimeRail({ stations, now, timeText, variant = 'full', label, nowText, className }: TimeRailProps) {
+export function TimeRail({ stations, now, timeText, variant = 'full', label, nowText, recorded = false, className }: TimeRailProps) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const fonts = useFontsReady();
   const plateText = nowText ?? `Now · ${timeText(now)}`;
@@ -234,8 +239,8 @@ export function TimeRail({ stations, now, timeText, variant = 'full', label, now
                 </li>
                 {nowAfter || lastNow ? (
                   <li aria-hidden="true" className={cx('relative pb-6 pl-8', nowAfter && 'before:absolute before:top-0 before:h-2 before:left-[6px] before:w-[3px] before:bg-fg after:absolute after:top-4 after:bottom-0 after:left-[6.5px] after:border-l-2 after:border-dashed after:border-edge')}>
-                    <span className="absolute top-1.5 left-[3px] inline-block size-[9px] rounded-full bg-live-mark" />
-                    <p className="text-caption font-semibold text-live">{plateText}</p>
+                    <span className={cx('absolute top-1.5 left-[3px] inline-block size-[9px] rounded-full', recorded ? 'bg-fg' : 'bg-live-mark')} />
+                    <p className={cx('text-caption font-semibold', recorded ? 'text-fg' : 'text-live')}>{plateText}</p>
                   </li>
                 ) : null}
               </Fragment>
@@ -285,7 +290,7 @@ export function TimeRail({ stations, now, timeText, variant = 'full', label, now
                 </g>
               );
             })}
-            <NowMark x={drawn.geo.nowX} lineY={L} top={L - (v === 'full' ? 34 : 28)} labels={drawn.above} spot={drawn.spot} text={plateText} rowY={{ above: L - (v === 'full' ? 22 : 16), below: L + (v === 'full' ? 28 : 22), top: 14 }} />
+            <NowMark x={drawn.geo.nowX} lineY={L} top={L - (v === 'full' ? 34 : 28)} labels={drawn.above} spot={drawn.spot} text={plateText} rowY={{ above: L - (v === 'full' ? 22 : 16), below: L + (v === 'full' ? 28 : 22), top: 14 }} recorded={recorded} />
           </svg>
         ) : null}
       </div>
@@ -340,6 +345,7 @@ function NowMark({
   spot,
   text,
   rowY,
+  recorded,
 }: {
   x: number;
   lineY: number;
@@ -348,6 +354,7 @@ function NowMark({
   spot: PlateSpot;
   text: string;
   rowY: { above: number; below: number; top: number };
+  recorded: boolean;
 }) {
   // the now line stops short of a phase label it would cross
   const crosses = labels.some((l) => x > l.x0 - 3 && x < l.x1 + 3);
@@ -355,9 +362,9 @@ function NowMark({
   const baseline = spot.row === 'above' ? rowY.above : spot.row === 'below' ? rowY.below : rowY.top;
   return (
     <g>
-      <line x1={x} x2={x} y1={y0} y2={lineY + 10} stroke="var(--a-live-mark)" strokeWidth={1.5} />
-      <circle cx={x} cy={lineY} r={4.5} fill="var(--a-live-mark)" />
-      <text x={spot.x + 4} y={baseline} className="font-sans" fontSize={12} fontWeight={600} fill="var(--a-live)">
+      <line x1={x} x2={x} y1={y0} y2={lineY + 10} stroke={recorded ? 'var(--a-fg)' : 'var(--a-live-mark)'} strokeWidth={1.5} />
+      <circle cx={x} cy={lineY} r={4.5} fill={recorded ? 'var(--a-fg)' : 'var(--a-live-mark)'} />
+      <text x={spot.x + 4} y={baseline} className="font-sans" fontSize={12} fontWeight={600} fill={recorded ? 'var(--a-fg)' : 'var(--a-live)'}>
         {text}
       </text>
     </g>

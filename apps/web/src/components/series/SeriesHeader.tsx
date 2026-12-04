@@ -67,7 +67,11 @@ function railTime(t: number, ref: number): string {
   return Math.floor(t / DAY) === Math.floor(ref / DAY) ? clockText(BigInt(t)).replace(/ UTC$/, '') : timeCell(BigInt(t));
 }
 
-/** The phases of a series as rail stations, at their chain times. */
+/**
+ * The phases of a series as rail stations, at their chain times. A time on the day of `now` reads
+ * "14:00", any other "6 Dec 00:00", so a series that delivers tomorrow never reads as today; the end of
+ * the window is dated against its start ("6 Dec 00:00–7 Dec 00:00").
+ */
 export function seriesStations(detail: Pick<SeriesDetail, 'series' | 'params' | 'book'>, now: number): RailStation[] {
   const start = Number(detail.series.start);
   const end = Number(detail.series.end);
@@ -75,17 +79,28 @@ export function seriesStations(detail: Pick<SeriesDetail, 'series' | 'params' | 
   const finalized = detail.book.finalized;
   return [
     // listing time is not on chain in the series' terms: the station sits an hour before now or the start, and says until when it runs
-    { key: 'trading', label: 'Trading', at: Math.min(now, start) - 3_600, when: `until ${railTime(start, start)}` },
-    { key: 'delivery', label: 'Delivery', at: start, until: end, when: `${railTime(start, start)}–${railTime(end, start)}` },
-    { key: 'reports', label: 'Reports', at: end, until: grace, when: `by ${railTime(grace, start)}` },
+    { key: 'trading', label: 'Trading', at: Math.min(now, start) - 3_600, when: `until ${railTime(start, now)}` },
+    { key: 'delivery', label: 'Delivery', at: start, until: end, when: `${railTime(start, now)}–${railTime(end, start)}` },
+    { key: 'reports', label: 'Reports', at: end, until: grace, when: `by ${railTime(grace, now)}` },
     finalized
       ? { key: 'settled', label: 'Settled', at: Math.min(grace, now), when: 'finalized' }
-      : { key: 'settlement', label: 'Settlement', at: grace, when: `from ${railTime(grace, start)}` },
+      : { key: 'settlement', label: 'Settlement', at: grace, when: `from ${railTime(grace, now)}` },
   ];
 }
 
 /** The rail, the terms line and (phones) the decoded key as a list. */
-export function SeriesRail({ detail, now, className }: { readonly detail: SeriesDetail; readonly now: bigint; readonly className?: string | undefined }) {
+export function SeriesRail({
+  detail,
+  now,
+  recorded = false,
+  className,
+}: {
+  readonly detail: SeriesDetail;
+  readonly now: bigint;
+  /** The Demo snapshot: "now" is the recorded time, drawn in ink. */
+  readonly recorded?: boolean | undefined;
+  readonly className?: string | undefined;
+}) {
   const wide = useMinWidth('sm');
   const { series } = detail;
   const nowN = Number(now);
@@ -95,9 +110,10 @@ export function SeriesRail({ detail, now, className }: { readonly detail: Series
       <TimeRail
         stations={seriesStations(detail, nowN)}
         now={nowN}
-        timeText={(t) => railTime(t, Number(series.start))}
+        timeText={(t) => railTime(t, nowN)}
         nowText={`Now · ${clockText(now)}`}
         variant={wide ? 'compact' : 'vertical'}
+        recorded={recorded}
         label={`Phases of series #${detail.id}`}
       />
       <p className="mt-2 text-caption text-fg-3">

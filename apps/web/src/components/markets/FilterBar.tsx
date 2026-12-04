@@ -22,7 +22,7 @@ export interface FilterBarProps {
 
 export function FilterBar({ keys, keyValue, onKey, window, onWindow, openOnly, onOpenOnly, count }: FilterBarProps) {
   return (
-    <div className="flex min-w-0 flex-wrap items-end gap-x-6 gap-y-3 border-b border-rule bg-paper py-3 lg:sticky lg:top-(--a-header) lg:z-10">
+    <div className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-3 border-b border-rule bg-paper py-3 lg:sticky lg:top-(--a-header) lg:z-10">
       <div className="min-w-0">
         <label htmlFor="markets-key" className={FIELD_LABEL}>
           Key
@@ -64,7 +64,7 @@ export function FilterBar({ keys, keyValue, onKey, window, onWindow, openOnly, o
           </button>
         </div>
       </div>
-      {count ? <p className="min-w-0 pb-2 text-caption text-fg-3 sm:ml-auto">{count}</p> : null}
+      {count ? <p className="min-w-0 self-end pb-2 text-caption text-fg-3 sm:ml-auto">{count}</p> : null}
     </div>
   );
 }

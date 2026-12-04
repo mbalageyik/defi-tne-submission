@@ -59,9 +59,12 @@ export interface TicketProps {
 const orderLabel = (o: BookOrder, kind: string, maker: string): string =>
   `#${o.id} · ${priceText(o.price)} · ${lotsText(o.remaining)}${kind === 'Ask' && o.source === Source.Resale ? ' · resale' : ''} · ${maker}`;
 
-/** "5 Dec 14:00–15:00 UTC" within a day, "6 Dec 00:00 – 7 Dec 00:00 UTC" across days. */
-function windowShort(start: bigint, end: bigint): string {
-  const sameDay = start / 86_400n === (end - 1n) / 86_400n;
+/**
+ * "5 Dec 14:00–15:00 UTC" when the window ends on the day it starts, else both ends dated: "6 Dec 00:00 –
+ * 7 Dec 00:00 UTC" (a day window), "5 Dec 23:00 – 6 Dec 00:00 UTC" (the last hour of a day).
+ */
+export function windowShort(start: bigint, end: bigint): string {
+  const sameDay = start / 86_400n === end / 86_400n;
   return sameDay ? `${timeCell(start)}–${clockText(end)}` : `${timeCell(start)} – ${timeCell(end)} UTC`;
 }
 
