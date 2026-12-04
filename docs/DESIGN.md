@@ -788,8 +788,10 @@ are live, §2.2.1).
 
 - Text column: kicker (type-label "Exchange of AI · a market for AI compute on Avalanche"), the headline in
   `text-hero` (two lines at 1440: "Compute from anywhere. Priced in one place."), the lede (three lines; it
-  names the three hubs, US East, EU West and Türkiye, so "anywhere" does not overclaim), the CTAs — "Buy
-  compute" (primary, `/markets`), "Sell capacity" (secondary, `/provide`: data centers sell too), "Read the
+  names the three hubs, US East, EU West and Türkiye, so "anywhere" does not overclaim), the ways in as a pair
+  of tiles (group "Ways in"; revision): "Buy compute" (primary, `/markets`, the lowest official value under
+  it, "from $0.615 /M dTok") and "Sell capacity" (outlined, `/provide`: data centers sell too, "GPU or data
+  center" under it), each with an arrow, then "Read the
   index" (LinkArrow, `/index`) — the network note (the current sentence: local devnet / Demo snapshot / test
   network) and, right after it, the Glossary (dgt, dtok, lot, imbalance) as one closed `<details>` line
   "Terms on this page" whose content stays in the DOM (the hint test reads "DGT" right after the note).
@@ -804,7 +806,7 @@ are live, §2.2.1).
   flow, a flow of an earlier period) and the scale bar.
 - Tablet and laptop below 1280: the headline block on paper first; the map below it, full width, 440 px
   (480 from 1024), with labels and flows ending at its bottom edge; the board below the map.
-- Phone (below 768): headline (44 px), lede, CTAs full width (52 px), the network note and the glossary
+- Phone (below 768): headline (44 px), lede, the two tiles side by side, the network note and the glossary
   line; then **two inset maps**, US East and EU West (Türkiye when it has providers), each with its own
   numbered markers on plates, no name labels, no flows; under them the numbered list (symbol, name, city,
   grade, StatusDot "delivering now" / "idle" / "at risk"); then the board (`compact`).
