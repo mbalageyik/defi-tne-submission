@@ -25,7 +25,7 @@ import { SheetHeader } from '../atlas/SheetHeader.js';
 import { TimeRail, type RailStation } from '../atlas/TimeRail.js';
 import { NBSP } from '../atlas/tokens.js';
 import { ErrorState } from '../States.js';
-import { TAP_LINK } from './Parts.js';
+import { glueLast, TAP_LINK } from './Parts.js';
 import { useStory } from './queries.js';
 
 const usd = (v: number): string => moneyText(BigInt(Math.round(v * 1e6)));
@@ -86,7 +86,16 @@ function stations(story: Story, protocol: DeployedProtocol, names: ReadonlyMap<s
       when: timeCell(story.listed.at),
       detail: (
         <Detail tx={<TxLink protocol={protocol} hash={story.listed.tx} />}>
-          <p>Listed on chain, {story.series.start > story.listed.at ? `${durationText(story.series.start - story.listed.at - ((story.series.start - story.listed.at) % 60n))} before delivery` : 'at the start of delivery'}.</p>
+          <p>
+            {story.series.start > story.listed.at ? (
+              <>
+                Listed on chain, <span className="whitespace-nowrap">{durationText(story.series.start - story.listed.at - ((story.series.start - story.listed.at) % 60n))}</span>{' '}
+                {glueLast('before delivery.')}
+              </>
+            ) : (
+              glueLast('Listed on chain, at the start of delivery.')
+            )}
+          </p>
         </Detail>
       ),
     });
@@ -102,14 +111,12 @@ function stations(story: Story, protocol: DeployedProtocol, names: ReadonlyMap<s
           <ul>
             {buyers.slice(0, 3).map((b) => (
               <li key={b.buyer}>
-                {lotsText(b.lots)} to {b.name} at {b.price}
+                {lotsText(b.lots)} to {b.name} <span className="whitespace-nowrap">at {b.price}</span>
               </li>
             ))}
-            {buyers.length > 3 ? <li>and {plural(buyers.length - 3, 'more buyer')}</li> : null}
+            {buyers.length > 3 ? <li>{glueLast(`and ${plural(buyers.length - 3, 'more buyer')}`)}</li> : null}
           </ul>
-          <p className="mt-1 text-fg-3">
-            {lotsText(totals.lots)}, {moneyText(totals.escrow)} into escrow
-          </p>
+          <p className="mt-1 text-fg-3">{glueLast(`${lotsText(totals.lots)}, ${moneyText(totals.escrow)} into escrow`)}</p>
         </Detail>
       ),
     });
@@ -122,8 +129,8 @@ function stations(story: Story, protocol: DeployedProtocol, names: ReadonlyMap<s
     when: spanCell(story.series.start, story.series.end),
     detail: (
       <Detail>
-        <p>{deliveredText(story)}</p>
-        <p className="mt-1 text-fg-3">metered by the gateway</p>
+        <p>{glueLast(deliveredText(story))}</p>
+        <p className="mt-1 text-fg-3">{glueLast('metered by the gateway')}</p>
       </Detail>
     ),
   });
@@ -137,7 +144,7 @@ function stations(story: Story, protocol: DeployedProtocol, names: ReadonlyMap<s
       detail: (
         <Detail tx={<TxLink protocol={protocol} hash={lastReport.tx} />}>
           <p>
-            {countText(story.reports.length)} delivery {noun(story.reports.length, 'report')} signed by the attestors ({plural(signers, 'signature')} each)
+            {countText(story.reports.length)} delivery {noun(story.reports.length, 'report')} signed by the attestors <span className="whitespace-nowrap">({plural(signers, 'signature')} each)</span>
           </p>
         </Detail>
       ),
@@ -151,10 +158,8 @@ function stations(story: Story, protocol: DeployedProtocol, names: ReadonlyMap<s
       when: timeCell(settledAt),
       detail: (
         <Detail tx={story.finalized ? <TxLink protocol={protocol} hash={story.finalized.tx} /> : undefined}>
-          <p>
-            {moneyText(totals.paidToSellers)} to sellers, {moneyText(totals.backToBuyers)} back to buyers
-          </p>
-          {totals.covered > 0n ? <p className="mt-1 text-caution">{moneyText(totals.covered)} of it from the Assurance Fund</p> : null}
+          <p>{glueLast(`${moneyText(totals.paidToSellers)} to sellers, ${moneyText(totals.backToBuyers)} back to buyers`)}</p>
+          {totals.covered > 0n ? <p className="mt-1 text-caution">{glueLast(`${moneyText(totals.covered)} of it from the Assurance Fund`)}</p> : null}
         </Detail>
       ),
     });

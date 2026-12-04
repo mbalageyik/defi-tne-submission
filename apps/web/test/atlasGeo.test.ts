@@ -23,11 +23,13 @@ import {
   placementsClear,
   placeText,
   polylineHitsRect,
+  polylineNearPoint,
   project,
   rectsOverlap,
   routeFlow,
   segmentHitsRect,
   spreadSymbols,
+  trimLine,
   unproject,
   type LabelItem,
   type Rect,
@@ -275,6 +277,48 @@ describe('flows', () => {
     const r = routeFlow([100, 100], [300, 100], 'l', { plates: [box] });
     assert.equal(r.clear, true);
     assert.equal(polylineHitsRect(r.points.slice(1, -1), box, 1), false);
+  });
+
+  it('count a straight first leg through a plate against the route (it is never clear), and find the way round it', () => {
+    // a 'down' route from (100, 60) to a junction straight below it: its straight leg down the meridian
+    // runs through the plate under the symbol
+    const plate = { x: 70, y: 180, w: 90, h: 20 };
+    for (const to of [
+      [110, 440],
+      [160, 440],
+      [220, 440],
+    ] as [number, number][]) {
+      const r = routeFlow([100, 60], to, 'down', { plates: [plate] }, 40);
+      assert.equal(polylineHitsRect(trimLine(r.points, 9, 4), plate), !r.clear, `to ${to}: clear says what the route does`);
+      assert.equal(polylineHitsRect(r.points, plate), false, `to ${to}: the route goes round the plate`);
+    }
+    // with no way round (a wall of plates across the map), the route crosses one and says so
+    const wall = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({ x: -200 + i * 80, y: 180, w: 80, h: 20 }));
+    const blocked = routeFlow([100, 60], [110, 440], 'down', { plates: wall }, 40);
+    assert.equal(blocked.clear, false);
+    // and sideways (the desktop's ports): a straight leg along the parallel through a plate is no shortcut
+    const side = routeFlow([100, 100], [420, 100], 'l', { plates: [{ x: 180, y: 92, w: 60, h: 16 }] });
+    assert.equal(polylineHitsRect(side.points, { x: 180, y: 92, w: 60, h: 16 }), false);
+  });
+
+  it('cut a line along its length, keeping a straight first leg', () => {
+    const line: [number, number][] = [
+      [0, 0],
+      [0, 100],
+      [50, 100],
+    ];
+    assert.deepEqual(trimLine(line, 9, 4), [
+      [0, 9],
+      [0, 100],
+      [46, 100],
+    ]);
+    assert.deepEqual(trimLine(line, 120), [
+      [20, 100],
+      [50, 100],
+    ]);
+    assert.deepEqual(trimLine(line, 100, 60), []);
+    assert.equal(polylineNearPoint(line, [5, 50], 6), true);
+    assert.equal(polylineNearPoint(line, [7, 50], 6), false);
   });
 
   it('end every desktop flow at its board row, US East from the left', () => {

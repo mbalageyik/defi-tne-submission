@@ -8,6 +8,7 @@ import { ProviderKind, ProviderStatus } from '@tne/sdk';
 import { countText, lotsText, moneyText, plural, priceText, provenanceText, timeCell } from '../../lib/format.js';
 import { depthLevels, priceNumber } from '../../lib/overview.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { isSnapshotChain } from '../../lib/snapshot.js';
 import { useFund, useMarket, useProviders, useTokenSymbol } from '../../lib/queries.js';
 import { ActivityNote } from '../ActivityNote.js';
 import { cx, INSET } from '../atlas/classes.js';
@@ -20,11 +21,30 @@ import { SheetHeader } from '../atlas/SheetHeader.js';
 import { StatStrip } from '../atlas/StatStrip.js';
 import { Stat } from '../Stat.js';
 import { ErrorState } from '../States.js';
-import { Parts, TAP_LINK } from './Parts.js';
+import { glueAll, glueLast, Parts, TAP_LINK } from './Parts.js';
 import { useBusiestBook, useHourly } from './queries.js';
 
 /** Dollars (a chart value) back to the money format of the page. */
 const usd = (v: number): string => moneyText(BigInt(Math.round(v * 1e6)));
+
+/**
+ * A note of two phrases that each stay whole (docs/DESIGN.md §6.5): "$27.89 tUSDC" then "in escrow", the
+ * second moving to the next line as a whole when the cell is narrow, so no word sits alone. A phrase wider
+ * than the cell still wraps inside rather than leave the cell (its last two words kept together).
+ */
+function Glued({ head, tail }: { readonly head: string; readonly tail: string }) {
+  return (
+    <>
+      <span className="inline-block max-w-full">{glueLast(head)}</span> <span className="inline-block max-w-full">{glueLast(tail)}</span>
+    </>
+  );
+}
+
+/**
+ * A compact cell's figure steps down from fig-m to fig-s where the cell is narrower than 8.5 rem (phones
+ * under 390 px, laptops just over 1024): a six-figure fund then still fits its cell, never past the rule.
+ */
+const FIT = '@container [&_.type-figure]:@max-[8.5rem]:text-fig-s';
 
 /** A chart's frame while its data is read: the frame keeps its height, one caption says what is happening. */
 function Reading({ chainId, height }: { readonly chainId: number; readonly height: number }) {
@@ -37,6 +57,8 @@ function Reading({ chainId, height }: { readonly chainId: number; readonly heigh
 
 export function MarketSheet({ protocol }: { readonly protocol: DeployedProtocol }) {
   const chainId = protocol.chainId;
+  // the Demo snapshot is a recording: nothing on it is in progress or live
+  const recorded = isSnapshotChain(chainId);
   const market = useMarket(protocol);
   const providers = useProviders(protocol);
   const fund = useFund(protocol);
@@ -65,32 +87,46 @@ export function MarketSheet({ protocol }: { readonly protocol: DeployedProtocol 
         ) : (
           <StatStrip lead label="Market figures">
             <Stat
+              size="xl"
               label="Notional traded"
               value={m ? (m.totals.trades > 0 ? moneyText(m.totals.notionalTraded) : null) : null}
               unit={symbol}
-              note={m && m.totals.trades > 0 ? `${plural(m.totals.trades, 'trade')} · ${lotsText(m.totals.volumeLots)}` : undefined}
+              note={m && m.totals.trades > 0 ? <Parts text={`${plural(m.totals.trades, 'trade')} · ${lotsText(m.totals.volumeLots)}`} /> : undefined}
               missing={m ? 'no trades yet' : 'reading the chain'}
             />
             <Stat
+              size="m"
+              className={FIT}
               label="Open interest"
               value={m ? countText(m.totals.openInterestLots) : null}
               unit={m ? (m.totals.openInterestLots === 1n ? 'lot' : 'lots') : undefined}
-              note={m ? `${moneyText(m.totals.escrow)} ${symbol} in escrow` : undefined}
+              note={m ? <Glued head={`${moneyText(m.totals.escrow)} ${symbol}`} tail="in escrow" /> : undefined}
               missing="reading the chain"
             />
-            <Stat label="Series listed" value={m ? countText(m.totals.series) : null} note={m ? `${countText(m.totals.open)} open` : undefined} missing="reading the chain" />
             <Stat
+              size="m"
+              className={FIT}
+              label="Series listed"
+              value={m ? countText(m.totals.series) : null}
+              note={m ? glueAll(`${countText(m.totals.open)} open`) : undefined}
+              missing="reading the chain"
+            />
+            <Stat
+              size="m"
+              className={FIT}
               label="Providers"
               value={list ? countText(qualified) : null}
               unit={list ? `qualified of ${countText(list.length)}` : undefined}
-              note={list ? `${plural(dc, 'data center')} · ${countText(local)} at home` : undefined}
+              note={list ? <Parts text={`${plural(dc, 'data center')} · ${countText(local)} at home`} /> : undefined}
               missing={providers.isError ? 'the registry could not be read' : 'reading the registry'}
             />
             <Stat
+              size="m"
+              className={FIT}
               label="Assurance Fund"
               value={fund.data ? moneyText(fund.data.totalAssets) : null}
               unit={symbol}
-              note={fund.data ? `levies ${moneyText(fund.data.totalLevies)} · cover paid ${moneyText(fund.data.totalCovered)}` : undefined}
+              note={fund.data ? <Glued head={`levies ${moneyText(fund.data.totalLevies)} ·`} tail={`cover paid ${moneyText(fund.data.totalCovered)}`} /> : undefined}
               missing={fund.isError ? 'the fund could not be read' : 'reading the vault'}
             />
           </StatStrip>
@@ -102,7 +138,7 @@ export function MarketSheet({ protocol }: { readonly protocol: DeployedProtocol 
           <Figure
             label="Trades by hour"
             title="Notional traded per hour"
-            caption={`One bar is the notional of every trade, primary and resale, in one hour of chain time, in ${symbol}; the outlined bar is the hour in progress.`}
+            caption={`One bar is the notional of every trade, primary and resale, in one hour of chain time, in ${symbol}; the outlined bar is the hour ${recorded ? 'of the recording' : 'in progress'}.`}
             provenance={
               hourly.data ? <Parts text={provenanceText({ chainId, block: hourly.data.head.number, at: hourly.data.now, n: [hourly.data.trades, hourly.data.trades === 1 ? 'trade in 24 h' : 'trades in 24 h'] })} /> : undefined
             }
@@ -110,15 +146,20 @@ export function MarketSheet({ protocol }: { readonly protocol: DeployedProtocol 
             {hourly.isError ? (
               <ErrorState label="Could not read the trades" error={hourly.error} onRetry={() => void hourly.refetch()} />
             ) : hourly.data ? (
-              <HourBars
-                bars={hourly.data.buckets.map((b) => ({ t: b.t, value: b.value }))}
-                now={Number(hourly.data.now)}
-                valueText={usd}
-                unit={`${symbol} notional`}
-                timeText={(t) => `${timeCell(t)} UTC`}
-                label="Notional traded per hour"
-                height={200}
-              />
+              // its screen-reader table is laid out at its full width (a table ignores sr-only's 1 px): its paint
+              // is contained here, so a 320 px phone never scrolls sideways (reported to the HourBars steward)
+              <div className="relative min-w-0 contain-paint">
+                <HourBars
+                  bars={hourly.data.buckets.map((b) => ({ t: b.t, value: b.value }))}
+                  now={Number(hourly.data.now)}
+                  valueText={usd}
+                  unit={`${symbol} notional`}
+                  timeText={(t) => `${timeCell(t)} UTC`}
+                  label="Notional traded per hour"
+                  height={200}
+                  recorded={recorded}
+                />
+              </div>
             ) : (
               <Reading chainId={chainId} height={200} />
             )}
@@ -139,6 +180,18 @@ function BusiestBook({ chainId, busiest, marketError }: { readonly chainId: numb
     <Figure
       label="Busiest book now"
       title={b ? `Series #${b.row.id}: ${lotsText(lots)} resting` : 'The deepest open book'}
+      provenance={
+        b?.head ? (
+          <Parts
+            text={provenanceText({
+              chainId,
+              block: b.head.number,
+              at: b.head.timestamp,
+              n: [b.book.bids.length + b.book.asks.length, b.book.bids.length + b.book.asks.length === 1 ? 'resting order' : 'resting orders'],
+            })}
+          />
+        ) : undefined
+      }
       aside={
         b ? (
           <Link to={`/series/${b.row.id}`} className={cx('text-ui font-medium text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg', TAP_LINK)}>

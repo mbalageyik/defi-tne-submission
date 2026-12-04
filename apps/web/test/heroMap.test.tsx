@@ -9,9 +9,21 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { parsePlace, polylineHitsRect, project, rectsOverlap, type Rect } from '../src/lib/geo.js';
-import { graticuleXs, heroLayout, MARKER_PLATE, NEATLINE, numberPlateSize, phoneInsets, zoomText, type HeroLayout, type MapProvider } from '../src/components/atlas/heroLayout.js';
-import { Flows, ProviderMark } from '../src/components/atlas/HeroMap.js';
+import { parsePlace, polylineHitsRect, polylineNearPoint, project, rectsOverlap, trimLine, type Rect } from '../src/lib/geo.js';
+import {
+  FEEDER_CLEARANCE,
+  graticuleXs,
+  heroLayout,
+  markRadius,
+  MARKER_PLATE,
+  NEATLINE,
+  numberPlateSize,
+  phoneInsets,
+  zoomText,
+  type HeroLayout,
+  type MapProvider,
+} from '../src/components/atlas/heroLayout.js';
+import { degreeLabelAvoid, Flows, ProviderMark } from '../src/components/atlas/HeroMap.js';
 import { estimateTextWidth } from '../src/components/atlas/text.js';
 
 type Seed = { id: string; name: string; kind: 'dc' | 'local'; region: number; grade: number; hardware: string; key: string };
@@ -46,6 +58,9 @@ const LONG: readonly Seed[] = [
  */
 const RUN: readonly Seed[] = SEED.map((s) => ({ ...s, key: ({ brightwater: 'DGT.G3.EUW.D1', calder: 'DGT.G4.EUW.D0', nordlys: 'DGT.G3.EUW.D1', ostrava: 'DGT.G4.EUW.D0' } as Record<string, string>)[s.id] ?? s.key }));
 const LIVE_IN_RUN = new Set(['ashgrove', 'halden', 'brightwater', 'kestrel', 'lisbon', 'ostrava']);
+
+/** The Demo snapshot's keys: every EU West provider's flow to the G4 row, every US East one to G1. */
+const SNAP: readonly Seed[] = SEED.map((s) => ({ ...s, key: s.region === 0 ? 'DGT.G1.USE.D2' : 'DGT.G4.EUW.D0' }));
 
 const ROWS = ['DGT.G1.USE.D2', 'DGT.G2.EUW.D2', 'DGT.G3.EUW.D1', 'DGT.G4.EUW.D0', 'SLICE.PTU.AZURE-OPENAI'];
 
@@ -89,17 +104,41 @@ const desktop = (width: 1280 | 1440, set: readonly Seed[], live?: (s: Seed) => b
   return l;
 };
 
-const tablet = (width: number, set: readonly Seed[]): HeroLayout =>
-  heroLayout({ width, height: width >= 1024 ? 480 : 440, providers: mapped(set), boardRows: ROWS, text: [], legend: { x: 0, w: width, h: 10 }, legendBottom: 0, measure: estimateTextWidth }, 'tablet')!;
+const tablet = (width: number, set: readonly Seed[], measure = estimateTextWidth): HeroLayout =>
+  heroLayout({ width, height: width >= 1024 ? 480 : 440, providers: mapped(set), boardRows: ROWS, text: [], legend: { x: 0, w: width, h: 10 }, legendBottom: 0, measure }, 'tablet')!;
+
+/** Text 10% wider than the estimate (the real faces at some sizes, a font that loads late). */
+const wider: typeof estimateTextWidth = (text, style) => estimateTextWidth(text, style) * 1.1;
 
 const symbolBox = (s: { x: number; y: number; r: number }): Rect => ({ x: s.x - s.r, y: s.y - s.r, w: 2 * s.r, h: 2 * s.r });
 
-/** A flow's sampled points, less the few px at each end where it leaves its symbol and meets its port. */
-const body = (points: readonly (readonly [number, number])[]): (readonly [number, number])[] => {
-  const a = points[0]!;
-  const b = points[points.length - 1]!;
-  return points.filter((p) => Math.hypot(p[0] - a[0], p[1] - a[1]) > 10 && Math.hypot(p[0] - b[0], p[1] - b[1]) > 6);
-};
+/**
+ * A flow's sampled points, less the few px at each end where it leaves its symbol and meets its port,
+ * cut along its length: a straight first leg from the symbol is part of the flow.
+ */
+const body = (points: readonly (readonly [number, number])[]): (readonly [number, number])[] => trimLine(points, 10, 6);
+
+/**
+ * Flows that come near another provider's symbol: through it (within 6 px of its centre), or, for a
+ * feeder into a collector, within FEEDER_CLEARANCE px of its mark and ring.
+ */
+function nearSymbols(l: HeroLayout, set: readonly Seed[]): string[] {
+  const out: string[] = [];
+  const providers = mapped(set);
+  const collectors = new Set(l.flows.filter((f) => f.id.startsWith('collector-')).map((f) => `${f.points[0]![0].toFixed(1)},${f.points[0]![1].toFixed(1)}`));
+  for (const f of l.flows) {
+    const start = f.points[0]!;
+    const end = f.points[f.points.length - 1]!;
+    const feeder = !f.id.startsWith('collector-') && collectors.has(`${end[0].toFixed(1)},${end[1].toFixed(1)}`);
+    const line = trimLine(f.points, 9);
+    l.symbols.forEach((s, i) => {
+      if (Math.hypot(s.x - start[0], s.y - start[1]) < 1) return;
+      if (polylineNearPoint(line, [s.x, s.y], 6)) out.push(`flow ${f.id} through the symbol of ${s.id}`);
+      else if (feeder && polylineNearPoint(line, [s.x, s.y], markRadius(providers[i]!) + FEEDER_CLEARANCE)) out.push(`feeder ${f.id} within ${FEEDER_CLEARANCE} px of ${s.id}`);
+    });
+  }
+  return out;
+}
 
 /** Every rule of DESIGN §6.3 that a layout can break, as a list of what touches what. */
 function collisions(l: HeroLayout, text: readonly Rect[], width: number): string[] {
@@ -118,6 +157,7 @@ function collisions(l: HeroLayout, text: readonly Rect[], width: number): string
     for (const f of l.flows) if (polylineHitsRect(body(f.points), a.box)) out.push(`flow ${f.id} across ${a.id}`);
   }
   for (const f of l.flows) {
+    for (const p of fixed) if (polylineHitsRect(body(f.points), p.box)) out.push(`flow ${f.id} across ${p.id}`);
     if (text.some((t) => polylineHitsRect(f.points, t))) out.push(`flow ${f.id} enters the headline column`);
     if (l.board && polylineHitsRect(body(f.points), l.board)) out.push(`flow ${f.id} crosses the board`);
   }
@@ -137,6 +177,7 @@ describe('the hero map at 1280 and 1440', () => {
       it(`keeps every label, plate, ring and flow apart, and out of the headline column, with ${name} at ${width}`, () => {
         const l = desktop(width, set);
         assert.deepEqual(collisions(l, TEXT[width], width), []);
+        assert.deepEqual(nearSymbols(l, set), []);
         // a crowded hub is drawn enlarged: US East's providers, symbols and labels inside its frame
         assert.equal(l.insets.length, 1);
         const inset = l.insets[0]!;
@@ -162,6 +203,7 @@ describe('the hero map at 1280 and 1440', () => {
     it(`labels every provider of a seeded run at ${width}, whatever row each flow feeds`, () => {
       const l = desktop(width, RUN, (s) => LIVE_IN_RUN.has(s.id));
       assert.deepEqual(collisions(l, TEXT[width], width), []);
+      assert.deepEqual(nearSymbols(l, RUN), []);
       assert.deepEqual(l.listed, [], 'no provider is left to the numbered list');
       assert.equal(l.crossings, 0, 'leaders across flows');
       // at 1440 every label keeps its sub-line; the narrower inset at 1280 may set one name alone
@@ -199,6 +241,42 @@ describe('the hero map on a tablet', () => {
       assert.ok(l.labels.filter((x) => x.mode !== 'list').length >= 9, `${l.listed.join(', ')}`);
     });
   }
+});
+
+describe('the hero map on a tablet, every width between 768 and 1279', () => {
+  // the founder's example: "a flow line crossed Calder Cloud's sub-label". No flow may pass under a
+  // plate or through another provider's symbol, with the seed's keys, a seeded run's and the Demo
+  // snapshot's (every EU West flow into one row), whether the text measures as estimated or 10% wider
+  for (const [name, set] of [
+    ['the seed', SEED],
+    ['a seeded run', RUN],
+    ["the Demo snapshot's keys", SNAP],
+  ] as const) {
+    for (const width of [768, 834, 912, 1024, 1180]) {
+      it(`keeps every flow off the plates and the other symbols with ${name} at ${width}`, () => {
+        for (const measure of [estimateTextWidth, wider]) {
+          const l = tablet(width, set, measure);
+          assert.deepEqual(collisions(l, [], width), [], `${measure === wider ? 'wider text' : 'estimated text'}`);
+          assert.deepEqual(nearSymbols(l, set), [], `${measure === wider ? 'wider text' : 'estimated text'}`);
+          // the providers without room are numbered: at most three of the eleven
+          assert.ok(l.listed.length <= 3, `${l.listed.join(', ')}`);
+          assert.ok(l.flows.every((f) => !/NaN|Infinity/.test(f.d)));
+        }
+      });
+    }
+  }
+});
+
+describe('the degree labels of the tablet map', () => {
+  it('keep out of the inset and its column down to the bottom edge, off every plate and symbol', () => {
+    const l = tablet(768, SNAP);
+    const avoid = degreeLabelAvoid(l);
+    const inset = l.insets[0]!;
+    // a label under the frame would read as the inset's own: its column is kept clear to the bottom edge
+    assert.ok(avoid.some((r) => r.x <= inset.box.x - 16 && r.x + r.w >= inset.box.x + inset.box.w + 16 && r.y <= inset.box.y && r.y + r.h >= l.height));
+    for (const lab of l.labels) if (lab.box) assert.ok(avoid.some((r) => r === lab.box || (r.x <= lab.box!.x && r.y <= lab.box!.y && r.x + r.w >= lab.box!.x + lab.box!.w && r.y + r.h >= lab.box!.y + lab.box!.h)), lab.id);
+    for (const sy of l.symbols) assert.ok(avoid.some((r) => r.x <= sy.x - 10 && r.x + r.w >= sy.x + 10 && r.y <= sy.y - 10 && r.y + r.h >= sy.y + 10), sy.id);
+  });
 });
 
 describe('the phone map', () => {

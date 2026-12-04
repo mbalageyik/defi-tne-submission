@@ -23,6 +23,7 @@ import { buttonClass, cx } from '../atlas/classes.js';
 import { HeroMap, type HeroMapProps, type MapProvider } from '../atlas/HeroMap.js';
 import { Chevron, LinkArrow } from '../atlas/icons.js';
 import { IndexBoard } from '../atlas/IndexBoard.js';
+import { NBSP } from '../atlas/tokens.js';
 import { useReducedMotion } from '../atlas/useReducedMotion.js';
 import { ProtocolGate } from '../ProtocolGate.js';
 import { ErrorState } from '../States.js';
@@ -63,23 +64,32 @@ function Headline() {
     revealed = true;
   }, []);
   let word = 0;
+  const words = (list: readonly string[], last: boolean) =>
+    list.map((w, i) => {
+      const delay = word++ * 60;
+      return (
+        <span key={i}>
+          <span className={cx('inline-block', animate && !reduced && 'motion-safe:animate-rise')} style={animate && !reduced ? { animationDelay: `${delay}ms` } : undefined}>
+            {w}
+          </span>
+          {i < list.length - 1 || !last ? ' ' : ''}
+        </span>
+      );
+    });
   return (
     <h1 className="type-display mt-5 max-w-[14ch] text-hero text-fg md:max-w-none">
-      {HEADLINE.map((line, l) => (
-        <span key={line} className="block">
-          {line.split(' ').map((w, i, all) => {
-            const delay = word++ * 60;
-            return (
-              <span key={i}>
-                <span className={cx('inline-block', animate && !reduced && 'motion-safe:animate-rise')} style={animate && !reduced ? { animationDelay: `${delay}ms` } : undefined}>
-                  {w}
-                </span>
-                {i < all.length - 1 ? ' ' : l < HEADLINE.length - 1 ? ' ' : ''}
-              </span>
-            );
-          })}
-        </span>
-      ))}
+      {HEADLINE.map((line, l) => {
+        // the last two words of a line stay together, so a line never ends on one word alone (DESIGN §6.5);
+        // below 360 px "from anywhere." is wider than the column and the line breaks where it must
+        const all = line.split(' ');
+        return (
+          <span key={line} className="block">
+            {words(all.slice(0, -2), false)}
+            <span className="min-[22.5rem]:whitespace-nowrap">{words(all.slice(-2), true)}</span>
+            {l === HEADLINE.length - 1 ? '' : ' '}
+          </span>
+        );
+      })}
     </h1>
   );
 }
@@ -258,7 +268,7 @@ function HeroLive({ protocol }: { readonly protocol: DeployedProtocol }) {
       variant="hero"
       regionLabel="Index · official values"
       rows={rows}
-      caption="Official values · hourly"
+      caption={`Official values${NBSP}·${NBSP}hourly`}
       now={tiles.data ? clockText(now) : undefined}
       loading={!tiles.data}
       recorded={recorded}

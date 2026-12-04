@@ -274,6 +274,20 @@ export function segmentHitsRect(a: Pt, b: Pt, r: Rect, pad = 0): boolean {
   return clip(-dx, ax - x0) && clip(dx, x1 - ax) && clip(-dy, ay - y0) && clip(dy, y1 - ay) && t0 <= t1;
 }
 
+/** True when the polyline passes closer than `dist` px to the point `c` (a round mark and its clearance). */
+export function polylineNearPoint(line: readonly Pt[], c: Pt, dist: number): boolean {
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1]!;
+    const b = line[i]!;
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.min(1, Math.max(0, ((c[0] - a[0]) * dx + (c[1] - a[1]) * dy) / l2)) : 0;
+    if (Math.hypot(a[0] + t * dx - c[0], a[1] + t * dy - c[1]) < dist) return true;
+  }
+  return false;
+}
+
 /** True when a polyline touches the rectangle. */
 export function polylineHitsRect(line: readonly Pt[], r: Rect, pad = 0): boolean {
   for (let i = 1; i < line.length; i++) if (segmentHitsRect(line[i - 1]!, line[i]!, r, pad)) return true;
@@ -594,6 +608,41 @@ export interface FlowAvoid {
 
 const pathLength = (pts: readonly Pt[]): number => pts.reduce((s, p, i) => (i === 0 ? 0 : s + Math.hypot(p[0] - pts[i - 1]![0], p[1] - pts[i - 1]![1])), 0);
 
+/** The part of a flow a collision test skips: its first px (it leaves its own symbol) and its last (the junction). */
+export const FLOW_HEAD = 9;
+export const FLOW_TAIL = 4;
+
+/**
+ * A polyline cut `head` px from its start and `tail` px from its end, measured along it: the part a
+ * collision test checks (a flow leaves its own symbol and meets its port). A long first leg keeps
+ * everything past the cut, so a straight stretch from a symbol counts like any other (dropping whole
+ * points would drop that stretch). Empty when the line is not longer than the two cuts.
+ */
+export function trimLine(points: readonly Pt[], head: number, tail = 0): Pt[] {
+  const total = pathLength(points);
+  const from = head;
+  const to = total - tail;
+  if (points.length < 2 || to <= from) return [];
+  const out: Pt[] = [];
+  let acc = 0;
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i - 1]!;
+    const q = points[i]!;
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const at = (d: number): Pt => [p[0] + ((q[0] - p[0]) * (d - acc)) / l, p[1] + ((q[1] - p[1]) * (d - acc)) / l];
+    if (l > 0) {
+      if (out.length === 0 && acc + l >= from) out.push(at(from));
+      if (out.length > 0 && acc + l >= to) {
+        out.push(at(to));
+        return out;
+      }
+      if (out.length > 0) out.push([q[0], q[1]]);
+    }
+    acc += l;
+  }
+  return out;
+}
+
 const fx = (p: Pt): string => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
 
 /**
@@ -677,8 +726,10 @@ export function routeFlow(from: Pt, to: Pt, side: 'l' | 'r' | 'down', avoid: Flo
   }
   let best: { route: { d: string; points: Pt[] }; score: number } | null = null;
   for (const route of tries) {
-    const pts = route.points.filter((p) => Math.hypot(p[0] - from[0], p[1] - from[1]) > 9 && Math.hypot(p[0] - to[0], p[1] - to[1]) > 4);
-    const segs = pts.length > 1 ? pts : route.points;
+    // the route less its first 9 px (the symbol) and last 4 px (the junction), cut along its length so a
+    // straight first leg through a plate or a symbol counts against it
+    const body = trimLine(route.points, FLOW_HEAD, FLOW_TAIL);
+    const segs = body.length > 1 ? body : route.points;
     const h = hard.filter((r) => polylineHitsRect(segs, r, 6)).length;
     const pl = plates.filter((r) => polylineHitsRect(segs, r, 2)).length;
     const sy = symbols.filter((r) => polylineHitsRect(segs, r, 1)).length;

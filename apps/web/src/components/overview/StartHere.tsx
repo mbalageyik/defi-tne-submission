@@ -17,7 +17,7 @@ import { SheetHeader } from '../atlas/SheetHeader.js';
 import { CopyButton } from '../CopyButton.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Missing } from '../Value.js';
-import { TAP_LINK } from './Parts.js';
+import { glueLast, TAP_LINK } from './Parts.js';
 
 interface RoleRow {
   readonly role: string;
@@ -113,9 +113,9 @@ export function StartHere({ sheet = 3 }: { readonly sheet?: number } = {}) {
         dek={
           demo
             ? snapshot
-              ? "Demo accounts are the seed's fictional participants; the recording shows what each one held, read-only."
-              : "Demo accounts are the seed's fictional participants; the local node holds their keys, so no wallet is needed."
-            : 'Connect a browser wallet on the page of your role; every balance on this network is a test token with no value.'
+              ? glueLast("Demo accounts are the seed's fictional participants; the recording shows what each one held, read-only.")
+              : glueLast("Demo accounts are the seed's fictional participants; the local node holds their keys, so no wallet is needed.")
+            : glueLast('Connect a browser wallet on the page of your role; every balance on this network is a test token with no value.')
         }
       />
       <div className="mt-8 grid min-w-0 grid-cols-1 gap-x-10 gap-y-10 xl:grid-cols-12">
@@ -126,7 +126,7 @@ export function StartHere({ sheet = 3 }: { readonly sheet?: number } = {}) {
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div className="min-w-0">
               <h3 className="type-label text-fg">Call it like OpenAI</h3>
-              <p className="mt-1 text-caption text-fg-3">Python, the OpenAI SDK, the key in TNE_API_KEY</p>
+              <p className="mt-1 text-caption text-fg-3">{glueLast('Python, the OpenAI SDK, the key in TNE_API_KEY')}</p>
             </div>
             <CopyButton text={code} what="the Python example" />
           </div>

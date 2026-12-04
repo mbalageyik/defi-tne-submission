@@ -126,6 +126,8 @@ export async function loadHourly(client: PublicClient, protocol: DeployedProtoco
 export interface BusiestBook {
   readonly row: SeriesRow;
   readonly book: Book;
+  /** The chain head the books were read at (the figure's provenance). */
+  readonly head?: ChainHead | undefined;
 }
 
 /** Of the series that trade now, the one with the most resting lots (the sooner start on a tie); null when no book has any. */
@@ -147,8 +149,10 @@ export function pickBusiest(books: readonly BusiestBook[]): BusiestBook | null {
 /** The open series (trading or delivering) with the most resting lots, with its book. */
 export async function loadBusiestBook(client: PublicClient, protocol: DeployedProtocol, rows: readonly SeriesRow[]): Promise<BusiestBook | null> {
   const open = rows.filter((r) => r.phase === 'trading' || r.phase === 'delivering');
+  const head = await readHead(client);
   const books = await Promise.all(open.map(async (row) => ({ row, book: (await readBook(client, protocol.addresses.exchange, row.id)).book })));
-  return pickBusiest(books);
+  const busiest = pickBusiest(books);
+  return busiest ? { ...busiest, head } : null;
 }
 
 /** Resting orders as depth levels (price in $/M dTok, remaining lots). */

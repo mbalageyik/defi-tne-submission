@@ -29,6 +29,11 @@ export interface HourBarsProps {
   readonly timeText?: (t: number) => string | undefined;
   /** Accessible name ("Notional traded per hour"). */
   readonly label?: string | undefined;
+  /**
+   * A recording (the Demo snapshot): nothing is live, so the last hour is outlined in ink with no wash
+   * (docs/DESIGN.md §2.2.1), and the words say "the hour of the recording".
+   */
+  readonly recorded?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
@@ -50,7 +55,7 @@ export function peakBar(bars: readonly HourBar[]): number | null {
   return best;
 }
 
-export function HourBars({ bars, now, valueText, unit, height = 200, timeText = hourTickText, label = 'Bars by hour', className }: HourBarsProps) {
+export function HourBars({ bars, now, valueText, unit, height = 200, timeText = hourTickText, label = 'Bars by hour', recorded = false, className }: HourBarsProps) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const fonts = useFontsReady();
   const sorted = useMemo(() => [...bars].sort((a, b) => a.t - b.t), [bars]);
@@ -84,7 +89,7 @@ export function HourBars({ bars, now, valueText, unit, height = 200, timeText = 
   }, [width, height, sorted, fonts]);
 
   const total = sorted.reduce((s, b) => s + b.value, 0);
-  const summary = `${label}: ${sorted.length} ${sorted.length === 1 ? 'hour' : 'hours'}, ${valueText(total)} in all${peak !== null ? `, highest ${valueText(sorted[peak]!.value)} at ${timeText(sorted[peak]!.t)}` : ''}${live !== null ? `; the last bar is the hour in progress` : ''}.`;
+  const summary = `${label}: ${sorted.length} ${sorted.length === 1 ? 'hour' : 'hours'}, ${valueText(total)} in all${peak !== null ? `, highest ${valueText(sorted[peak]!.value)} at ${timeText(sorted[peak]!.t)}` : ''}${live !== null ? `; the last bar is the hour ${recorded ? 'of the recording' : 'in progress'}` : ''}.`;
 
   return (
     <div className={cx('min-w-0', className)}>
@@ -99,7 +104,17 @@ export function HourBars({ bars, now, valueText, unit, height = 200, timeText = 
               if (i === live) {
                 const liveTop = Math.min(top, height - PAD.bottom - 4);
                 return (
-                  <rect key={b.t} x={x + 0.75} y={liveTop + 0.75} width={Math.max(1, geo.barW - 1.5)} height={Math.max(1, height - PAD.bottom - liveTop - 0.75)} rx={2} fill="var(--a-live-wash)" stroke="var(--a-live-mark)" strokeWidth={1.5} />
+                  <rect
+                    key={b.t}
+                    x={x + 0.75}
+                    y={liveTop + 0.75}
+                    width={Math.max(1, geo.barW - 1.5)}
+                    height={Math.max(1, height - PAD.bottom - liveTop - 0.75)}
+                    rx={2}
+                    fill={recorded ? 'none' : 'var(--a-live-wash)'}
+                    stroke={recorded ? 'var(--a-fg)' : 'var(--a-live-mark)'}
+                    strokeWidth={1.5}
+                  />
                 );
               }
               return h > 0 ? <path key={b.t} d={roundedTop(x, top, geo.barW, h, Math.min(2, geo.barW / 2))} fill="var(--a-grade-2)" /> : null;
@@ -140,7 +155,7 @@ export function HourBars({ bars, now, valueText, unit, height = 200, timeText = 
             <tr key={b.t}>
               <td>
                 {timeText(b.t)}
-                {i === live ? ' (in progress)' : ''}
+                {i === live ? (recorded ? ' (the hour of the recording)' : ' (in progress)') : ''}
               </td>
               <td>{valueText(b.value)}</td>
             </tr>

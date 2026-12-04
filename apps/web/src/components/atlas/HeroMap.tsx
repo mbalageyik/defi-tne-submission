@@ -143,6 +143,9 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
         status={mode !== 'phone' && providersRead?.state === 'loading' ? readNote : null}
         note={legendNote}
         recorded={recorded}
+        // a map without a market (nothing deployed, the RPC down, no provider registered) draws no symbol;
+        // while the providers are read the entries stay, so the legend keeps its height when they arrive
+        symbols={providers.length > 0 || providersRead?.state === 'loading'}
         liveFlows={mode !== 'phone' && !recorded && fed.some(isLive)}
         stillFlows={mode !== 'phone' && fed.some((p) => recorded || !isLive(p))}
         delivering={providers.some((p) => p.delivering)}
@@ -224,6 +227,7 @@ function Legend({
   status,
   note,
   recorded,
+  symbols,
   liveFlows,
   stillFlows,
   delivering,
@@ -231,6 +235,8 @@ function Legend({
   approximate,
 }: {
   caption: ReactNode;
+  /** Providers are drawn (or about to be): the two symbols get their entries. */
+  symbols: boolean;
   /** What the provider layer is doing ("Reading chain 31337…"). */
   status?: ReactNode;
   note?: ReactNode;
@@ -250,19 +256,26 @@ function Legend({
         <span aria-hidden="true" className="absolute right-0 bottom-0 size-2 border-r border-b border-fg-3" />
         <div className="break-code">{caption}</div>
       </div>
-      <ul aria-label="Legend" className="flex min-w-0 flex-1 basis-80 flex-wrap items-center gap-x-5 gap-y-1 pb-2 text-caption text-fg-2">
-        <LegendItem mark={<Symbol kind="dc" className="text-fg" />}>Data center</LegendItem>
-        <LegendItem mark={<Symbol kind="local" className="text-fg" />}>GPU or Mac at home</LegendItem>
-        {approximate ? <LegendItem mark={<RingMark stroke="var(--color-ink-3)" dash="2 2" />}>Approximate: only the hub is known</LegendItem> : null}
-        {delivering ? (
-          <LegendItem mark={<RingMark stroke={recorded ? 'var(--color-ink)' : 'var(--color-magenta-bright)'} />}>{recorded ? 'Delivering at the recorded time' : 'Delivering now'}</LegendItem>
-        ) : null}
-        {atRisk ? <LegendItem mark={<RingMark stroke="var(--color-ochre-mark)" />}>At risk</LegendItem> : null}
-        {liveFlows ? <LegendItem mark={<FlowMark live />}>Prints flowing into the index now</LegendItem> : null}
-        {stillFlows ? <LegendItem mark={<FlowMark live={false} />}>{recorded ? 'Prints, at the recorded time' : 'Prints of earlier periods'}</LegendItem> : null}
-        {status ? <li className="text-fg-3">{status}</li> : null}
-        {note ? <li className="text-fg-3">{note}</li> : null}
-      </ul>
+      {/* a map with nothing drawn on it (no market here) has no legend, only its edition line */}
+      {symbols || approximate || delivering || atRisk || liveFlows || stillFlows || status || note ? (
+        <ul aria-label="Legend" className="flex min-w-0 flex-1 basis-80 flex-wrap items-center gap-x-5 gap-y-1 pb-2 text-caption text-fg-2">
+          {symbols ? (
+            <>
+              <LegendItem mark={<Symbol kind="dc" className="text-fg" />}>Data center</LegendItem>
+              <LegendItem mark={<Symbol kind="local" className="text-fg" />}>GPU or Mac at home</LegendItem>
+            </>
+          ) : null}
+          {approximate ? <LegendItem mark={<RingMark stroke="var(--color-ink-3)" dash="2 2" />}>Approximate: only the hub is known</LegendItem> : null}
+          {delivering ? (
+            <LegendItem mark={<RingMark stroke={recorded ? 'var(--color-ink)' : 'var(--color-magenta-bright)'} />}>{recorded ? 'Delivering at the recorded time' : 'Delivering now'}</LegendItem>
+          ) : null}
+          {atRisk ? <LegendItem mark={<RingMark stroke="var(--color-ochre-mark)" />}>At risk</LegendItem> : null}
+          {liveFlows ? <LegendItem mark={<FlowMark live />}>Prints flowing into the index now</LegendItem> : null}
+          {stillFlows ? <LegendItem mark={<FlowMark live={false} />}>{recorded ? 'Prints, at the recorded time' : 'Prints of earlier periods'}</LegendItem> : null}
+          {status ? <li className="text-fg-3">{status}</li> : null}
+          {note ? <li className="text-fg-3">{note}</li> : null}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -527,6 +540,33 @@ function DesktopLayer({ width, layout, providers, recorded }: { width: number; l
 
 // ── Tablet: the map under the headline, the board under the map ───────────────────────────────────
 
+/**
+ * Where a tablet map's degree labels may not go: the inset's column, every plate and symbol, and the
+ * flows where they run along the map's left and bottom edges (the labels' places), each point with a few
+ * px round it.
+ */
+export function degreeLabelAvoid(layout: Pick<HeroLayout, 'insets' | 'labels' | 'regions' | 'symbols' | 'flows' | 'trunks' | 'view'>): Rect[] {
+  const { width, height } = layout.view;
+  const near = (x: number, y: number): boolean => y > height - 32 || x < 64 || x > width - 64;
+  const dot = (x: number, y: number, r: number): Rect => ({ x: x - r, y: y - r, w: 2 * r, h: 2 * r });
+  return [
+    // the inset with its corner ticks, down to the bottom edge: a degree label under the frame would read
+    // as the inset's own (it has its own scale)
+    ...layout.insets.map((i) => ({ x: i.box.x - 20, y: i.box.y - 20, w: i.box.w + 40, h: height - (i.box.y - 20) })),
+    ...layout.labels.flatMap((l) => (l.box ? [l.box] : [])),
+    ...layout.regions.map((r) => r.box),
+    ...layout.symbols.map((s) => dot(s.x, s.y, 12)),
+    ...layout.flows.flatMap((f) => f.points.filter(([x, y]) => near(x, y)).map(([x, y]) => dot(x, y, 5))),
+    // a trunk runs from its junction straight down into its port on the bottom edge
+    ...layout.trunks.flatMap((t) => {
+      const m = /^M([\d.-]+) ([\d.-]+)L([\d.-]+) ([\d.-]+)$/.exec(t.d);
+      if (!m) return [];
+      const [x0, y0, x1, y1] = m.slice(1).map(Number) as [number, number, number, number];
+      return [{ x: Math.min(x0, x1) - 5, y: Math.min(y0, y1) - 5, w: Math.abs(x1 - x0) + 10, h: Math.abs(y1 - y0) + 10 }];
+    }),
+  ];
+}
+
 function TabletLayer({
   width,
   providers,
@@ -555,6 +595,7 @@ function TabletLayer({
   );
   const glows: Glow[] = useMemo(() => (layout ? layout.symbols.map((s) => ({ x: s.x, y: s.y, r: 18 })) : []), [layout]);
   const insetBoxes = useMemo(() => (layout ? layout.insets.map((i) => i.box) : []), [layout]);
+  const ticksAvoid = useMemo(() => (layout ? degreeLabelAvoid(layout) : []), [layout]);
   return (
     <div>
       <div className="relative mt-8" style={{ height }}>
@@ -562,6 +603,8 @@ function TabletLayer({
           <svg width={width} height={height} role="img" aria-label={heroSummary(providers, layout.flows.length)} className="block">
             <Graticule view={layout.view} labels={false} avoid={insetBoxes} />
             <DotLayer view={layout.view} pitch={7} glows={glows} masks={insetBoxes} />
+            {/* the degree labels on paper over the land, as on the desktop map, clear of the inset, the plates, the symbols and the flows */}
+            <Graticule view={layout.view} lines={false} avoid={ticksAvoid} />
             {layout.insets.map((inset) => (
               <InsetFrame key={inset.hub} inset={inset} glows={glows} />
             ))}
@@ -686,7 +729,8 @@ export function PhoneLayer({
   const byId = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
   return (
     <div className="px-5">
-      <figure className="mt-8">
+      {/* named by itself: its caption holds the list and the legend, too long for a name (the edition line is in the legend) */}
+      <figure className="mt-8" aria-label="Map of the providers">
         {state === 'none' ? <LandStrip width={mapW} /> : null}
         {insets.length > 0 ? (
           <div className="grid gap-3" aria-label={state === 'ready' ? `${heroSummary(providers, 0)} The numbers match the list below.` : 'Map of the hubs; the providers are being read.'} role="group">

@@ -11,7 +11,7 @@ import { Link } from 'react-router-dom';
 import { cx, NIGHT_PANEL } from './classes.js';
 import { Delta } from './Delta.js';
 import { KeyText } from './KeyDecoder.js';
-import { deltaParts } from './tokens.js';
+import { deltaParts, NBSP } from './tokens.js';
 import { Arrow } from './icons.js';
 import { RollingFigure } from './RollingFigure.js';
 import { StatusDot } from './StatusDot.js';
@@ -123,6 +123,9 @@ function CornerTicks() {
   );
 }
 
+/** " · " glued to the word before it, and to a last part of one word ("Commitment slices · Desk"): DESIGN §6.5. */
+export const glueDots = (text: string): string => text.replace(/ · (\S+)$/, `${NBSP}·${NBSP}$1`).replace(/ · /g, `${NBSP}· `);
+
 export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, footer, ports = [], variant = 'compact', loading = false, methodologyHref = '/index', recorded = false, regionLabel, className, style }: IndexBoardProps) {
   const hero = variant === 'hero';
   const wide = variant === 'wide';
@@ -178,8 +181,8 @@ export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, 
                     )}
                   </span>
                   <span className={cx('mt-1 block pl-3.5 text-caption leading-4 text-fg-3', hero && 'truncate')} title={r.note ? `${r.name} · ${r.note}` : r.name}>
-                    {r.name}
-                    {r.note && wide ? ` · ${r.note}` : ''}
+                    {/* every dot glued to the word before it (and to a last single word): no line starts with one, no word sits alone */}
+                    {glueDots(r.note && wide ? `${r.name} · ${r.note}` : r.name)}
                   </span>
                 </span>
                 {wide ? (

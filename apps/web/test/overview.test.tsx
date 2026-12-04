@@ -14,7 +14,9 @@ import { WagmiProvider } from 'wagmi';
 import { IndexFlag, indexKey, listDeployments, ProviderKind, ProviderStatus, Source, type Series } from '@tne/sdk';
 import type { Address, Hex } from 'viem';
 import { ToastProvider } from '../src/components/Toast.js';
-import { Parts, partsOf } from '../src/components/overview/Parts.js';
+import { glueAll, glueLast, Parts, partsOf } from '../src/components/overview/Parts.js';
+import { HourBars } from '../src/components/atlas/HourBars.js';
+import { glueDots } from '../src/components/atlas/IndexBoard.js';
 import { withoutCaption } from '../src/components/overview/Hero.js';
 import { PhoneLayer } from '../src/components/atlas/HeroMap.js';
 import type { MapProvider } from '../src/components/atlas/heroLayout.js';
@@ -398,6 +400,32 @@ describe('the index board', () => {
   });
 });
 
+describe('glued phrases', () => {
+  it('keep a line from ending on one word alone, and a figure with its unit', () => {
+    assert.equal(glueLast('levies $11.37 · cover paid $32.00'), 'levies $11.37 · cover paid\u00a0$32.00');
+    assert.equal(glueLast('one'), 'one');
+    assert.equal(glueAll('23 h 43 min'), '23\u00a0h\u00a043\u00a0min');
+    // a board row's name: the dot never starts a line, a last word never sits alone
+    assert.equal(glueDots('Commitment slices · Desk'), 'Commitment slices\u00a0·\u00a0Desk');
+    assert.equal(glueDots('G1 Frontier · US East'), 'G1 Frontier\u00a0· US East');
+  });
+});
+
+describe('the hour bars of a recording', () => {
+  const t0 = Date.UTC(2026, 11, 5, 0) / 1000;
+  const bars = (recorded: boolean): string =>
+    renderToStaticMarkup(<HourBars bars={[{ t: t0, value: 10 }, { t: t0 + 3600, value: 30 }]} now={t0 + 4000} valueText={(v) => `$${v.toFixed(2)}`} unit="tUSDC" label="Notional per hour" recorded={recorded} />);
+
+  it('call the last hour the hour of the recording, never in progress, and draw nothing live', () => {
+    const out = bars(true);
+    assert.match(out, /the last bar is the hour of the recording/);
+    assert.match(out, /\(the hour of the recording\)/);
+    assert.ok(!out.includes('in progress') && !out.includes('live-wash') && !out.includes('live-mark'), out.slice(0, 400));
+    // live, the same bars keep the hour in progress
+    assert.match(bars(false), /the last bar is the hour in progress/);
+  });
+});
+
 describe('provenance lines', () => {
   it('break only between their parts, never before a dot or before a last single word', () => {
     assert.deepEqual(partsOf('chain 31337 · block 1,112 · 6 Dec 2026 13:04 UTC · n = 51 series'), ['chain 31337', 'block 1,112', '6 Dec 2026 13:04 UTC', 'n = 51 series']);
@@ -469,6 +497,11 @@ describe('the providers of the hero map', () => {
     assert.ok(!text(none).includes('No providers registered yet') && !none.includes('US EAST'), none);
   });
 
+  it('name the phone map by itself, not by its caption with the list and the legend in it', () => {
+    const out = phone(undefined, [p()]);
+    assert.match(out, /<figure[^>]*aria-label="Map of the providers"/);
+  });
+
   it('say why a hero has no market: nothing deployed, the RPC down, a deployment record that does not match', () => {
     assert.equal(withoutCaption(43113, { why: 'not-deployed' }), 'Chain 43113 · no market contracts deployed on this network');
     assert.equal(withoutCaption(31337, { state: 'down', error: new Error('x') }), 'Chain 31337 · the RPC is not answering');
@@ -529,6 +562,8 @@ describe('the Overview page', () => {
     // where to start is then the first sheet, and the edition line says why nothing is read
     assert.ok(t.includes('Sheet 1 · Start here'), t);
     assert.ok(t.includes('no market contracts deployed on this network'), t);
+    // no provider is drawn, so the legend lists no symbol
+    assert.ok(!t.includes('GPU or Mac at home'), t);
     assert.ok(t.includes('Where to start, by what you do'));
     assert.ok(!t.includes('127.0.0.1'), 'the code sample never shows a local address off the local devnet');
     setSelectedChainId(31337);

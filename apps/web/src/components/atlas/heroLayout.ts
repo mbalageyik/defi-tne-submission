@@ -4,7 +4,7 @@
  * a meridian, clear of the headline column and of both hubs), every label plate (no overlap with
  * anything), the flows from the providers into the board's rows, and the phone's numbered markers.
  */
-import { fitBox, HUBS, kmToPx, mercatorY, placeLabels, placeText, polylineHitsRect, project, rectsOverlap, routeFlow, sampleCubic, segmentCrossesLine, spreadSymbols, type GeoBounds, type HubCode, type LabelItem, type LabelPlacement, type MapView, type Place, type Rect } from '../../lib/geo.js';
+import { fitBox, FLOW_HEAD, HUBS, kmToPx, mercatorY, placeLabels, placeText, polylineHitsRect, polylineNearPoint, project, rectsOverlap, routeFlow, sampleCubic, segmentCrossesLine, spreadSymbols, trimLine, type GeoBounds, type HubCode, type LabelItem, type LabelPlacement, type MapView, type Place, type Rect } from '../../lib/geo.js';
 import { boardHeight, boardRowCentre, BOARD_HERO } from './IndexBoard.js';
 import { LABEL_STYLE, NAME_STYLE, TICK_STYLE, type TextStyle } from './text.js';
 
@@ -72,6 +72,9 @@ const REGION_STYLE: TextStyle = { face: 'sans', size: 11, weight: 600, tracking:
 
 /** The symbol's clearance radius (px): rings around approximate or at-risk providers need more. */
 export const symbolRadius = (p: MapProvider): number => (p.place.approximate || p.status === 'at-risk' ? 10 : 7);
+
+/** How far a provider's drawn mark reaches from its centre (px): its ring with the ring's stroke, else the 9.5 px square or disc (ProviderMark). */
+export const markRadius = (p: MapProvider): number => (p.place.approximate ? 10 : p.status === 'at-risk' ? 9.75 : p.delivering ? 8 : 4.75);
 
 export interface HeroSymbol {
   readonly id: string;
@@ -362,6 +365,28 @@ export function placeBoard(view: MapView, symbols: readonly HeroSymbol[], provid
 /** The inset's frame: padding around the land, room for the name plate on top (px). */
 export const INSET = { padX: 10, padTop: 28, padBottom: 10, height: 232, minWidth: 300, maxWidth: 440, gap: 18 } as const;
 
+/** How far a feeder keeps from another provider's mark and its ring (px). */
+export const FEEDER_CLEARANCE = 6;
+
+/**
+ * The bows a feeder tries (px off the straight line at its first and second third): straight, evenly
+ * bowed, then lopsided; the least bowed first, so the first clear one is the one to keep.
+ */
+const FEEDER_BOWS: readonly (readonly [number, number])[] = (() => {
+  const even = [12, 24, 36, 50, 66, 84].flatMap((b): [number, number][] => [
+    [b, b],
+    [-b, -b],
+  ]);
+  const lopsided = [24, 48, 72].flatMap((b): [number, number][] => [
+    [b, 0],
+    [-b, 0],
+    [0, b],
+    [0, -b],
+  ]);
+  const all: [number, number][] = [[0, 0], ...even, ...lopsided];
+  return all.sort((p, q) => Math.abs(p[0]) + Math.abs(p[1]) - (Math.abs(q[0]) + Math.abs(q[1])));
+})();
+
 /** Room between the inset's right edge and the board, for the hub's flow that turns up into the board's left port (px). */
 const INSET_FLOW_GAP = 56;
 
@@ -598,7 +623,12 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
     const p = portOf(row, side);
     return side === 'down' ? [p[0], p[1] - 26] : [p[0] + (side === 'l' ? -30 : 34), p[1]];
   };
-  const symbolBox = (sy: HeroSymbol): Rect => ({ x: sy.x - 6, y: sy.y - 6, w: 12, h: 12 });
+  // a symbol as the flows see it: its drawn mark (with its ring) and 2 px around it
+  const markOf = new Map(providers.map((p) => [p.id, markRadius(p)] as const));
+  const symbolBox = (sy: HeroSymbol): Rect => {
+    const r = Math.max(6, (markOf.get(sy.id) ?? 4.75) + 2);
+    return { x: sy.x - r, y: sy.y - r, w: 2 * r, h: 2 * r };
+  };
   const hard = [...textObstacles, ...boardObstacle];
   // providers that feed the same row from a tight cluster meet at a collector beside the cluster, and
   // one flow carries their prints on to the board (fewer lines through the cluster's labels)
@@ -665,29 +695,30 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
       }
     } else legs.push({ id: p.id, row, from: [sy.x, sy.y], to: junctionOf(row, side), side, self: sy, feeder: false, live: isLive(p), framed });
   });
-  // a feeder runs from a symbol to its collector: straight, or bowed around the cluster's other symbols,
-  // the plates and the labels' leader lines
+  // a feeder runs from a symbol to its collector: straight, or bowed around the cluster's other symbols
+  // (kept FEEDER_CLEARANCE px from their marks, as far as the plates), the plates and the labels' leader lines
   const feeder = (leg: Leg, plates: readonly Rect[], leaders: readonly (readonly [Pt, Pt])[]): { d: string; points: Pt[]; clear: boolean } => {
-    const others = symbols.filter((o) => o !== leg.self).map(symbolBox);
+    const others = symbols.filter((o) => o !== leg.self).map((o) => ({ c: [o.x, o.y] as Pt, r: (markOf.get(o.id) ?? 4.75) + FEEDER_CLEARANCE }));
     const [x0, y0] = leg.from;
     const [x1, y1] = leg.to;
     const len = Math.hypot(x1 - x0, y1 - y0) || 1;
     const nx = -(y1 - y0) / len;
     const ny = (x1 - x0) / len;
     let best: { d: string; points: Pt[]; score: number } | null = null;
-    for (const bow of [0, 12, -12, 24, -24, 36, -36]) {
-      const c1: Pt = [x0 + (x1 - x0) / 3 + nx * bow, y0 + (y1 - y0) / 3 + ny * bow];
-      const c2: Pt = [x0 + ((x1 - x0) * 2) / 3 + nx * bow, y0 + ((y1 - y0) * 2) / 3 + ny * bow];
+    for (const [b1, b2] of FEEDER_BOWS) {
+      const c1: Pt = [x0 + (x1 - x0) / 3 + nx * b1, y0 + (y1 - y0) / 3 + ny * b1];
+      const c2: Pt = [x0 + ((x1 - x0) * 2) / 3 + nx * b2, y0 + ((y1 - y0) * 2) / 3 + ny * b2];
       const points = sampleCubic({ from: leg.from, c1, c2, to: leg.to }, 16);
-      const inner = points.filter((pt) => Math.hypot(pt[0] - x0, pt[1] - y0) > 8);
+      const inner = trimLine(points, FLOW_HEAD);
       const score =
         hard.filter((r) => polylineHitsRect(inner, r, 2)).length * 1e6 +
-        others.filter((r) => polylineHitsRect(inner, r, 1)).length * 10 +
+        others.filter((o) => polylineNearPoint(inner, o.c, o.r)).length * 100 +
         plates.filter((r) => polylineHitsRect(inner, r, 1)).length * 100 +
         leaders.filter(([a, b]) => segmentCrossesLine(a, b, inner)).length * 50 +
-        Math.abs(bow) / 100;
+        (Math.abs(b1) + Math.abs(b2)) / 200;
       const d = `M${x0.toFixed(1)} ${y0.toFixed(1)}C${c1[0].toFixed(1)} ${c1[1].toFixed(1)} ${c2[0].toFixed(1)} ${c2[1].toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`;
       if (!best || score < best.score) best = { d, points, score };
+      if (score < 1) break;
     }
     return { d: best!.d, points: best!.points, clear: best!.score < 1 };
   };
@@ -708,7 +739,9 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
       : routeFlow(leg.from, leg.to, leg.side, { hard: leg.framed ? hard : [...hard, ...insetObstacle], plates: [...plates, ...bandOf(leg)], symbols: symbols.filter((o) => o !== leg.self).map(symbolBox) }, leg.side === 'down' ? 40 : 30);
   // first pass: flows clear of the text and the board, for the region names and labels to avoid
   const draft = legs.map((leg) => route(leg, []));
-  const lines = draft.map((r) => (r.points.length > 2 ? r.points.slice(2) : r.points));
+  // what the labels keep clear of: each flow less the few px where it leaves its symbol, cut along its
+  // length as the router cuts it (a straight first leg is part of the flow)
+  const lines = draft.map((r) => trimLine(r.points, FLOW_HEAD));
   const mainIdx = providers.map((_, i) => i).filter((i) => !inInsetNow(i));
   const regions = placeRegions(
     mainIdx.map((i) => providers[i]!),
@@ -746,7 +779,7 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
         const insetLeaders = out.flatMap((l) => (l.leader ? [l.leader] : []));
         const crossing = feeders.filter(({ leg, k }) => {
           if (blocking.has(k)) return false;
-          const pts = route(leg, insetPlates, strict ? insetLeaders : []).points.filter((pt) => Math.hypot(pt[0] - leg.from[0], pt[1] - leg.from[1]) > 12);
+          const pts = trimLine(route(leg, insetPlates, strict ? insetLeaders : []).points, FLOW_HEAD);
           return insetPlates.some((pl) => polylineHitsRect(pts, pl, 1)) || (strict && insetLeaders.some(([a, b]) => segmentCrossesLine(a, b, pts)));
         });
         if (crossing.length === 0) break;
@@ -762,14 +795,25 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
     }
   }
   const byId = new Map([...mainLabels, ...framedLabels].map((l) => [l.id, l] as const));
-  const labels = providers.map((p) => byId.get(p.id)!);
+  const placed = providers.map((p) => byId.get(p.id)!);
   // second pass: flows around the plates
-  const plates = [...labels.flatMap((l) => (l.box ? [l.box] : [])), ...regions.map((r) => r.box), ...(inset ? [inset.title, inset.note] : [])];
-  const leaders = labels.flatMap((l) => (l.leader ? [l.leader] : []));
+  const placedPlates = [...placed.flatMap((l) => (l.box ? [l.box] : [])), ...regions.map((r) => r.box), ...(inset ? [inset.title, inset.note] : [])];
   const flows: HeroFlow[] = legs.map((leg) => {
-    const r = route(leg, plates, leaders);
+    const r = route(
+      leg,
+      placedPlates,
+      placed.flatMap((l) => (l.leader ? [l.leader] : [])),
+    );
     return { id: leg.id, row: leg.row, d: r.d, points: r.points, clear: r.clear, live: leg.live };
   });
+  // last check: a plate that a final flow still crosses (a route that found no clear way round it) goes,
+  // its provider to the numbered list and a region name off the map, so no flow is ever drawn under a label
+  const bodies = flows.map((f) => trimLine(f.points, FLOW_HEAD));
+  const struck = (box: Rect): boolean => bodies.some((b) => polylineHitsRect(b, box));
+  const labels: LabelPlacement[] = placed.map((l) => (l.box && struck(l.box) ? { id: l.id, mode: 'list' } : l));
+  const shownRegions = regions.filter((r) => !struck(r.box));
+  const plates = [...labels.flatMap((l) => (l.box ? [l.box] : [])), ...shownRegions.map((r) => r.box), ...(inset ? [inset.title, inset.note] : [])];
+  const leaders = labels.flatMap((l) => (l.leader ? [l.leader] : []));
   const trunkRows = new Map<string, { row: number; side: 'l' | 'r' | 'down'; live: boolean }>();
   for (const leg of legs) {
     const key = `${leg.row}${leg.side}`;
@@ -797,7 +841,7 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
     flows,
     trunks,
     ports,
-    regions,
+    regions: shownRegions,
     listed,
     markers,
     masks: [...text.map((t) => grow(t, 20)), grow(legend, 4), ...(inset ? [inset.box] : [])],

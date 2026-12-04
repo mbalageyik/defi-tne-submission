@@ -16,6 +16,12 @@ export const TAP_LINK = 'max-md:inline-flex max-md:min-h-11 max-md:items-center 
 /** Parts at most this long never break inside (a date with its time, "n = 220 trades in 24 h"). */
 const WHOLE = 32;
 
+/** The last two words glued by a no-break space: the last line never holds one word alone (docs/DESIGN.md §6.5). */
+export const glueLast = (text: string): string => text.replace(/ (?=\S+$)/, NBSP);
+
+/** Every space a no-break space: a figure with its unit ("23 h 43 min"), never split across lines. */
+export const glueAll = (text: string): string => text.replace(/ /g, NBSP);
+
 export function partsOf(text: string): string[] {
   return text.split(SEP).filter((p) => p !== '');
 }
