@@ -10,7 +10,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { IndexFlag, indexKey } from '@tne/sdk';
 import { historyRows, indexHeadline, officialCaption, periodRef } from '../src/lib/headline.js';
 import type { IndexPointData, IndexTile } from '../src/lib/market.js';
-import { Tile } from '../src/pages/Overview.js';
+import { IndexBoard } from '../src/components/atlas/IndexBoard.js';
+import { boardRows } from '../src/lib/overview.js';
 import { HOUR, START } from './fixtures.js';
 
 const PERIOD = START / HOUR;
@@ -113,6 +114,8 @@ describe('historyRows', () => {
 });
 
 describe('Overview index tile', () => {
+  // The Overview's tile is now a row of the index board (docs/DESIGN.md §3.3 IndexBoard): the same
+  // behaviour, drawn as a board row whose link names the official value with its period and sample.
   const KEY = indexKey(2, 1, 2);
   const tile = (over: Partial<IndexTile>): IndexTile => ({
     spec: { label: 'DGT.G2.EUW.D2', key: KEY, kind: 'dgt' },
@@ -125,27 +128,27 @@ describe('Overview index tile', () => {
   const render = (t: IndexTile): string =>
     renderToStaticMarkup(
       <MemoryRouter>
-        <Tile tile={t} periodLength={HOUR} now={START + 1_800n} />
+        <IndexBoard variant="hero" caption="Official values · hourly" rows={boardRows({ tiles: [t], periodLength: HOUR, head: { number: 1n, timestamp: START + 1_800n } }, new Set())} />
       </MemoryRouter>,
     );
 
-  it('headlines the official value over an empty latest period, with the latest flags below', () => {
+  it('headlines the official value over an empty latest period, with the latest period carried', () => {
     const history = [point(PERIOD - 3n, { value: 2_400_000n }), point(PERIOD - 2n), carried(PERIOD - 1n)];
     const out = render(tile({ latest: carried(PERIOD - 1n), history, official: { value: 2_460_000n, period: PERIOD - 2n, point: point(PERIOD - 2n) }, publishedCount: 3 }));
-    const t = text(out);
     assert.match(out, /href="\/index\/DGT\.G2\.EUW\.D2"/);
-    assert.match(out, /<span class="tone-transacted">\$2\.460<\/span><span class="tile__unit">\/M dTok<\/span>/);
-    assert.ok(t.includes('official · 4 Dec 09:00–10:00 UTC · 1 h 30 min ago · n = 14 · 4 pairs'), t);
-    assert.ok(t.includes('latest 4 Dec 10:00–11:00 UTC Carried No trades'), t);
-    assert.ok(!t.includes('n = 0'), 'the empty period never captions the value');
-    assert.match(out, /aria-label="3 published values, from \$2\.400 to \$2\.460"/);
+    assert.match(out, />\$2\.460</);
+    const t = text(out);
+    assert.ok(t.includes('DGT.G2.EUW.D2 G2 Workhorse · EU West') && t.includes('Carried forward'), t);
+    // the link names the official value, the change against the official value before it, and the period, age and sample behind it
+    assert.match(out, /aria-label="DGT\.G2\.EUW\.D2, G2 Workhorse · EU West, \$2\.460 \/M dTok, up 2\.50%, carried forward, official 4 Dec 09:00–10:00 UTC · 1 h 30 min ago · n = 14 · 4 pairs"/);
+    assert.ok(!out.includes('n = 0'), 'the empty period never captions the value');
+    assert.ok(!out.includes('$0.000'));
   });
 
   it('says plainly when a key has no official value yet', () => {
-    const t = text(render(tile({ latest: point(PERIOD - 1n, { value: 0n, flags: IndexFlag.LOW_N }), history: [point(PERIOD - 1n, { value: 0n, flags: IndexFlag.LOW_N })], publishedCount: 1 })));
-    assert.ok(t.includes('No official value yet none of 1 published period passed the sufficiency tests latest 4 Dec 10:00–11:00 UTC Low n'), t);
-    assert.ok(!t.includes('—'));
-    const none = text(render(tile({})));
-    assert.ok(none.endsWith('No official value yet no period published yet'), none);
+    const out = render(tile({ latest: point(PERIOD - 1n, { value: 0n, flags: IndexFlag.LOW_N }), history: [point(PERIOD - 1n, { value: 0n, flags: IndexFlag.LOW_N })], publishedCount: 1 }));
+    assert.match(out, /aria-label="DGT\.G2\.EUW\.D2, G2 Workhorse · EU West, no official value yet: none of 1 published period passed the sufficiency tests, no official value"/);
+    assert.ok(!out.includes('$0.000'));
+    assert.match(render(tile({})), /no official value yet: no period published yet/);
   });
 });

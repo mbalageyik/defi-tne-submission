@@ -59,12 +59,18 @@ describe('Overview first screen', () => {
 
   it('says where to go first and how the local devnet works, then explains its words', () => {
     const out = overview();
-    assert.match(out, /<a class="btn btn--primary"[^>]*href="\/markets"[^>]*>Buy capacity<\/a>/);
+    // the one primary (magenta) action of the view is Buy compute
+    assert.match(out, /<a class="[^"]*\bbg-primary\b[^"]*"[^>]*href="\/markets"[^>]*>Buy compute<\/a>/);
+    assert.equal((out.match(/[" ]bg-primary[" ]/g) ?? []).length, 1);
     assert.match(out, /href="\/provide"[^>]*>Sell capacity<\/a>/);
-    assert.match(out, /href="\/index"[^>]*>Read the index<\/a>/);
+    // the index link ends in an arrow glued to its last word
+    assert.match(out, /href="\/index"[^>]*><span>Read the <span class="whitespace-nowrap">index<svg[^>]*aria-hidden="true"/);
     const t = text(out);
     assert.match(t, /Local devnet: no wallet needed, act as a demo account from the header or the table at the end of this page\. DGT /);
-    assert.ok(t.indexOf('Buy capacity') < t.indexOf('Index · official values'));
+    // the ways in come before the index board (the region "Index · official values")
+    assert.match(out, /<section aria-label="Index · official values"/);
+    assert.ok(t.indexOf('Buy compute') < t.indexOf('Compute Price Index'));
+    assert.ok(out.indexOf('>Buy compute<') < out.indexOf('aria-label="Index · official values"'));
   });
 });
 

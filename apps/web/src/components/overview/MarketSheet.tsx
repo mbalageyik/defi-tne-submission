@@ -20,6 +20,7 @@ import { SheetHeader } from '../atlas/SheetHeader.js';
 import { StatStrip } from '../atlas/StatStrip.js';
 import { Stat } from '../Stat.js';
 import { ErrorState } from '../States.js';
+import { Parts } from './Parts.js';
 import { useBusiestBook, useHourly } from './queries.js';
 
 /** Dollars (a chart value) back to the money format of the page. */
@@ -56,7 +57,7 @@ export function MarketSheet({ protocol }: { readonly protocol: DeployedProtocol 
         id="market-head"
         title="The market, read from the chain"
         dek="Money in the market and in the Assurance Fund as the contracts hold them, the last 24 hours of trading by hour, and the deepest open order book."
-        aside={m ? provenanceText({ chainId, block: m.head.number, at: m.now, n: [m.totals.series, 'series'] }) : `Reading chain ${chainId}…`}
+        aside={m ? <Parts text={provenanceText({ chainId, block: m.head.number, at: m.now, n: [m.totals.series, 'series'] })} /> : `Reading chain ${chainId}…`}
       />
       <div className="mt-8 min-w-0">
         {market.isError ? (
@@ -102,7 +103,9 @@ export function MarketSheet({ protocol }: { readonly protocol: DeployedProtocol 
             label="Trades by hour"
             title="Notional traded per hour"
             caption={`One bar is the notional of every trade, primary and resale, in one hour of chain time, in ${symbol}; the outlined bar is the hour in progress.`}
-            provenance={hourly.data ? provenanceText({ chainId, block: hourly.data.head.number, at: hourly.data.now, n: [hourly.data.trades, hourly.data.trades === 1 ? 'trade in 24 h' : 'trades in 24 h'] }) : undefined}
+            provenance={
+              hourly.data ? <Parts text={provenanceText({ chainId, block: hourly.data.head.number, at: hourly.data.now, n: [hourly.data.trades, hourly.data.trades === 1 ? 'trade in 24 h' : 'trades in 24 h'] })} /> : undefined
+            }
           >
             {hourly.isError ? (
               <ErrorState label="Could not read the trades" error={hourly.error} onRetry={() => void hourly.refetch()} />

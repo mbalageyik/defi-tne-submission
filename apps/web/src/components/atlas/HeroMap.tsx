@@ -13,7 +13,7 @@ import { placeText, type Rect } from '../../lib/geo.js';
 import { cx } from './classes.js';
 import { DotLayer, Graticule, type Glow } from './DotMap.js';
 import { BOARD_HERO, boardRowCentre, type BoardPort } from './IndexBoard.js';
-import { hardwareShort, heroLayout, isLive, mapName, MARKER_PLATE, phoneInsets, PLATE_LINES, REGION_STYLE, subLine, type HeroInset, type HeroLayout, type MapProvider, type PhoneInset } from './heroLayout.js';
+import { hardwareShort, heroLayout, isLive, mapName, MARKER_PLATE, numberPlateSize, phoneInsets, PLATE_LINES, REGION_STYLE, subLine, type HeroInset, type HeroLayout, type MapProvider, type PhoneInset } from './heroLayout.js';
 import { Symbol } from './icons.js';
 import { DotLayer as PhoneDots } from './DotMap.js';
 import { StatusDot } from './StatusDot.js';
@@ -91,7 +91,7 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
   const desktop = useMemo(() => {
     if (!wantDesktop || width === 0 || boxes.text.length === 0) return null;
     const minHeight = Math.round(Math.min(760, Math.max(680, width * 0.5)));
-    return heroLayout({ width, height: minHeight, maxHeight: 1040, providers, boardRows, text: boxes.text, legend: boxes.legend ?? undefined, legendBottom: 20, measure: textWidth }, 'desktop');
+    return heroLayout({ width, height: minHeight, maxHeight: 1100, providers, boardRows, text: boxes.text, legend: boxes.legend ?? undefined, legendBottom: 20, measure: textWidth }, 'desktop');
   }, [wantDesktop, width, boxes, providers, boardRows, fonts]);
   const mode = desktop ? 'desktop' : width === 0 ? 'pending' : variant === 'phone' || (variant === 'auto' && width < 768) ? 'phone' : 'tablet';
   // measured again whenever the layout changes (the legend moves into another parent) or the fonts
@@ -138,7 +138,8 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
   );
   return (
     <div ref={ref} className={cx('relative w-full min-w-0', className)}>
-      <div ref={heroRef} className={cx('relative', mode === 'desktop' && 'overflow-hidden')} style={desktop ? { height: desktop.height } : undefined}>
+      {/* clipped sideways only: the headline column's terms open as a panel that may reach below the map */}
+      <div ref={heroRef} className={cx('relative', mode === 'desktop' && 'overflow-x-clip')} style={desktop ? { height: desktop.height } : undefined}>
         {desktop ? <DesktopLayer width={width} layout={desktop} providers={providers} recorded={recorded} /> : null}
         {column(
           <div ref={textRef} className={cx('pointer-events-auto relative flex flex-col items-start', mode === 'phone' ? 'pt-8' : mode === 'desktop' ? 'pt-14' : 'pt-10')}>
@@ -154,12 +155,12 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
         {mode === 'desktop' ? column(legend, 'absolute right-0 bottom-0 left-0 pb-5') : null}
       </div>
       {/* providers whose label found no room on the map, by their number (kept out of the legend, whose height the map depends on) */}
-      {mode === 'desktop' && listed.length > 0 ? column(<ProviderList providers={providers} listed={listed} visible />, 'mt-1') : null}
+      {mode === 'desktop' && listed.length > 0 ? column(<ProviderList providers={providers} listed={listed} visible recorded={recorded} />, 'mt-1') : null}
       {mode === 'tablet' ? <TabletLayer width={width} providers={providers} boardRows={boardRows} board={offMap(board)} legend={legend} column={column} recorded={recorded} /> : null}
       {mode === 'phone' ? <PhoneLayer width={width} providers={providers} board={offMap(board)} legend={legend} recorded={recorded} /> : null}
       {/* before the first measurement (and on the server): the board and the legend under the headline */}
       {mode === 'pending' ? column(<div className="mt-8">{offMap(board)}<div className="mt-4">{legend}</div></div>) : null}
-      <ProviderList providers={providers} listed={listed} visible={false} />
+      <ProviderList providers={providers} listed={listed} visible={false} recorded={recorded} />
     </div>
   );
 }
@@ -313,7 +314,6 @@ export function Flows({ layout, reduced, recorded }: { layout: Pick<HeroLayout, 
 
 function Labels({ layout, providers }: { layout: HeroLayout; providers: readonly MapProvider[] }) {
   const byId = new Map(providers.map((p) => [p.id, p]));
-  const sym = new Map(layout.symbols.map((s) => [s.id, s]));
   return (
     <g aria-hidden="true">
       {layout.labels.map((l) => {
@@ -334,20 +334,18 @@ function Labels({ layout, providers }: { layout: HeroLayout; providers: readonly
           </g>
         );
       })}
-      {layout.listed.map((id, i) => {
-        const s = sym.get(id);
-        if (!s) return null;
-        return <NumberPlate key={id} x={s.x + 10} y={s.y - 10} n={i + 1} />;
-      })}
+      {layout.markers.map((m) => (
+        <NumberPlate key={m.id} x={m.x} y={m.y} n={m.n} />
+      ))}
     </g>
   );
 }
 
 function NumberPlate({ x, y, n }: { x: number; y: number; n: number }) {
-  const w = n >= 10 ? 20 : 15;
+  const { w, h } = numberPlateSize(n);
   return (
     <g>
-      <rect x={x - w / 2} y={y - 8} width={w} height={16} rx={2} fill="var(--color-ink)" />
+      <rect x={x - w / 2} y={y - h / 2} width={w} height={h} rx={2} fill="var(--color-ink)" />
       <text x={x} y={y + 4} textAnchor="middle" className="font-mono" fontSize={11} fontWeight={600} fill="var(--color-paper)">
         {n}
       </text>
@@ -434,7 +432,7 @@ function ScaleBar({ x, y, length }: { x: number; y: number; length: number }) {
 }
 
 /** A provider list for screen readers (desktop and tablet), and visible where labels did not fit. */
-function ProviderList({ providers, listed, visible }: { providers: readonly MapProvider[]; listed: readonly string[]; visible: boolean }) {
+function ProviderList({ providers, listed, visible, recorded }: { providers: readonly MapProvider[]; listed: readonly string[]; visible: boolean; recorded: boolean }) {
   const shown = visible ? providers.filter((p) => listed.includes(p.id)) : providers;
   if (shown.length === 0) return null;
   return (
@@ -447,7 +445,7 @@ function ProviderList({ providers, listed, visible }: { providers: readonly MapP
             <span className="font-semibold text-fg">{mapName(p.name, p.hardware)}</span>
             <span>
               {[hardwareShort(p.hardware), `G${p.grade}`, placeText(p.place)].filter(Boolean).join(' · ')}
-              {p.delivering ? ' · delivering now' : ''}
+              {p.delivering ? (recorded ? ' · delivering at the recorded time' : ' · delivering now') : ''}
               {p.status === 'at-risk' ? ' · at risk' : ''}
             </span>
           </li>
@@ -548,7 +546,7 @@ function TabletLayer({
           {board}
           <div className="mt-4">
             {legend}
-            <ProviderList providers={providers} listed={layout?.listed ?? []} visible />
+            <ProviderList providers={providers} listed={layout?.listed ?? []} visible recorded={recorded} />
           </div>
         </>,
       )}

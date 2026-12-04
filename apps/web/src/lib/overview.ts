@@ -13,6 +13,7 @@ import {
   deliveryOracleAbi,
   formatDTok,
   GRADE_INFO,
+  IndexFlag,
   keyLabel,
   PRICE_UNIT,
   ProviderKind,
@@ -28,9 +29,9 @@ import { readHead, type ChainHead } from './chainReads.js';
 import { moneyText, priceText, sliceValueText } from './format.js';
 import type { GatewayProviders } from './gateway.js';
 import { parsePlace } from './geo.js';
-import { indexHeadline } from './headline.js';
+import { indexHeadline, officialCaption } from './headline.js';
 import { blockTimestamps, readLogs, type EventLog } from './logs.js';
-import { readBook, readSellers, readTrades, type IndexSnapshot, type IndexTile, type ProviderRecord, type SellerRecord, type SeriesRow, type TradeEvent } from './market.js';
+import { readBook, readSellers, readTrades, type IndexPointData, type IndexSnapshot, type IndexTile, type ProviderRecord, type SellerRecord, type SeriesRow, type TradeEvent } from './market.js';
 import type { DeployedProtocol } from './protocol.js';
 import { keyHref } from './routes.js';
 
@@ -160,7 +161,12 @@ export function depthLevels(book: Book): { bids: { price: number; lots: number }
 
 // ── One series, start to finish ────────────────────────────────────────────────────────────────
 
-export type StoryRule = 'shortfall' | 'latest';
+/**
+ * Which rule picked the story's series (the dek says it): `partial`, the latest series a seller delivered
+ * only part of (something metered, less than was sold); `shortfall`, the latest that settled short in
+ * any way (nothing delivered, or a default); `latest`, the latest that settled.
+ */
+export type StoryRule = 'partial' | 'shortfall' | 'latest';
 
 /** Ids of the series in which some seller settled short (delivered below 100%, or defaulted). */
 export function shortSeries(settled: readonly EventLog[]): Set<bigint> {
@@ -172,14 +178,28 @@ export function shortSeries(settled: readonly EventLog[]): Set<bigint> {
   return out;
 }
 
+/** Ids of the series in which some seller delivered part of what it sold: more than nothing, less than all. */
+export function partialSeries(settled: readonly EventLog[]): Set<bigint> {
+  const out = new Set<bigint>();
+  for (const l of settled) {
+    if (l.eventName !== 'SellerSettled' || l.args['defaulted'] === true) continue;
+    const bps = Number(l.args['deliveredBps']);
+    if (bps > 0 && bps < 10_000) out.add(l.args['seriesId'] as bigint);
+  }
+  return out;
+}
+
 /**
- * The series the Overview follows: the latest finalized series that settled short, else the latest
- * finalized one; "latest" is the later delivery end (the higher id on a tie). Series nobody bought are
- * left out. Null when nothing has settled.
+ * The series the Overview follows: the latest finalized series a seller delivered part of (the meter,
+ * the refund and the imbalance all show), else the latest that settled short in any way, else the
+ * latest finalized one; "latest" is the later delivery end (the higher id on a tie). Series nobody
+ * bought are left out. Null when nothing has settled.
  */
-export function pickStorySeries(rows: readonly SeriesRow[], short: ReadonlySet<bigint>): { readonly row: SeriesRow; readonly rule: StoryRule } | null {
+export function pickStorySeries(rows: readonly SeriesRow[], short: ReadonlySet<bigint>, partial: ReadonlySet<bigint> = new Set()): { readonly row: SeriesRow; readonly rule: StoryRule } | null {
   const done = rows.filter((r) => r.book.finalized && r.book.primaryLots > 0n);
   const later = (a: SeriesRow, b: SeriesRow): number => (a.series.end === b.series.end ? (a.id < b.id ? 1 : -1) : a.series.end < b.series.end ? 1 : -1);
+  const partialRows = done.filter((r) => partial.has(r.id)).sort(later);
+  if (partialRows[0]) return { row: partialRows[0], rule: 'partial' };
   const shortRows = done.filter((r) => short.has(r.id)).sort(later);
   if (shortRows[0]) return { row: shortRows[0], rule: 'shortfall' };
   const all = [...done].sort(later);
@@ -245,7 +265,7 @@ export async function loadStory(client: PublicClient, protocol: DeployedProtocol
     fromBlock: protocol.fromBlock,
     toBlock: head.number,
   });
-  const pick = pickStorySeries(rows, shortSeries(settled));
+  const pick = pickStorySeries(rows, shortSeries(settled), partialSeries(settled));
   if (!pick) return null;
   const id = pick.row.id;
   const [sellers, trades, reportLogs, createdLogs] = await Promise.all([
@@ -337,7 +357,10 @@ export function storyTotals(story: Pick<SeriesStory, 'trades' | 'sellers'>): Sto
   };
 }
 
-/** Whole percent for prose: 8,200 bps to "82%", 9,950 to "99.5%" (never rounded up to 100% while short). */
+/**
+ * Whole percent for prose (docs/DESIGN.md §6.8): 8,200 bps to "82%", 9,950 to "99%" (floored, so a
+ * shortfall never reads as 100%), and below 1% one decimal: 50 to "0.5%".
+ */
 export function percentWords(bps: number): string {
   if (bps >= 10_000) return '100%';
   const whole = Math.floor(bps / 100);
@@ -503,7 +526,8 @@ export function mapStatus(status: number): MapProvider['status'] {
  * Registered providers as the hero map draws them, US East first, then EU West and Turkiye, by name:
  * at the city of their metadata (or their hub's centre, approximate); their key is the board key of
  * their latest print (else their own family's); live when they printed this period or deliver now,
- * never on the Demo snapshot or with a stale head.
+ * never on the Demo snapshot or with a stale head. A recording still says who was delivering at the
+ * recorded time (the map draws it in ink, still).
  */
 export function mapProviders(records: readonly ProviderRecord[], inputs: MapInputs): MapProvider[] {
   const out: MapProvider[] = [];
@@ -513,7 +537,7 @@ export function mapProviders(records: readonly ProviderRecord[], inputs: MapInpu
     const place = parsePlace(r.hardware, name, r.region);
     if (!place) continue;
     const a = r.address.toLowerCase();
-    const delivering = !inputs.recorded && inputs.delivering.has(a);
+    const delivering = inputs.delivering.has(a);
     out.push({
       id: a,
       name,
@@ -542,9 +566,20 @@ export function boardName(tile: Pick<IndexTile, 'spec'>): string {
   return `${GRADE_INFO[grade].code} ${GRADE_INFO[grade].name} · ${REGION_INFO[region].name}`;
 }
 
-/** Percent change of the latest published value against the one before it (null with fewer than two). */
+/**
+ * A published point that set an official value: a sufficient period, or an outlier hold the
+ * administrator released. A carried point only repeats the official value before it.
+ */
+export const setsOfficial = (p: Pick<IndexPointData, 'value' | 'flags'>): boolean =>
+  p.value > 0n && (p.flags & IndexFlag.CARRIED) === 0 && (p.flags & (IndexFlag.SUFFICIENT | IndexFlag.RELEASED)) !== 0;
+
+/**
+ * Percent change of the official value against the official value before it (null with fewer than two
+ * in the history). Periods that only carried a value forward are skipped: they repeat a value, so
+ * counting them would turn every quiet hour into a 0.00% change.
+ */
 export function tileDelta(tile: Pick<IndexTile, 'history'>): number | null {
-  const values = tile.history.filter((p): p is NonNullable<typeof p> => p !== null && p.value > 0n).map((p) => Number(p.value));
+  const values = tile.history.filter((p): p is NonNullable<typeof p> => p !== null && setsOfficial(p)).map((p) => Number(p.value));
   if (values.length < 2) return null;
   const prev = values[values.length - 2]!;
   const last = values[values.length - 1]!;
@@ -571,7 +606,8 @@ export function boardRows(snapshot: Pick<IndexSnapshot, 'tiles' | 'periodLength'
       unit: slice ? 'per $1 face' : PRICE_UNIT,
       delta: value === null ? null : tileDelta(tile),
       status: h.official === null ? 'none' : carried ? 'carried' : 'sufficient',
-      ...(h.official === null ? { note: h.none?.title.toLowerCase() ?? 'no official value yet' } : {}),
+      // the period, age and sample behind the value (the row's title and accessible name), or why there is none
+      note: h.official ? `official ${officialCaption(h.official)}` : h.none ? `${h.none.title.toLowerCase()}: ${h.none.detail}` : 'no official value yet',
       ...(spark.filter((v) => v !== null).length > 1 ? { spark } : {}),
       live: liveKeys.has(tile.spec.label),
     };

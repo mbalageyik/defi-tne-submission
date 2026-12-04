@@ -9,8 +9,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { parsePlace, polylineHitsRect, rectsOverlap, type Rect } from '../src/lib/geo.js';
-import { heroLayout, MARKER_PLATE, phoneInsets, zoomText, type HeroLayout, type MapProvider } from '../src/components/atlas/heroLayout.js';
+import { parsePlace, polylineHitsRect, project, rectsOverlap, type Rect } from '../src/lib/geo.js';
+import { graticuleXs, heroLayout, MARKER_PLATE, NEATLINE, numberPlateSize, phoneInsets, zoomText, type HeroLayout, type MapProvider } from '../src/components/atlas/heroLayout.js';
 import { Flows, ProviderMark } from '../src/components/atlas/HeroMap.js';
 import { estimateTextWidth } from '../src/components/atlas/text.js';
 
@@ -38,6 +38,14 @@ const LONG: readonly Seed[] = [
   { id: 'istanbul', name: 'Bosphorus Compute', kind: 'dc', region: 2, grade: 2, hardware: 'H100 cluster, Istanbul', key: 'DGT.G2.EUW.D2' },
   { id: 'nyc', name: 'Hudson Yards GPU Exchange Partners of New York City', kind: 'dc', region: 0, grade: 1, hardware: 'H200 cluster, New York City', key: 'DGT.G1.USE.D2' },
 ];
+
+/**
+ * The seed as the chain reads it after a run: each provider's flow goes to the key of its latest
+ * primary trade (a G1 or G2 data center also sells G3 and G4 lots), so the EU West flows cross to
+ * three rows and hem Brightwater in between Kestrel's plate, Ostrava's symbol and two flows.
+ */
+const RUN: readonly Seed[] = SEED.map((s) => ({ ...s, key: ({ brightwater: 'DGT.G3.EUW.D1', calder: 'DGT.G4.EUW.D0', nordlys: 'DGT.G3.EUW.D1', ostrava: 'DGT.G4.EUW.D0' } as Record<string, string>)[s.id] ?? s.key }));
+const LIVE_IN_RUN = new Set(['ashgrove', 'halden', 'brightwater', 'kestrel', 'lisbon', 'ostrava']);
 
 const ROWS = ['DGT.G1.USE.D2', 'DGT.G2.EUW.D2', 'DGT.G3.EUW.D1', 'DGT.G4.EUW.D0', 'SLICE.PTU.AZURE-OPENAI'];
 
@@ -75,9 +83,9 @@ const TEXT: Readonly<Record<1280 | 1440, Rect[]>> = {
   ],
 };
 
-const desktop = (width: 1280 | 1440, set: readonly Seed[]): HeroLayout => {
+const desktop = (width: 1280 | 1440, set: readonly Seed[], live?: (s: Seed) => boolean): HeroLayout => {
   const text = TEXT[width];
-  const l = heroLayout({ width, height: 720, maxHeight: 1040, providers: mapped(set), boardRows: ROWS, text, legend: { x: text[0]!.x, w: width - 2 * text[0]!.x, h: 50 }, legendBottom: 20, measure: estimateTextWidth }, 'desktop');
+  const l = heroLayout({ width, height: 720, maxHeight: 1040, providers: mapped(set, live), boardRows: ROWS, text, legend: { x: text[0]!.x, w: width - 2 * text[0]!.x, h: 50 }, legendBottom: 20, measure: estimateTextWidth }, 'desktop');
   assert.ok(l, `the desktop composition fits at ${width}`);
   return l;
 };
@@ -115,6 +123,12 @@ function collisions(l: HeroLayout, text: readonly Rect[], width: number): string
     if (l.board && polylineHitsRect(body(f.points), l.board)) out.push(`flow ${f.id} crosses the board`);
   }
   for (const s of l.symbols) if (text.some((t) => rectsOverlap(symbolBox(s), t))) out.push(`symbol ${s.id} under the headline column`);
+  // the numbered plates of providers whose label went to the list: clear of every plate and of each other
+  const numbers = l.markers.map((m) => ({ id: m.id, box: { x: m.x - numberPlateSize(m.n).w / 2, y: m.y - numberPlateSize(m.n).h / 2, ...numberPlateSize(m.n) } }));
+  numbers.forEach((a, i) => {
+    for (const b of [...plates, ...fixed, ...numbers.slice(i + 1)]) if (rectsOverlap(a.box, b.box)) out.push(`number of ${a.id} on ${b.id}`);
+  });
+  assert.deepEqual(l.markers.map((m) => m.id), l.listed);
   return out;
 }
 
@@ -139,9 +153,19 @@ describe('the hero map at 1280 and 1440', () => {
         });
         if (set === SEED) assert.deepEqual(l.labels.filter((x) => x.mode === 'list' && SEED.find((s) => s.id === x.id)!.region === 0).map((x) => x.id), [], 'every US East provider is labelled');
         // the board is a map inset: its left edge 4 px right of a meridian, its top edge 4 px under the 60 degree parallel
+        assert.ok(graticuleXs(l.view).includes(l.board!.x - NEATLINE), `board left ${l.board!.x}`);
+        assert.ok(Math.abs(project(l.view, 0, 60)[1] - (l.board!.y - NEATLINE)) <= 1, `board top ${l.board!.y}`);
         assert.ok(l.flows.every((f) => !/NaN|Infinity/.test(f.d)));
       });
     }
+    it(`labels every provider of a seeded run at ${width}, whatever row each flow feeds`, () => {
+      const l = desktop(width, RUN, (s) => LIVE_IN_RUN.has(s.id));
+      assert.deepEqual(collisions(l, TEXT[width], width), []);
+      assert.deepEqual(l.listed, [], 'no provider is left to the numbered list');
+      // at 1440 every label keeps its sub-line; the narrower inset at 1280 may set one name alone
+      assert.ok(l.labels.filter((x) => x.mode === 'name').length <= (width === 1440 ? 0 : 1), l.labels.filter((x) => x.mode === 'name').map((x) => x.id).join(', '));
+      assert.equal(l.flows.filter((f) => f.live).length > 0, true);
+    });
   }
 
   it('says the enlargement in words', () => {
@@ -151,6 +175,12 @@ describe('the hero map at 1280 and 1440', () => {
 
 describe('the hero map on a tablet', () => {
   for (const width of [1024, 768]) {
+    it(`keeps the labels and numbers of a seeded run apart at ${width}`, () => {
+      const l = heroLayout({ width, height: width >= 1024 ? 480 : 440, providers: mapped(RUN, (s) => LIVE_IN_RUN.has(s.id)), boardRows: ROWS, text: [], legend: { x: 0, w: width, h: 10 }, legendBottom: 0, measure: estimateTextWidth }, 'tablet')!;
+      assert.deepEqual(collisions(l, [], width), []);
+      // the estimate widths err wide: in the real faces 1024 lists one provider and 768 two
+      assert.ok(l.listed.length <= (width >= 1024 ? 2 : 3), l.listed.join(', '));
+    });
     it(`keeps labels apart at ${width}, US East in its inset`, () => {
       const l = tablet(width, SEED);
       assert.deepEqual(collisions(l, [], width), []);

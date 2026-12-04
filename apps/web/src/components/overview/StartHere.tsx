@@ -36,9 +36,17 @@ const ROLES: readonly RoleRow[] = [
   { role: 'Protocol or risk team', symbol: 'feed', what: 'Read the index and its feeds', to: '/index', page: 'Index', demo: null },
 ];
 
-/** The base URL a code sample may show on `chainId`: the configured gateway, else a placeholder. */
-export function sampleBase(chainId: number): string {
-  return liveGatewayBase(chainId) ?? 'https://<your-gateway>';
+/** A gateway on this machine (a development build's VITE_GATEWAY_URL): it serves the local devnet only. */
+const LOOPBACK = /^https?:\/\/(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])(?::\d+)?(?:\/|$)/i;
+
+/**
+ * The base URL a code sample may show on `chainId` (docs/DESIGN.md §6.7): the configured gateway, else a
+ * placeholder. A loopback gateway is shown on a local chain only, never to a visitor of Fuji or the
+ * Demo snapshot.
+ */
+export function sampleBase(chainId: number, base: string | null = liveGatewayBase(chainId)): string {
+  if (base && (isLocalChain(chainId) || !LOOPBACK.test(base))) return base;
+  return 'https://<your-gateway>';
 }
 
 export function StartHere() {

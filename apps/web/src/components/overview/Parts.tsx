@@ -1,0 +1,37 @@
+/**
+ * A line of parts joined by " · " (a provenance line: "chain 31337 · block 1,112 · 6 Dec 2026 13:04 UTC
+ * · n = 51 series") that breaks only between its parts (docs/DESIGN.md §6.5): each short part stays
+ * whole, the dot is glued to the part before it, and a last part of one word travels with the part
+ * before it, so no line starts with a dot or holds a word alone. The words are unchanged; the space
+ * before each dot is a no-break space.
+ */
+import { Fragment } from 'react';
+import { NBSP } from '../atlas/tokens.js';
+
+const SEP = ' · ';
+
+/** Parts at most this long never break inside (a date with its time, "n = 220 trades in 24 h"). */
+const WHOLE = 32;
+
+export function partsOf(text: string): string[] {
+  return text.split(SEP).filter((p) => p !== '');
+}
+
+export function Parts({ text }: { readonly text: string }) {
+  const parts = partsOf(text);
+  return (
+    <>
+      {parts.map((part, i) => {
+        const last = i === parts.length - 1;
+        // the separator after this part: glued to it, and to the next part when that one is a single last word
+        const gluedNext = i === parts.length - 2 && !/\s/.test(parts[i + 1]!);
+        return (
+          <Fragment key={i}>
+            {part.length <= WHOLE ? <span className="whitespace-nowrap">{part}</span> : part}
+            {last ? null : `${NBSP}·${gluedNext ? NBSP : ' '}`}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}

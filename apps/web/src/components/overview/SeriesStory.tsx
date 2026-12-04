@@ -23,10 +23,18 @@ import { KeyText } from '../atlas/KeyDecoder.js';
 import { SettlementFlow } from '../atlas/SettlementFlow.js';
 import { SheetHeader } from '../atlas/SheetHeader.js';
 import { TimeRail, type RailStation } from '../atlas/TimeRail.js';
+import { NBSP } from '../atlas/tokens.js';
 import { ErrorState } from '../States.js';
 import { useStory } from './queries.js';
 
 const usd = (v: number): string => moneyText(BigInt(Math.round(v * 1e6)));
+
+/** The rule that picked the series, as the dek says it. */
+const RULE_WORDS: Readonly<Record<Story['rule'], string>> = {
+  partial: 'The latest series a seller delivered only part of',
+  shortfall: 'The latest series that settled short',
+  latest: 'The latest series that settled',
+};
 
 /** A transaction link on the network's explorer, or nothing where there is none (the local devnet, the Demo snapshot). */
 function TxLink({ protocol, hash, children = 'Transaction' }: { readonly protocol: DeployedProtocol; readonly hash: Hex; readonly children?: string }) {
@@ -46,6 +54,17 @@ function Detail({ children, tx }: { readonly children: ReactNode; readonly tx?: 
       {tx ? <div>{tx}</div> : null}
     </div>
   );
+}
+
+/**
+ * A span of chain time for a station: "6 Dec 01:00–02:00" within one day, "5 Dec 00:00 – 6 Dec 00:00"
+ * across days (a day series ends at midnight: its end names its own day).
+ */
+export function spanCell(from: bigint, to: bigint): string {
+  const a = timeCell(from);
+  const b = timeCell(to);
+  const day = (t: string): string => t.slice(0, t.lastIndexOf(' '));
+  return day(a) === day(b) ? `${a}–${b.slice(b.lastIndexOf(' ') + 1)}` : `${a} – ${b}`;
 }
 
 /** The stations of the story at their real chain times. */
@@ -76,7 +95,7 @@ function stations(story: Story, protocol: DeployedProtocol, names: ReadonlyMap<s
       key: 'sold',
       label: 'Sold',
       at: Number(firstTrade.at),
-      when: firstTrade.at / 60n === lastTrade.at / 60n ? timeCell(firstTrade.at) : `${timeCell(firstTrade.at)}–${clockText(lastTrade.at).replace(' UTC', '')}`,
+      when: firstTrade.at / 60n === lastTrade.at / 60n ? timeCell(firstTrade.at) : spanCell(firstTrade.at, lastTrade.at),
       detail: (
         <Detail tx={<TxLink protocol={protocol} hash={firstTrade.tx}>First trade</TxLink>}>
           <ul>
@@ -99,7 +118,7 @@ function stations(story: Story, protocol: DeployedProtocol, names: ReadonlyMap<s
     label: 'Delivered',
     at: Number(story.series.start),
     until: Number(story.series.end),
-    when: `${timeCell(story.series.start)}–${clockText(story.series.end).replace(' UTC', '')}`,
+    when: spanCell(story.series.start, story.series.end),
     detail: (
       <Detail>
         <p>{deliveredText(story)}</p>
@@ -168,7 +187,7 @@ export function SeriesStory({ protocol }: { readonly protocol: DeployedProtocol 
 
   const title = s ? storyHeadline(s) : s === null ? 'Nothing has settled yet' : 'One series, start to finish';
   const dek = s
-    ? `${s.rule === 'shortfall' ? 'The latest series that settled short' : 'The latest series that settled'}, told at its real block times: who sold it, what was metered, what the attestors signed and where the money went.`
+    ? `${RULE_WORDS[s.rule]}, told at its real block times: who sold it, what was metered, what the attestors signed and where the money went.`
     : 'One finalized series told at its real block times: who sold it, what was metered, what the attestors signed and where the money went.';
   const flow = s ? storyFlow(s, names) : null;
 
@@ -201,7 +220,9 @@ export function SeriesStory({ protocol }: { readonly protocol: DeployedProtocol 
         ) : s && flow ? (
           <>
             <p className="font-mono text-label text-fg-3">
-              <KeyText text={s.ticker} className="text-label" /> · {windowText(s.series.start, s.series.end)}
+              <KeyText text={s.ticker} className="text-label" />
+              {`${NBSP}· `}
+              <span className="whitespace-nowrap">{windowText(s.series.start, s.series.end)}</span>
             </p>
             <TimeRail className="mt-6" stations={stations(s, protocol, names)} now={Number(now)} timeText={(t) => clockText(t)} variant="full" label={`Life of series #${s.id}`} />
             <Figure

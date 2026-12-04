@@ -26,6 +26,7 @@ import { IndexBoard } from '../atlas/IndexBoard.js';
 import { useReducedMotion } from '../atlas/useReducedMotion.js';
 import { ProtocolGate } from '../ProtocolGate.js';
 import { ErrorState } from '../States.js';
+import { Parts } from './Parts.js';
 import { usePeriodPrints, useTrades } from './queries.js';
 
 const HEADLINE = ['Compute from anywhere.', 'Priced in one place.'] as const;
@@ -73,10 +74,14 @@ function Headline() {
   );
 }
 
-/** The page's words, one closed line that opens to their meanings (the content stays in the DOM). */
+/**
+ * The page's words, one closed line that opens to their meanings (the content stays in the DOM). From
+ * 1280 px, where the column sits on the map, the meanings open as a panel over the map, so opening
+ * them never moves the map, the board or the flows.
+ */
 function Terms() {
   return (
-    <details className={cx('group mt-5 w-full', COLUMN)}>
+    <details className={cx('group relative mt-5 w-full', COLUMN)}>
       <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-0.5 border-y border-rule py-2 text-ui text-fg [&::-webkit-details-marker]:hidden">
         <span className="font-medium">{TERMS.map((k) => GLOSSARY[k].term).join(' · ')}</span>
         <span className="ml-auto inline-flex items-center gap-2 whitespace-nowrap text-caption text-fg-3">
@@ -84,9 +89,12 @@ function Terms() {
           <Chevron className="transition-transform duration-200 ease-atlas group-open:rotate-180" />
         </span>
       </summary>
-      <dl aria-label="Terms on this page" className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+      <dl
+        aria-label="Terms on this page"
+        className="grid grid-cols-1 gap-x-6 sm:grid-cols-2 xl:absolute xl:inset-x-0 xl:top-full xl:z-20 xl:mt-1 xl:grid-cols-1 xl:rounded-sm xl:border xl:border-rule xl:bg-surface xl:px-4 xl:shadow-pop"
+      >
         {TERMS.map((k) => (
-          <div key={k} className="min-w-0 border-b border-rule py-3">
+          <div key={k} className="min-w-0 border-b border-rule py-3 xl:last:border-b-0">
             <dt className="type-label text-fg">{GLOSSARY[k].term}</dt>
             <dd className="mt-1 max-w-none text-caption text-fg-2">{GLOSSARY[k].text}</dd>
           </div>
@@ -104,7 +112,7 @@ function HeadlineColumn({ chainId }: { readonly chainId: number }) {
       <Headline />
       <p className={cx('mt-6 text-lede text-pretty text-fg-2', COLUMN)}>
         Data centers and home GPUs in US East, EU West and {'T\u00fcrkiye'} sell graded throughput by the hour against collateral. Buyers call it with
-        an OpenAI-compatible key.
+        an <span className="whitespace-nowrap">OpenAI-compatible</span> key.
       </p>
       <div className={cx('mt-6 flex w-fit flex-wrap items-center gap-x-3 gap-y-1 max-md:w-full max-md:flex-col max-md:items-stretch', COLUMN)}>
         <Link to="/markets" className={cx(buttonClass('primary', 'lg'), 'no-underline max-md:w-full')}>
@@ -124,11 +132,15 @@ function HeadlineColumn({ chainId }: { readonly chainId: number }) {
 }
 
 /** The edition line of the map, in corner brackets: the network and the block, then how places are found. */
-function caption(first: ReactNode) {
+function caption(first: string) {
   return (
     <>
-      <p className="max-w-none text-fg-2">{first}</p>
-      <p className="max-w-none">Cities from the providers' metadata; approx. where only the hub is known · Mercator</p>
+      <p className="max-w-none text-fg-2">
+        <Parts text={first} />
+      </p>
+      <p className="max-w-none">
+        <Parts text="Cities from the providers' metadata; approx. where only the hub is known · Mercator" />
+      </p>
     </>
   );
 }
@@ -188,7 +200,8 @@ function HeroLive({ protocol }: { readonly protocol: DeployedProtocol }) {
     ? `${protocol.network.name} · chain ${chainId} · block ${countText(head.data.number)}${snapshot ? ' (recorded)' : ''} · ${timeText(now)} chain time`
     : `Reading chain ${chainId}…`;
   const noGateway = gateway.state === 'none' || gateway.state === 'down';
-  const legendNote = recorded ? 'At the recorded time: nothing moves on a recording.' : noGateway ? 'No gateway answers here, so no provider is marked as delivering.' : undefined;
+  // on a recording the legend's own items say "at the recorded time"; a note would only add a line
+  const legendNote = !recorded && noGateway ? 'No gateway answers here, so no provider is marked as delivering.' : undefined;
 
   const board = tiles.isError ? (
     <ErrorState label="Could not read the index" error={tiles.error} onRetry={() => void tiles.refetch()} />

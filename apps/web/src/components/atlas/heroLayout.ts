@@ -132,6 +132,55 @@ export interface HeroInset {
   readonly noteText: string;
 }
 
+/** The number plate of a provider whose label went to the numbered list. */
+export interface NumberMarker {
+  readonly id: string;
+  /** Its number in the list (1-based). */
+  readonly n: number;
+  /** Centre of the plate (px). */
+  readonly x: number;
+  readonly y: number;
+}
+
+/** A number plate's size (px): 15 wide for one digit, 20 for two, 16 tall. */
+export const numberPlateSize = (n: number): { readonly w: number; readonly h: number } => ({ w: n >= 10 ? 20 : 15, h: 16 });
+
+/**
+ * Number plates beside the symbols of the listed providers: the first of eight places around the symbol
+ * (top right first) that touches no label plate, no other symbol and no other number plate; the top
+ * right when none is free.
+ */
+export function placeNumberMarkers(listed: readonly string[], symbols: readonly HeroSymbol[], plates: readonly Rect[]): NumberMarker[] {
+  const out: NumberMarker[] = [];
+  const taken: Rect[] = [];
+  const offsets: readonly Pt[] = [
+    [11, -11],
+    [-11, -11],
+    [11, 11],
+    [-11, 11],
+    [17, 0],
+    [-17, 0],
+    [0, -17],
+    [0, 17],
+  ];
+  listed.forEach((id, i) => {
+    const s = symbols.find((x) => x.id === id);
+    if (!s) return;
+    const n = i + 1;
+    const { w, h } = numberPlateSize(n);
+    const boxAt = ([dx, dy]: Pt): Rect => ({ x: s.x + dx - w / 2, y: s.y + dy - h / 2, w, h });
+    const others = symbols.filter((o) => o.id !== id).map((o) => ({ x: o.x - o.r, y: o.y - o.r, w: 2 * o.r, h: 2 * o.r }));
+    const free = offsets.find((o) => {
+      const b = boxAt(o);
+      return !plates.some((p) => rectsOverlap(p, b, 2)) && !others.some((r) => rectsOverlap(r, b, 1)) && !taken.some((t) => rectsOverlap(t, b, 2));
+    });
+    const at = free ?? offsets[0]!;
+    taken.push(boxAt(at));
+    out.push({ id, n, x: s.x + at[0], y: s.y + at[1] });
+  });
+  return out;
+}
+
 export interface HeroLayout {
   readonly variant: 'desktop' | 'tablet';
   /** The map's height (px): the desktop map grows until everything fits. */
@@ -149,6 +198,8 @@ export interface HeroLayout {
   readonly regions: readonly RegionLabel[];
   /** Ids of providers whose label did not fit, in list order (numbered markers). */
   readonly listed: readonly string[];
+  /** The numbered plate of each listed provider (its centre, px), beside its symbol where no plate, symbol or other number sits. */
+  readonly markers: readonly NumberMarker[];
   /** Areas with text over the map, where the land is not drawn. */
   readonly masks: readonly Rect[];
   /** Scale bar: 1,000 km at 50 degrees north (px). */
@@ -664,6 +715,7 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
   });
   const ports = [...trunkRows.values()].filter((t) => t.side !== 'down').map((t) => ({ row: t.row, side: t.side as 'l' | 'r' }));
   const listed = labels.filter((l) => l.mode === 'list').map((l) => l.id);
+  const markers = placeNumberMarkers(listed, symbols, plates);
   const length = scaleLength;
   return {
     variant,
@@ -678,6 +730,7 @@ function composeLayout(input: HeroInput, variant: 'desktop' | 'tablet', crowded:
     ports,
     regions,
     listed,
+    markers,
     masks: [...text.map((t) => grow(t, 20)), grow(legend, 4), ...(inset ? [inset.box] : [])],
     scale: { x: width - 40 - length, y: legend.y - 14, length },
   };
@@ -747,7 +800,7 @@ export function insetBounds(group: readonly MapProvider[]): GeoBounds {
 
 /**
  * The phone's hub maps (docs/DESIGN.md §4.1): one inset per hub that has providers (US East, EU West,
- * then Türkiye), each `width` px wide and 180 to 280 px tall, its providers as numbered markers spread so
+ * then Turkiye), each `width` px wide and 180 to 280 px tall, its providers as numbered markers spread so
  * that no two plates touch, numbered like the list under the maps.
  */
 export function phoneInsets(providers: readonly MapProvider[], width: number): PhoneInset[] {

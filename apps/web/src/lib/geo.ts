@@ -446,11 +446,11 @@ function nearestOnRect(r: Rect, p: Pt): Pt {
  * Places every label greedily (most crowded symbol first, then by id, so the result is deterministic):
  * a plate beside its symbol where one is free, else on a leader line up to about 130 px away, else the
  * name alone, else into the numbered list. No plate touches another plate, any symbol, an obstacle box
- * or line, or leaves the bounds; no leader crosses a plate or a symbol.
+ * or line, or leaves the bounds; no leader crosses a plate or a symbol. When a label found no room, the
+ * pass runs again with the listed labels placed first (a neighbour's plate may have taken the only slot
+ * it had), up to three times, and the result that lists the fewest (then names the fewest) is kept.
  */
 export function placeLabels(items: readonly LabelItem[], obstacles: LabelObstacles): LabelPlacement[] {
-  const boxes = obstacles.boxes ?? [];
-  const lines = obstacles.lines ?? [];
   const symbols: Rect[] = items.map((it) => ({ x: it.x - it.r - 1, y: it.y - it.r - 1, w: 2 * it.r + 2, h: 2 * it.r + 2 }));
   const crowd = (it: LabelItem): number => items.filter((o) => o !== it && Math.hypot(o.x - it.x, o.y - it.y) < 90).length;
   // away from the centre of the neighbours within 90 px (null for a symbol on its own)
@@ -465,6 +465,21 @@ export function placeLabels(items: readonly LabelItem[], obstacles: LabelObstacl
     return len < 2 ? [1, 0] : [dx / len, dy / len];
   };
   const order = [...items].sort((a, b) => crowd(b) - crowd(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const score = (r: readonly LabelPlacement[]): number => r.filter((l) => l.mode === 'list').length * 1000 + r.filter((l) => l.mode === 'name').length;
+  let best = placeInOrder(items, order, obstacles, symbols, outwardOf);
+  for (let attempt = 0; attempt < 3 && score(best) > 0; attempt++) {
+    const first = new Set(best.filter((l) => l.mode !== 'full').map((l) => l.id));
+    const next = placeInOrder(items, [...order.filter((it) => first.has(it.id)), ...order.filter((it) => !first.has(it.id))], obstacles, symbols, outwardOf);
+    if (score(next) >= score(best)) break;
+    best = next;
+  }
+  return best;
+}
+
+/** One greedy pass of placeLabels, in the order given. */
+function placeInOrder(items: readonly LabelItem[], order: readonly LabelItem[], obstacles: LabelObstacles, symbols: readonly Rect[], outwardOf: (it: LabelItem) => Pt | null): LabelPlacement[] {
+  const boxes = obstacles.boxes ?? [];
+  const lines = obstacles.lines ?? [];
   const placed: Rect[] = [];
   const leaders: [Pt, Pt][] = [];
   const result = new Map<string, LabelPlacement>();

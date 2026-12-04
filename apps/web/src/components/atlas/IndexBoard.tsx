@@ -83,12 +83,16 @@ export const boardRowCentre = (i: number): number => BOARD_HERO.header + BOARD_H
 /** The full height of a hero board with `rows` rows (px). */
 export const boardHeight = (rows: number): number => BOARD_HERO.header + BOARD_HERO.row * rows + BOARD_HERO.footer;
 
-/** What a row's link says: "DGT.G1.USE.D2, G1 Frontier · US East · D2 ZDR, $4.805 /M dTok, up 0.31%, sufficient". */
+/**
+ * What a row's link says: "DGT.G1.USE.D2, G1 Frontier · US East · D2 ZDR, $4.805 /M dTok, up 0.31%,
+ * sufficient", then the row's note when it has a value (the period and sample behind it).
+ */
 export function boardRowName(r: BoardRow, loading = false): string {
   const value = loading ? 'reading the chain' : r.value === null ? (r.note ?? 'no official value yet') : `${r.value} ${r.unit}`;
   const delta = loading || r.value === null || r.delta === null || !Number.isFinite(r.delta) ? null : deltaParts(r.delta).words;
   const status = r.status === 'sufficient' ? 'sufficient' : r.status === 'carried' ? 'carried forward' : 'no official value';
-  return [r.label, r.name, value, delta, loading ? null : status].filter(Boolean).join(', ');
+  const note = loading || r.value === null ? null : (r.note ?? null);
+  return [r.label, r.name, value, delta, loading ? null : status, note].filter(Boolean).join(', ');
 }
 
 const ROW_H: Readonly<Record<NonNullable<IndexBoardProps['variant']>, string>> = {
@@ -123,14 +127,15 @@ export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, 
   return (
     <section aria-label={regionLabel ?? title} className={cx(NIGHT_PANEL, 'relative', hero && '@container outline outline-1 outline-offset-[3px] outline-ink', className)} style={style}>
       {hero ? <CornerTicks /> : null}
-      <header className={cx('flex items-start justify-between gap-4 border-b border-rule px-4', hero ? 'h-[58px] pt-3' : 'py-3')}>
+      <header className={cx('flex items-start justify-between gap-3 border-b border-rule px-4', hero ? 'h-[58px] pt-3' : 'py-3')}>
         <div className="min-w-0">
-          <h2 className="type-label text-fg">{title}</h2>
+          {/* one line: the hero's header has a fixed height (the flows end at the rows under it) */}
+          <h2 className="type-label whitespace-nowrap text-fg">{title}</h2>
           <p className="mt-1 text-caption leading-tight text-fg-3">{caption}</p>
         </div>
         {now ? (
           recorded ? (
-            <StatusDot tone="ink" label={<span className="font-mono text-label text-fg-2">recorded · {now}</span>} title="chain time of the recording" className="mt-0.5" />
+            <StatusDot tone="ink" label={<span className="font-mono text-label text-fg-2">recorded {now}</span>} title="chain time of the recording" className="mt-0.5" />
           ) : (
             <StatusDot tone="live" pulse label={<span className="font-mono text-label text-fg-2">{now}</span>} title="chain time of the latest read" className="mt-0.5" />
           )
