@@ -412,12 +412,12 @@ key, quickstart, usage, redeem) · Desk (slices, lifecycle timeline, corridor, r
 Network (chain, contracts + explorer links, L1 + ICM). Faucet button for tUSDC on test networks.
 Local devnet: "Fast-forward" control (keeper time-travel) and live gateway measurements.
 
-**Brand (non-negotiable, from `previous/TnE/BUILD.md`)**: benchmark-administrator look — dense tables,
-rules not cards, IBM Plex Sans/Mono + Martian display (fonts in `previous/TnE/website/public/fonts`),
-2px radius, no gradients, no neon, no glassmorphism, no emoji. Tokens: accent `#1B4D6B`, signal `#8A5A00`
-(only for transacted prices), critical `#9E1B2A`, ok `#1F5F44`. **Every number carries unit + timestamp +
-n** where applicable. Copy rules: no "returns", "ROI", "investment", "yield", "APY", "guaranteed savings",
-"democratise", "seamless", "revolutionary", "unlock"; claims are "we are building", never "we operate"
+**Brand**: the Atlas design system, `docs/DESIGN.md` (it replaced the benchmark-administrator look of
+`previous/TnE/BUILD.md`): a light page with ink type, one signal colour for the primary action and live
+data, night instrument panels for dense data, Funnel Display, Funnel Sans and Spline Sans Mono
+(self-hosted), 2–6 px corners, no gradients, no neon, no glassmorphism, no emoji. **Every number carries
+unit + timestamp + n** where applicable. Copy rules: no "returns", "ROI", "investment", "yield", "APY",
+"guaranteed savings", "democratise", "seamless", "revolutionary", "unlock"; claims are "we are building", never "we operate"
 for things not live. Logos: `previous/TnE/exchange-of-ai-logo/*.svg`.
 
 ## 7. Avalanche L1 (`l1/`)

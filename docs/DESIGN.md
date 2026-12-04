@@ -247,9 +247,11 @@ figures, columns, sheets and charts.
 (`Arrow`, `LinkArrow`, `ExternalMark`, `Tri`, `Symbol` in `components/atlas/icons.tsx`); write "at least",
 "at most", "about" instead of ≥ ≤ ≈.
 
-**Characters in source files.** `test/copy.test.ts` keeps UI source to ASCII plus `· — – … × °` (and, until
-the shell's final step, → ↗ ≥ ≤ ≈, §10.4). Everything else is written so a reviewer can see it:
-- U+2212 minus: `MINUS` from `tokens.ts` (formatters such as `deltaParts` already use it), or `'\u2212'`.
+**Characters in source files.** `test/copy.test.ts` keeps UI source, comments included, to ASCII plus
+`· — – … × °` and the minus sign: the glyphs the faces carry (no arrows or comparison signs; a comment writes
+`->` or `>=`). Everything else is written so a reviewer can see it:
+- U+2212 minus: `MINUS` from `tokens.ts` (formatters such as `deltaParts` already use it), `'\u2212'`, or the
+  sign itself (the test allows it: unlike a no-break space, it is visible in review).
 - U+00A0 no-break space (§6.5): `NBSP` from `tokens.ts`, or `'\u00a0'`. Never pasted: it is invisible.
 - Accented names: from the SDK where they live there (`REGION_INFO` gives "Türkiye"), else escaped
   (`'T\u00fcrkiye'`). The rendered page may of course show them; only the source stays ASCII-safe.
@@ -371,10 +373,11 @@ behaviour stay green; tests that assert old classes or copy are updated by the o
   Every `<label>` of every form uses it (AmountInput, TextField, SelectField, LotStepper, the register form).
 - `LABEL` — `type-label text-fg-3`: the label of a figure, a column, a chart or a sheet; never of a field.
 - `SEGMENT` + `SEGMENT_ITEM` — every segmented control (Window, Which series, Key lifetime, Backend, Which
-  slices, chart ranges, the ticket's tabs): an inset well of items, 36 px (44 on phones and touch). The
-  selected look comes from the ARIA state, so it cannot drift from what a screen reader hears: use
-  `aria-pressed` in a toggle group (`role="group"` with a name), `role="tab"` with `aria-selected` in a
-  `role="tablist"`, `role="radio"` with `aria-checked`, or a native radio inside the label (`has-checked`).
+  slices, chart ranges, the ticket's tabs): an inset well of items, 36 px (on phones and touch screens 44 px
+  items in a 48 px well). The selected look comes from the ARIA state, so it cannot drift from what a screen
+  reader hears: use `aria-pressed` in a toggle group (`role="group"` with a name), `role="tab"` with
+  `aria-selected` in a `role="tablist"`, `role="radio"` with `aria-checked`, or a native radio inside the
+  label (`has-checked`).
   Selected: surface fill, 1 px `edge` border (3.28:1 on the inset by day, 3.13 at night), weight 600, `fg`;
   the others `fg-2`. The focus ring sits inside the item. Arrow keys move between tabs in a tablist.
 - `TAB_LIST` + `TAB_ITEM` — underlined tabs that switch a whole panel (Quickstart's "Language"): the selected
@@ -924,7 +927,8 @@ Index — PageHeader "Compute Price Index" (lede = `LEDE`, glossary print, vwap,
 `useIndexKeys`.
 - Sheet 1 · Keys: IndexBoard `wide` (or KeysTable restyled to it; keep the table name "Index keys"): official
   value, its period and age, n, pairs, volume, the latest period's flags as StatusDots, StepLine sparkline; each
-  row links to its key page.
+  row links to its key page. From 1024 px the sheet sits 32 px under the page header (not the 96 px between
+  sheets), so the first key rows reach the first screen.
 - Sheet 2 · Current period: ProvisionalTable ("Current period, provisional").
 - Sheet 3 · Methodology: the thresholds as a ruled list with their numbers; the flag legend as StatusDots.
 - Sheet 4 · Feeds: FeedsTable ("Feeds") and the Solidity reader (CodeBlock).
@@ -949,7 +953,8 @@ PageHeader "Chain and contracts"; the lede follows the deployment mode (no L1 cl
 - Sheet 2 · Contracts ("Contracts": name, role, address with copy and explorer, code StatusDot).
 - Sheet 3 · Index feeds ("Index feeds"). Sheet 4 · T&E Compute L1 (L1Panel: precompiles "Precompiles", add
   network). Sheet 5 · ICM (IcmPanel; "Single chain: no ICM" stays). Sheet 6 · Local devnet (DevnetPanel with
-  the "Fast-forward chain time" group), local chains only.
+  its own group, "Chain time controls", so the chain strip's /Fast-forward/ group stays the only one on the
+  page), local chains only.
 - Phone: key-value lists stack (label over value); addresses wrap anywhere, each with its copy button.
 
 ### 4.6 Provide `/provide` (provide-use group)
@@ -1184,7 +1189,7 @@ zoom, and with long real values (the longest ticker, an 11-provider map, a 42-ch
 | Quantity | Figure | Table head / label | Prose |
 |---|---|---|---|
 | DGT price | `$4.805` + unit `/M dTok` | "Price · $/M dTok" | "$4.805 /M dTok" (the glossary alone spells "per million dTok") |
-| Slice index | `0.6500` + `per $1 face` | "Value · per $1 face" | same |
+| Slice index | `0.6500` + `per $1 face` (Desk and Index pages) | "Value · per $1 face" | same |
 | Money | `$1,316.06` + the token as unit (`tUSDC`) | "Escrow · tUSDC", cells `$1,316.06` | "$1,316.06 in tUSDC"; never "1,316.06 USDC" without the $ |
 | Lots | `3 lots`, `1 lot` | "Lots" | plural-correct (`noun`, `plural`) |
 | Throughput | `600,000 dTok`, compact `14.4M dTok` in captions | "dTok" | — |
@@ -1258,9 +1263,9 @@ zoom, and with long real values (the longest ticker, an 11-provider map, a 42-ch
 
 | Budget | Limit | Today |
 |---|---|---|
-| Initial JS (the shell and the first route, gzip) | 260 KB | 239 KB |
-| A route's own chunk (gzip) | 60 KB | Desk 18 KB, Series 10.5 KB |
-| CSS (gzip) | 30 KB | 11 KB with the legacy sheets |
+| Initial JS (the shell and the first route, gzip) | 260 KB | the shell (entry and its static imports) 243 KB; with the Overview 336 KB: its chunk 31 KB, the map 20 KB, the ABIs and market reads 20 KB |
+| A route's own chunk (gzip) | 60 KB | Overview 31.7 KB, Series 23.1 KB, Desk 22.1 KB, Provide 13.3 KB |
+| CSS (gzip) | 30 KB | 14 KB |
 | Fonts on the first screen | the three latin cuts, about 72 KB, preloaded | — |
 | Map assets (gzip, all of them) | 40 KB | 13.5 KB (`assets/atlas/land.ts`) |
 | Largest Contentful Paint (static build, cable) | 2.0 s | — |
@@ -1312,25 +1317,29 @@ report.
 - Sticky parts: `sticky top-(--a-header)` (§2.4), never a hard-coded 64 px.
 - **Only what the theme generates.** Tailwind's default type scale, shadows, radii and palette are removed, so
   `text-sm`, `text-xs`, `shadow-md`, `rounded-lg`, `bg-gray-100` and the like compile to nothing and fail
-  silently; bare `rounded` still resolves to the legacy `--radius` and breaks when the bridge goes.
+  silently; bare `rounded` reads a `--radius` the theme does not define.
   `test/atlasTokens.test.ts` scans every string literal under `src/` and fails on them. Use `text-ui`,
   `text-caption`, `shadow-pop`, `rounded-sm`, `rounded-md` and the role colours instead.
 
-### 10.3 The legacy layer (while pages migrate)
+### 10.3 The legacy layer (removed)
 
-`atlas.css` loads the pre-Atlas stylesheets (`tokens.css`, `base.css`, `components.css`, `pages.css`) in a
-cascade layer below Tailwind's utilities, and points their variables at Atlas values (one light theme, the
-Atlas faces). So:
+The pre-Atlas stylesheets (`tokens.css`, `base.css`, `components.css`, `pages.css`), the bridge layer that
+pointed their variables at Atlas values and `public/fonts/` were deleted at the final integration, once no
+page or shared component used a legacy class or variable. `atlas.css` keeps, in `@layer atlas`, the element
+defaults the pages were built and reviewed on (any utility on an element beats them):
 
-- an unmigrated page still renders, already in Atlas faces and colours;
-- any Tailwind utility on an element beats every legacy rule, whatever its selector;
-- legacy element defaults still apply to new markup until the shell removes `base.css`: `p { max-width: 68ch
-  }`, `h1–h4 { font-weight: 500 }`, `a { color: var(--fg) }`, `pre { font-size: 13px }`, `svg { display:
-  block }`. Set what you need with utilities (`max-w-none`, `font-semibold`);
-- the legacy class names `table` and `table-caption` are also Tailwind utilities: atlas.css keeps them out of
-  the generated CSS; never use them as utilities;
-- do not add rules to the legacy files. When every page and shared component has moved off the legacy classes,
-  the shell team deletes the four files, the bridge layer in atlas.css and `public/fonts/` (§10.4).
+- `body`: tabular figures by font-variant and by `font-feature-settings: 'tnum'` (so `ch`, the unit of
+  `max-w-prose` and of the 60ch measures, is the width of a tabular figure), `text-rendering:
+  optimizeLegibility`, `overflow-x: hidden`;
+- `p { max-width: 68ch }`: running text keeps a reading measure; a paragraph that may run wider says so with
+  `max-w-none`;
+- links: the underline 3 px below the text, 1 px thick in running text (`p`, `li`, `dd`); colour and the
+  underline itself come from utilities;
+- `code`, `kbd`, `samp`, `pre` in the mono face at `text-code`; `pre` scrolls sideways inside its box;
+- `button` shows the pointer, a disabled one the not-allowed cursor; `::selection` inverts fg and ground.
+
+Headings have no weight of their own (Tailwind's preflight resets them): the type scale sets it (`text-h1`
+… `text-h3` carry 600), or a utility does. Page-specific rules never go into `atlas.css`; use utilities.
 
 ### 10.4 Done means
 
@@ -1344,8 +1353,8 @@ Atlas faces). So:
 4. **The series gate**: at 1440 × 900 the bottom of the ticket's Buy button is at most 860 px from the top (900
    with the Demo snapshot banner), measured by script on a series in trading, as a visitor and acting as a
    buyer.
-5. No banned word, no glyph the fonts lack, no utility outside the theme; at the end, `test/copy.test.ts` drops
-   → ↗ ≥ ≤ ≈ from its glyph list (shell team, once no source file uses them).
+5. No banned word, no glyph the fonts lack (`test/copy.test.ts` allows `· — – … × °` and the minus sign beyond
+   ASCII), no utility outside the theme.
 6. Your report lists your files, decisions, screenshots, test results and anything you need from another team.
 
 ### 10.5 Build order, cut list and fallbacks
@@ -1412,3 +1421,9 @@ key's prints came from on the key page.
 Also found while checking the primitives, and fixed: the map's degree labels were drawn under the land dots
 (they now sit on plates above them); the collateral ribbon was 55% transparent (now solid); the vertical
 rail drew a stray dash after its last station.
+
+Final integration (round 3): the legacy stylesheets, their bridge and `public/fonts/` are gone, and the element
+defaults the pages were reviewed on live in `atlas.css` (§10.3), checked element by element against the pages
+before the removal; the copy test allows only the glyphs the faces carry (§2.3); the footer quotes
+`MODE_TEXT` from `lib/modeText.ts`, and the Overview reads the gateway through `lib/gatewayQueries.ts` and its
+code card through `lib/quickstart.ts`, so neither the shell nor the Overview loads the other pages' code (§9).
