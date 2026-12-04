@@ -29,12 +29,14 @@ import { allowanceText, countText, durationText, moneyText, noun, timeCell, time
 import { parseDecimalInput } from '../../lib/input.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { isSnapshotChain } from '../../lib/snapshot.js';
-import { cx, PANEL } from '../atlas/classes.js';
+import { cx, LABEL, PANEL } from '../atlas/classes.js';
 import { ExternalMark } from '../atlas/icons.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot } from '../atlas/StatusDot.js';
 import { TimeRail } from '../atlas/TimeRail.js';
+import { useMinWidth } from '../atlas/useMediaQuery.js';
 import { AmountInput } from '../AmountInput.js';
+import { CopyButton } from '../CopyButton.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
 import { TxButton } from '../TxButton.js';
@@ -73,20 +75,50 @@ const timeSpan = (seconds: bigint, adjective = false): string => {
   return adjective ? `${n}-${unit}` : `${n} ${unit}${n === 1n ? '' : 's'}`;
 };
 
-/** The exit as a route through chain time: requested, window opens, window closes; now marked. */
+/** The exit as a route through chain time: requested, window opens, window closes; now marked. Stacked on phones. */
 function ExitRail({ view, status, now, chainId }: { readonly view: VaultView; readonly status: ExitStatus; readonly now: bigint; readonly chainId: number }) {
+  const wide = useMinWidth('md', true);
   const stations = exitStations(view.exitRules, status, now);
   if (!stations) return null;
   const recorded = isSnapshotChain(chainId);
   return (
     <TimeRail
-      variant="compact"
+      variant={wide ? 'compact' : 'vertical'}
       label={status.phase === 'none' ? 'An exit requested now' : 'Your exit'}
       now={Number(now)}
       timeText={(t) => timeCell(BigInt(Math.round(t)))}
       nowText={`${recorded ? 'Recorded' : 'Now'} · ${timeCell(now)}`}
       stations={stations.map((s) => ({ key: s.key, label: s.label, at: Number(s.at), caution: s.caution }))}
     />
+  );
+}
+
+/**
+ * For a visitor (no wallet, or none viewed as): how an exit runs on this fund, drawn as the route a
+ * request made now would take on chain time, from the fund's own cooldown and window.
+ */
+export function ExitPreview({ view, chainId }: { readonly view: VaultView; readonly chainId: number }) {
+  const clock = useChainNow(chainId, 5_000);
+  const now = clock > view.now ? clock : view.now;
+  const rules = view.exitRules;
+  if (!rules) return null;
+  const status = exitStatus(view, { shares: 0n, exit: null }, now);
+  return (
+    <section aria-labelledby="exit-preview-head" className={cx(PANEL, 'flex min-w-0 flex-col gap-5 p-5 md:p-6')}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 id="exit-preview-head" className="type-display text-h3 text-fg">
+          How an exit runs
+        </h3>
+        <span className="text-caption text-fg-3">
+          cooldown {durationText(rules.cooldown)} · window {durationText(rules.window)}
+        </span>
+      </div>
+      <ExitRail view={view} status={status} now={now} chainId={chainId} />
+      <p className="max-w-prose text-caption text-fg-2">
+        A depositor requests an exit, waits out the {timeSpan(rules.cooldown, true)} cooldown, then withdraws inside a {timeSpan(rules.window, true)} window. The
+        rail shows a request made now; a window that passes unused needs a new request.
+      </p>
+    </section>
   );
 }
 
@@ -116,34 +148,38 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
       <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-10 lg:grid-cols-12">
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-5">
           {a && status ? (
-            <Kv
-              label="Your figures"
-              items={[
-                { label: 'Shares', value: sharesText(a.shares, view.decimals, view.symbol) },
-                { label: 'Worth now', value: `${moneyText(a.assets)} ${symbol}` },
-                twoStep ? { label: 'Exit', value: exitSummary(status) } : null,
-                twoStep && a.exit
-                  ? {
-                      label: 'Covered by the request',
-                      value: `${sharesText(status.covered, view.decimals, view.symbol)}${status.uncovered > 0n ? ` · ${sharesText(status.uncovered, view.decimals, view.symbol)} not covered` : ''}`,
-                    }
-                  : null,
-                { label: 'Withdrawable now', value: `${moneyText(a.maxWithdraw)} ${symbol}` },
-                { label: 'Wallet', value: `${moneyText(a.balance)} ${symbol}` },
-                {
-                  label: 'Allowance to the fund',
-                  value:
-                    a.allowance >= UNLIMITED ? (
-                      <span className="text-caution">
-                        <StatusDot tone="caution" label="unlimited approval" />
-                        <span className="block text-caption">you can revoke it in your wallet</span>
-                      </span>
-                    ) : (
-                      allowanceText(a.allowance)
-                    ),
-                },
-              ]}
-            />
+            <div className="min-w-0">
+              <p className={LABEL}>This account</p>
+              <Kv
+                className="mt-2"
+                label="Your figures"
+                items={[
+                  { label: 'Shares', value: sharesText(a.shares, view.decimals, view.symbol) },
+                  { label: 'Worth now', value: `${moneyText(a.assets)} ${symbol}` },
+                  twoStep ? { label: 'Exit', value: exitSummary(status) } : null,
+                  twoStep && a.exit
+                    ? {
+                        label: 'Covered by the request',
+                        value: `${sharesText(status.covered, view.decimals, view.symbol)}${status.uncovered > 0n ? ` · ${sharesText(status.uncovered, view.decimals, view.symbol)} not covered` : ''}`,
+                      }
+                    : null,
+                  { label: 'Withdrawable now', value: `${moneyText(a.maxWithdraw)} ${symbol}` },
+                  { label: 'Wallet', value: `${moneyText(a.balance)} ${symbol}` },
+                  {
+                    label: 'Allowance to the fund',
+                    value:
+                      a.allowance >= UNLIMITED ? (
+                        <span className="text-caution">
+                          <StatusDot tone="caution" label="unlimited approval" />
+                          <span className="block text-caption">you can revoke it in your wallet</span>
+                        </span>
+                      ) : (
+                        allowanceText(a.allowance)
+                      ),
+                  },
+                ]}
+              />
+            </div>
           ) : null}
           <div className={cx(PANEL, 'flex min-w-0 flex-col gap-4 p-5 md:p-6')}>
             <AmountInput
@@ -316,8 +352,11 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
             </span>
           </span>
         ) : (
-          <span className="type-key" title={c.claimId}>
-            {c.claimId.slice(0, 10)}…
+          <span className="inline-flex items-center gap-2 whitespace-nowrap">
+            <span className="type-key" title={c.claimId}>
+              {`${c.claimId.slice(0, 6)}…${c.claimId.slice(-4)}`}
+            </span>
+            <CopyButton text={c.claimId} what="claim id" />
           </span>
         ),
     },
@@ -338,18 +377,23 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
     },
     {
       key: 'tx',
-      header: 'Tx',
+      header: 'Transaction',
       hidePhone: true,
       render: (c) => {
+        // A middle ellipsis with the whole hash as its title and, in the same row, the explorer link or a copy button (DESIGN §6.6).
         const href = explorerUrl(protocol.chainId, 'tx', c.transactionHash, protocol.explorer);
+        const short = `${c.transactionHash.slice(0, 6)}…${c.transactionHash.slice(-4)}`;
         return href ? (
           <a className={cx(INK_LINK, 'type-key whitespace-nowrap')} href={href} target="_blank" rel="noreferrer" title={c.transactionHash}>
-            {c.transactionHash.slice(0, 10)}…
+            {short}
             <ExternalMark className="ml-0.5 align-[-0.125em]" />
           </a>
         ) : (
-          <span className="type-key" title={`${c.transactionHash} (no block explorer on this network)`}>
-            {c.transactionHash.slice(0, 10)}…
+          <span className="inline-flex items-center gap-2 whitespace-nowrap">
+            <span className="type-key" title={`${c.transactionHash} (no block explorer on this network)`}>
+              {short}
+            </span>
+            <CopyButton text={c.transactionHash} what={`transaction of the claim paid ${timeCell(c.timestamp)}`} />
           </span>
         );
       },

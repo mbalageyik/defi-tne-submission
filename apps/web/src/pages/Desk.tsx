@@ -15,6 +15,7 @@ import { CorridorBar } from '../components/desk/Corridor.js';
 import { DeskParams, IntakePanel, KybPanel } from '../components/desk/Intake.js';
 import { Kv } from '../components/desk/Kv.js';
 import { ProvenanceLine } from '../components/desk/ProvenanceLine.js';
+import { DeskRoute } from '../components/desk/Route.js';
 import { askTone, INK_LINK, isOpenSlice, SliceStateDot, SliceTable, Who } from '../components/desk/SliceTable.js';
 import { sliceStatus } from '../components/desk/status.js';
 import { SliceTimelineView } from '../components/desk/Timeline.js';
@@ -135,6 +136,7 @@ function DeskView() {
           dek={d ? (counts ? `On the desk: ${counts}.` : 'No slice is on the desk yet.') : 'Every slice offered on the desk, newest first.'}
           aside={d ? <ProvenanceLine chainId={protocol.chainId} block={d.head.number} at={d.now} /> : undefined}
         />
+        {d && d.slices.length > 0 ? <DeskRoute slices={d.slices} className="mt-10" /> : null}
         <div className="mt-8 flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <span className="flex flex-wrap items-center gap-3">
             <span className={LABEL} id="which-slices">
@@ -374,21 +376,25 @@ function SliceDetailView({
           }
         />
         <StatStrip lead label="Slice figures">
-          <Stat label={`Face value · ${symbol}`} value={s.faceValue > 0n ? moneyText(s.faceValue) : null} missing="set at attestation" note="the commitment's remaining value" />
+          <Stat label={`Face value · ${symbol}`} size="xl" value={s.faceValue > 0n ? moneyText(s.faceValue) : null} missing="set at attestation" note="the commitment's remaining value" />
           <Stat
             label={`Ask · ${symbol}`}
+            size="m"
             value={s.askPrice > 0n ? moneyText(s.askPrice) : null}
             missing="set when the seller lists"
             note={tone === 'transacted' ? 'printed' : tone === 'posted' ? 'posted' : undefined}
           />
           <Stat
             label={`Escrow · ${symbol}`}
+            size="m"
             value={moneyText(s.escrowed)}
             note={cash && s.escrowed > 0n ? `ask + buyer fee ${moneyText(cash.buyerFee)}` : 'held from match until settlement or refund'}
           />
-          <Stat label={`Bond · ${symbol}`} value={moneyText(s.bond)} note={s.bond > 0n ? 'returned at settlement' : `listing bond ${moneyText(d.listingBond)}`} />
+          <Stat label={`Bond · ${symbol}`} size="m" value={moneyText(s.bond)} note={s.bond > 0n ? 'returned at settlement' : `listing bond ${moneyText(d.listingBond)}`} />
           <Stat
-            label="Slice index · per $1 face"
+            label="Slice index"
+            size="m"
+            unit="per $1 face"
             value={d.indexValue > 0n ? sliceValueText(d.indexValue) : null}
             missing="no official value yet"
             note={

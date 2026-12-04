@@ -18,7 +18,8 @@ import { Kv } from '../src/components/desk/Kv.js';
 import { ProvenanceLine, provenanceParts } from '../src/components/desk/ProvenanceLine.js';
 import { sliceStatus } from '../src/components/desk/status.js';
 import { exitStations, exitStatus, type ExitRules } from '../src/lib/assurance.js';
-import { chainsWithDesk, corridorView, parseSliceId, stageCounts } from '../src/lib/desk.js';
+import { chainsWithDesk, corridorView, deskRoute, parseSliceId, stageCounts } from '../src/lib/desk.js';
+import { DeskRoute } from '../src/components/desk/Route.js';
 import { NotFoundPage } from '../src/pages/NotFound.js';
 
 const html = (node: ReactNode): string => renderToStaticMarkup(<MemoryRouter initialEntries={['/nowhere/at-all']}>{node}</MemoryRouter>);
@@ -44,6 +45,40 @@ describe('desk page helpers', () => {
     );
     assert.equal(stageCounts(at(SliceState.Intake, SliceState.Attested)), '2 in review');
     assert.equal(stageCounts([]), null);
+  });
+});
+
+describe('where the slices stand', () => {
+  const at = (...states: number[]) => states.map((state) => ({ state }));
+
+  it('counts the slices at each station of the route, the review states as one, and the exits taken in lifecycle order', () => {
+    const r = deskRoute(at(SliceState.Intake, SliceState.Attested, SliceState.Listed, SliceState.Printed, SliceState.Printed, SliceState.Refused, SliceState.Withdrawn));
+    assert.deepEqual(
+      r.stations.map((s) => [s.label, s.count]),
+      [
+        ['In review', 2],
+        ['Listed', 1],
+        ['Matched', 0],
+        ['Consent requested', 0],
+        ['Consented', 0],
+        ['Executed', 0],
+        ['Settled', 0],
+        ['Printed', 2],
+      ],
+    );
+    assert.deepEqual(r.exits.map((e) => [e.label, e.count]), [['Withdrawn', 1], ['Refused', 1]]);
+    assert.deepEqual(deskRoute([]).exits, []);
+    assert.ok(deskRoute([]).stations.every((s) => s.count === 0));
+  });
+
+  it('draws the route as an ordered list: each station its count and name, filled where a slice stands, and the exits with their words', () => {
+    const out = renderToStaticMarkup(<DeskRoute slices={at(SliceState.Listed, SliceState.Printed, SliceState.Refused)} />);
+    assert.match(out, /<ol aria-label="Where the slices stand"/);
+    const t = text(out);
+    assert.match(t, /^0 In review 1 Listed 0 Matched 0 Consent requested 0 Consented 0 Executed 0 Settled 1 Printed 1 Closed without a sale 1 refused/);
+    assert.equal(out.split('border-fg bg-fg').length - 1, 3, 'two stations and the exits hold a slice');
+    // never the live colour: a listed slice is not live data
+    assert.ok(!/magenta|live/.test(out));
   });
 });
 
@@ -157,7 +192,7 @@ describe('not found', () => {
   it('names the address asked for and the two places to go, on an empty stretch of the map', () => {
     const out = html(<NotFoundPage />);
     const t = text(out);
-    assert.match(t, /^Off the map No page at this address Nothing of Exchange of AI lives at \/nowhere\/at-all ?\./);
+    assert.match(t, /^Off the map No page at this address Nothing of Exchange of AI lives at \/nowhere\/at-all ?; the two pages below are good places to pick up the route\./);
     assert.match(t, /Where to go Overview .+ Markets /);
     assert.match(out, /href="\/"/);
     assert.match(out, /href="\/markets"/);

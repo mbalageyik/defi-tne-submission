@@ -15,6 +15,7 @@ import { cx, FIELD_LABEL, LABEL, PANEL } from '../atlas/classes.js';
 import { StatusDot } from '../atlas/StatusDot.js';
 import { SelectField, TextField } from '../TextField.js';
 import { TxButton } from '../TxButton.js';
+import { Missing } from '../Value.js';
 import { Kv } from './Kv.js';
 
 export const EMPTY_INTAKE: IntakeForm = { instrument: KNOWN_INSTRUMENTS[0] ?? '', region: 0, units: '', unit: 'PTU', termMonths: '', billing: 'prepaid' };
@@ -109,7 +110,7 @@ export function KybPanel({ protocol, snapshot }: { readonly protocol: DeployedPr
   const valid = isAddress(target);
   const error = target && !valid ? 'Not an address' : undefined;
   const can = a?.roles.kyb ? undefined : a ? 'Needs the KYB role' : 'Connect a wallet';
-  const roles = a ? [a.roles.attestor ? 'attestor' : null, a.roles.kyb ? 'KYB' : null, a.roles.operator ? 'operator' : null].filter(Boolean).join(' · ') || 'none' : '—';
+  const roles = a ? [a.roles.attestor ? 'attestor' : null, a.roles.kyb ? 'KYB' : null, a.roles.operator ? 'operator' : null].filter(Boolean).join(' · ') || 'none' : <Missing why="no wallet connected" />;
   return (
     <div className={cx(PANEL, 'flex min-w-0 flex-col gap-4 p-5 md:p-6')}>
       <Kv

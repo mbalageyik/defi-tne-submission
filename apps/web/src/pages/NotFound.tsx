@@ -27,8 +27,8 @@ export function NotFoundPage() {
         title="No page at this address"
         lede={
           <>
-            Nothing of Exchange of AI lives at <span className="break-code type-key text-[0.92em] text-fg">{pathname}</span>. These two pages are good places
-            to pick up the route.
+            Nothing of Exchange of AI lives at <span className="break-code type-key text-[0.92em] text-fg">{pathname}</span>; the two pages below are good
+            places to pick up the route.
           </>
         }
       />

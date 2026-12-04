@@ -965,3 +965,45 @@ export function stageCounts(slices: readonly Pick<SliceRecord, 'state'>[]): stri
   if (parts.length === 0) return null;
   return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]!}`;
 }
+
+/** A station of the route every slice travels, with how many slices stand at it now. */
+export interface DeskStation {
+  readonly key: string;
+  /** The station's name: "In review", "Consent requested". */
+  readonly label: string;
+  /** The slice states the station holds (In review holds the four before listing). */
+  readonly states: readonly number[];
+  readonly count: number;
+}
+
+/** An exit some slices took off the route, with how many. */
+export interface DeskExit {
+  readonly state: number;
+  readonly label: string;
+  readonly count: number;
+}
+
+const ROUTE: readonly { readonly key: string; readonly label: string; readonly states: readonly number[] }[] = [
+  { key: 'review', label: 'In review', states: [SliceState.Intake, SliceState.Attested, SliceState.KybCleared, SliceState.ConsentPrecheck] },
+  { key: 'listed', label: 'Listed', states: [SliceState.Listed] },
+  { key: 'matched', label: 'Matched', states: [SliceState.Matched] },
+  { key: 'consent', label: 'Consent requested', states: [SliceState.ConsentRequested] },
+  { key: 'consented', label: 'Consented', states: [SliceState.Consented] },
+  { key: 'executed', label: 'Executed', states: [SliceState.Executed] },
+  { key: 'settled', label: 'Settled', states: [SliceState.Settled] },
+  { key: 'printed', label: 'Printed', states: [SliceState.Printed] },
+];
+
+/**
+ * Where the slices on the desk stand, as the stations of the route every slice travels (the four review
+ * states before listing make one station) and the exits taken off it, in lifecycle order; an exit with no
+ * slice is left out.
+ */
+export function deskRoute(slices: readonly Pick<SliceRecord, 'state'>[]): { readonly stations: DeskStation[]; readonly exits: DeskExit[] } {
+  const count = (state: number): number => slices.filter((s) => s.state === state).length;
+  const stations = ROUTE.map((r) => ({ ...r, count: r.states.reduce((n, state) => n + count(state), 0) }));
+  const onRoute = new Set(ROUTE.flatMap((r) => r.states));
+  const exitStates = [...new Set(slices.map((s) => s.state).filter((state) => !onRoute.has(state)))].sort((a, b) => a - b);
+  const exits = exitStates.map((state) => ({ state, label: label(state), count: count(state) }));
+  return { stations, exits };
+}

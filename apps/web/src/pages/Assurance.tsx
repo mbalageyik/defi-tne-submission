@@ -7,7 +7,7 @@
 import { Link } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { formatDecimal } from '@tne/sdk';
-import { CapFigure, CoverLog, LevyTable, YourShare } from '../components/assurance/Fund.js';
+import { CapFigure, CoverLog, ExitPreview, LevyTable, YourShare } from '../components/assurance/Fund.js';
 import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { StatStrip } from '../components/atlas/StatStrip.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
@@ -54,29 +54,28 @@ function AddressText({ address }: { readonly address: string }) {
 /** Seed accounts offered on the local devnet: the liquidity provider. */
 export const ASSURANCE_DEMO_ACCOUNTS = [16] as const;
 
-/** The fund's figures; every value the em dash while the chain is read. */
+/** The fund's figures; every value the em dash while the chain is read. The lead carries the time of the read. */
 function Figures({ v, symbol }: { readonly v: VaultView | undefined; readonly symbol: string }) {
   const reading = 'reading the chain';
-  const at = v?.head.timestamp;
   return (
     <StatStrip lead label="Fund figures">
-      <Stat label={`Fund assets · ${symbol}`} value={v ? moneyText(v.totalAssets) : null} missing={reading} at={at} />
+      <Stat label={`Fund assets · ${symbol}`} size="xl" value={v ? moneyText(v.totalAssets) : null} missing={reading} at={v?.head.timestamp} />
       <Stat
         label="Shares"
+        size="m"
         value={v ? formatDecimal(v.totalSupply, { decimals: v.decimals, dp: 2 }) : null}
         unit={v?.symbol}
         missing={reading}
         note={v ? `1 ${v.symbol} = ${formatDecimal(v.sharePrice, { decimals: 6, dp: 6 })} ${symbol}` : undefined}
-        at={at}
       />
-      <Stat label={`Levies received · ${symbol}`} value={v ? moneyText(v.totalLevies) : null} missing={reading} n={v ? [v.levyCount, noun(v.levyCount, 'levy', 'levies')] : undefined} />
-      <Stat label={`Cover paid · ${symbol}`} value={v ? moneyText(v.totalCovered) : null} missing={reading} n={v ? [v.covers.length, noun(v.covers.length, 'claim')] : undefined} />
+      <Stat label={`Levies received · ${symbol}`} size="m" value={v ? moneyText(v.totalLevies) : null} missing={reading} n={v ? [v.levyCount, noun(v.levyCount, 'levy', 'levies')] : undefined} />
+      <Stat label={`Cover paid · ${symbol}`} size="m" value={v ? moneyText(v.totalCovered) : null} missing={reading} n={v ? [v.covers.length, noun(v.covers.length, 'claim')] : undefined} />
       <Stat
         label={`Cap per claim · ${symbol}`}
+        size="m"
         value={v ? moneyText(v.coverCap) : null}
         missing={reading}
         note={v ? `${bpsText(v.capBps)} of assets, at most ${moneyText(v.capAbsolute)}` : undefined}
-        at={at}
       />
     </StatStrip>
   );
@@ -111,14 +110,16 @@ function AssuranceView() {
           id="share-head"
           dek={
             a && a.shares > 0n
-              ? `${formatDecimal(a.shares, { decimals: v.decimals, dp: 2 })} ${v.symbol}, worth ${moneyText(a.assets)} ${symbol} at today's share price.`
+              ? `${formatDecimal(a.shares, { decimals: v.decimals, dp: 2 })} ${v.symbol}, worth ${moneyText(a.assets)} ${symbol} at the current share price.`
               : 'Deposits mint shares of the fund and carry the risk of the cover it pays; they leave in two steps.'
           }
           aside={
-            <span className="inline-flex max-w-full flex-col gap-2 lg:items-end">
-              <span>ERC-4626 shares of {v.name} ·</span>
-              <AddressText address={v.address} />
-              <CopyButton text={v.address} what="fund address" />
+            <span className="flex min-w-0 flex-col items-start gap-2 lg:items-end">
+              <span>ERC-4626 shares of {v.name}</span>
+              <span className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-2 lg:justify-end">
+                <AddressText address={v.address} />
+                <CopyButton text={v.address} what="fund address" />
+              </span>
             </span>
           }
         />
@@ -126,7 +127,14 @@ function AssuranceView() {
           {address ? (
             <YourShare protocol={protocol} view={v} symbol={symbol} />
           ) : (
-            <ConnectPrompt chainId={protocol.chainId} purpose="deposit to the fund or withdraw your share" accounts={ASSURANCE_DEMO_ACCOUNTS} />
+            <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-8 lg:grid-cols-12">
+              <div className="min-w-0 lg:col-span-5">
+                <ConnectPrompt chainId={protocol.chainId} purpose="deposit to the fund or withdraw your share" accounts={ASSURANCE_DEMO_ACCOUNTS} />
+              </div>
+              <div className="min-w-0 lg:col-span-7">
+                <ExitPreview view={v} chainId={protocol.chainId} />
+              </div>
+            </div>
           )}
         </div>
       </section>
@@ -142,7 +150,7 @@ function AssuranceView() {
         <div className="mt-8 grid min-w-0 grid-cols-1 gap-x-10 gap-y-12 lg:grid-cols-12">
           <div className="flex min-w-0 flex-col gap-6 lg:col-span-7">
             <h3 className="type-display text-h3 text-fg">The cap</h3>
-            <p className="break-code rounded-sm bg-inset px-4 py-3 font-mono text-ui text-fg">{capText(v)}</p>
+            <p className="night m-0 max-w-none break-code rounded-md border border-night-line bg-night-3 px-4 py-3 font-mono text-code text-fg">{capText(v)}</p>
             <CapFigure view={v} symbol={symbol} />
             <p className="max-w-prose text-body text-fg-2">
               One claim is one seller in one series. When a seller delivers short, buyers get the undelivered notional back plus an imbalance payment:

@@ -1,8 +1,8 @@
 /**
- * The slice list of the Desk (docs/DESIGN.md §4.8): id, instrument and terms, hub, face value, ask, sale
- * mode, state as a StatusDot with its word, seller and the last change. Prices are ink (§2.2.7): the ask
- * is posted until the slice settles, which the state and the caption say. On phones each row is a
- * block (DataTable's stacked layout), one DOM for every width.
+ * The slice list of the Desk (docs/DESIGN.md §4.8): id, instrument with its terms and hub, state as a
+ * StatusDot with its word and since when, face value, ask with its sale mode, and seller. Prices are ink
+ * (§2.2.7): the ask is posted until the slice settles, which the state and the caption say. On phones each
+ * row is a block (DataTable's stacked layout), one DOM for every width.
  */
 import { Link } from 'react-router-dom';
 import { REGION_INFO, SALE_MODE_LABELS, SliceState, isTerminalSliceState, regionCode, shortAddress } from '@tne/sdk';
@@ -65,6 +65,10 @@ export function SliceTable({
   readonly symbol: string;
 }) {
   const me = snapshot.account?.address.toLowerCase();
+  // Six columns, so the table reads at 768 px without scrolling: the hub joins the instrument's terms, the
+  // last change the state ("since ..."), the sale mode the ask. Phone blocks (DESIGN §4.8): the id, the
+  // instrument with its terms and hub, the state, then face and ask; the instrument and the state read
+  // without a caption there (`label: ''`), the seller stays in the table from 640 px.
   const columns: Column<SliceRecord>[] = [
     {
       key: 'id',
@@ -81,24 +85,34 @@ export function SliceTable({
     {
       key: 'instrument',
       header: 'Instrument',
+      label: '',
       block: true,
       render: (s) => {
         const terms = termsSummary(s.terms);
+        const hub = REGION_INFO[s.region as keyof typeof REGION_INFO]?.name ?? regionCode(s.region);
         return (
           <span className="flex min-w-0 flex-col">
             <span title={s.instrument} className="min-w-0">
               {s.instrumentName ? <KeyText text={s.instrumentName} /> : <span className="type-key">{`${s.instrument.slice(0, 10)}…`}</span>}
             </span>
-            {terms ? <span className="text-caption text-fg-3">{terms}</span> : null}
+            <span className="text-caption text-fg-3">{terms ? `${terms} · ${hub}` : hub}</span>
           </span>
         );
       },
     },
     {
-      key: 'hub',
-      header: 'Hub',
-      mono: true,
-      render: (s) => <span title={REGION_INFO[s.region as keyof typeof REGION_INFO]?.name}>{regionCode(s.region)}</span>,
+      key: 'state',
+      header: 'State',
+      label: '',
+      block: true,
+      render: (s) => (
+        <span className="flex min-w-0 flex-col">
+          <span className="whitespace-nowrap">
+            <SliceStateDot state={s.state} />
+          </span>
+          <span className="whitespace-nowrap text-caption text-fg-3">since {timeCell(s.updatedAt)}</span>
+        </span>
+      ),
     },
     {
       key: 'face',
@@ -112,21 +126,22 @@ export function SliceTable({
       header: `Ask · ${symbol}`,
       label: 'Ask',
       align: 'right',
-      render: (s) => (askTone(s) === null ? <Missing why="set when the seller lists" /> : moneyText(s.askPrice)),
+      render: (s) =>
+        askTone(s) === null ? (
+          <Missing why="set when the seller lists" />
+        ) : (
+          <span className="inline-flex flex-col items-end">
+            <span>{moneyText(s.askPrice)}</span>
+            <span className="text-caption text-fg-3">{SALE_MODE_LABELS[s.mode as keyof typeof SALE_MODE_LABELS] ?? `mode ${s.mode}`} mode</span>
+          </span>
+        ),
     },
-    {
-      key: 'mode',
-      header: 'Mode',
-      render: (s) => (s.askPrice > 0n ? (SALE_MODE_LABELS[s.mode as keyof typeof SALE_MODE_LABELS] ?? `mode ${s.mode}`) : <Missing why="chosen when the seller lists" />),
-    },
-    { key: 'state', header: 'State', nowrap: true, render: (s) => <SliceStateDot state={s.state} /> },
     {
       key: 'seller',
       header: 'Seller',
       hidePhone: true,
       render: (s) => <Who address={s.seller} names={names} chainId={protocol.chainId} you={s.seller.toLowerCase() === me} />,
     },
-    { key: 'updated', header: 'Updated (UTC)', label: 'Updated', align: 'right', nowrap: true, hidePhone: true, render: (s) => timeCell(s.updatedAt) },
   ];
   return (
     <DataTable
