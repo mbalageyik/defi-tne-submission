@@ -77,7 +77,10 @@ export function stepSegments(points: readonly StepPoint[], x: (t: number) => num
 export function StepLine({ points, unit, valueText, timeText, height, spark = false, sparkWidth = 96, live = false, running, label = 'Index history', className }: StepLineProps) {
   const [ref, measured] = useElementWidth<HTMLDivElement>();
   const fonts = useFontsReady();
-  const sorted = useMemo(() => [...points].sort((a, b) => a.t - b.t), [points]);
+  // Callers build a fresh array on every poll: the geometry below (and its tick measurements) is kept
+  // while the points themselves are the same (docs/DESIGN.md §9).
+  const pointsKey = points.map((p) => `${p.t}:${p.value ?? ''}:${p.carried === true ? 1 : 0}`).join(',');
+  const sorted = useMemo(() => [...points].sort((a, b) => a.t - b.t), [pointsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const width = spark ? sparkWidth : measured;
   const H = height ?? (spark ? 24 : 220);
   const runV = running && Number.isFinite(running.value) ? running.value : undefined;
@@ -87,8 +90,10 @@ export function StepLine({ points, unit, valueText, timeText, height, spark = fa
   const axisRight = spark ? 4 : 56;
   const runRoom = runV !== undefined ? (spark ? 10 : 18) : 0;
   const pad = spark ? { top: 3, right: axisRight + runRoom, bottom: 3, left: 1 } : { top: 14, right: axisRight + runRoom, bottom: 26, left: 4 };
-  const values = sorted.map((p) => p.value);
-  const ext = extent(runV !== undefined ? [...values, runV] : values);
+  const ext = useMemo(() => {
+    const values = sorted.map((p) => p.value);
+    return extent(runV !== undefined ? [...values, runV] : values);
+  }, [sorted, runV]);
 
   const geo = useMemo(() => {
     if (width <= 0 || sorted.length === 0 || !ext) return null;

@@ -26,7 +26,7 @@ import { dTokText } from '../src/components/use/Usage.js';
 import { capText, type VaultView } from '../src/lib/assurance.js';
 import { demoAccountAt, shortDemoName } from '../src/lib/demoAccounts.js';
 import { checkIntake, toSliceRecord, type DeskSnapshot, type SliceDetail, type SliceRecord, type SliceTransitionEvent } from '../src/lib/desk.js';
-import { timeCell, timeText } from '../src/lib/format.js';
+import { clockText, timeCell, timeText } from '../src/lib/format.js';
 import { SDK_THRESHOLDS, type IndexKeysView, type KeyDetail } from '../src/lib/indexData.js';
 import type { IndexPointData } from '../src/lib/market.js';
 import { MODE_TEXT, type NetworkLive } from '../src/lib/networkInfo.js';
@@ -371,7 +371,7 @@ describe('Index pages with the chain read', () => {
     assert.match(t, /^Index Compute Price Index A reference price for graded AI compute/);
     // Four sheets, each opened by its label and a title that says what it shows.
     // The board says what an official value is in its own header (no dek above it: its rows reach the first screen).
-    assert.match(t, /Sheet 1 · Keys Official values of 1 key Compute Price Index Official value: the VWAP of a key's last sufficient period, carried until the next · one per 1 h period · 1 key/);
+    assert.match(t, /Sheet 1 · Keys Official values of 1 key Compute Price Index Official value: the VWAP of a key's last sufficient 1 h period, carried until the next/);
     assert.match(t, /Sheet 2 · Current period 1 print so far this period/);
     assert.ok(t.includes(`${timeCell(START)}–${timeCell(START + HOUR).split(' ').pop()} UTC, period ${PERIOD}: what each key would publish if the period ended now`), t);
     assert.match(t, /Sheet 3 · Methodology 9 rules the contract enforces IOSCO Principle 7/);
@@ -414,13 +414,14 @@ describe('Index pages with the chain read', () => {
     assert.ok(t.includes(`Index key (bytes32) ${KEY} Copy Address ${FEED} Copy`), t);
     assert.ok(out.includes(`aria-label="Copy ${LABEL} key id"`));
     const span = `${timeCell(START - HOUR)}–${timeCell(START).split(' ').pop()} UTC`;
-    assert.ok(t.includes(`Official value $2.460 /M dTok period ${span} · 30 min ago ${timeText(START + 30n)} · n = 12 prints`), t);
-    assert.ok(t.includes(`Latest period $2.460 /M dTok ${span} Sufficient ${timeText(START + 30n)} · n = 12 prints`), t);
-    assert.match(t, /This period so far \$2\.455 \/M dTok 1 pair · ends/);
+    // each time says what it is: when the period ended, and when its point was published
+    assert.ok(t.includes(`Official value $2.460 /M dTok period ${span} · ended 30 min ago published ${clockText(START + 30n)} · n = 12 prints`), t);
+    assert.ok(t.includes(`Latest period $2.460 /M dTok ${span} Sufficient published ${clockText(START + 30n)} · n = 12 prints`), t);
+    assert.match(t, /This period so far \$2\.455 \/M dTok ends [^·]+ UTC · 1 pair/);
     // History: the step line of three published values, the carried one dashed, then the table.
     assert.match(t, /Sheet 1 · Published History 3 published points shown: 2 sufficient, 1 carried, 0 without a value\./);
     assert.match(out, new RegExp(`role="img" aria-label="${LABEL.replace(/\./g, '\\.')} history: 3 periods from [^"]*, latest \\$2\\.460 /M dTok at [^"]*, 1 carried\\."`));
-    assert.match(t, /n = 3 of 3 points, newest first · values \$\/M dTok/);
+    assert.match(t, /n = 3 of 3 points · newest first · values \$\/M dTok/);
     assert.ok(t.indexOf('Carried') > 0);
     assert.match(t, /Excluded prints Related entities: a print between two wallets of the same entity id is logged as PrintExcluded/);
     assert.ok(t.includes(`${timeCell(START + 900n)} $2.100 ${demoAccountAt(11).name} ${demoAccountAt(5).name} RELATED`), t);

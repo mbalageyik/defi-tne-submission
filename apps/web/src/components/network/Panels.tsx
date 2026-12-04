@@ -23,18 +23,21 @@ import { Empty } from '../States.js';
 import { useToasts } from '../Toast.js';
 import { AddNetworkButton } from '../Wallet.js';
 import { Missing } from '../Value.js';
-import { AddressValue, Code, CopyValue, Kv } from './Kv.js';
+import { AddressValue, Code, CopyValue, EditionText, Kv, Prose } from './Kv.js';
 
 export function ContractsTable({ deployment, explorer, live }: { readonly deployment: Deployment; readonly explorer: string | null; readonly live: NetworkLive | undefined }) {
   const rows = contractRows(deployment, explorer);
   const columns: Column<ContractRow>[] = [
     { key: 'name', header: 'Contract', nowrap: true, primary: true, render: (r) => <span className="type-key text-fg">{r.name}</span> },
-    { key: 'role', header: 'What it does', block: true, render: (r) => <span className="text-fg-2">{r.role}</span> },
+    // prose: never one word alone on its last line, ERC-4626 and the like never broken at their hyphen
+    { key: 'role', header: 'What it does', block: true, render: (r) => <Prose className="text-fg-2">{r.role}</Prose> },
     {
       key: 'address',
       header: 'Address',
       block: true,
-      render: (r) => <AddressValue value={r.address} what={`${r.name} address`} href={r.href} />,
+      // from 1024 px each address is whole on one line beside its Copy button (13 px up to 1279 px, so the
+      // column stays narrow enough for what the contract does)
+      render: (r) => <AddressValue value={r.address} what={`${r.name} address`} href={r.href} className="lg:max-xl:text-code" wholeFromLg />,
     },
     {
       key: 'code',
@@ -358,7 +361,9 @@ export function DevnetPanel({ chainId }: { readonly chainId: number }) {
             {
               term: 'Done so far',
               value: s ? (
-                `${countText(s.totals.listed)} listed · ${countText(s.totals.published)} published · ${countText(s.totals.settled)} settled · ${countText(s.totals.broadcasts)} broadcasts`
+                <EditionText
+                  parts={[`${countText(s.totals.listed)} listed`, `${countText(s.totals.published)} published`, `${countText(s.totals.settled)} settled`, plural(s.totals.broadcasts, 'broadcast')]}
+                />
               ) : (
                 <Missing why="reading the keeper" />
               ),

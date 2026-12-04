@@ -12,7 +12,8 @@ import type { DeployedProtocol } from '../../lib/protocol.js';
 import { StatusDot } from '../atlas/StatusDot.js';
 import { CodeBlock } from '../CodeBlock.js';
 import { DataTable, type Column } from '../DataTable.js';
-import { AddressValue } from '../network/Kv.js';
+import { NBSP } from '../atlas/tokens.js';
+import { AddressValue, EditionText, glued } from '../network/Kv.js';
 import { Empty } from '../States.js';
 import { FLAG_LOOK, plainText } from './Flags.js';
 import { KeyLink } from './KeyLink.js';
@@ -33,7 +34,7 @@ export function Methodology({ thresholds, periodLength }: { readonly thresholds:
             <div key={t.label} className="flex items-baseline justify-between gap-4 border-b border-rule py-3">
               <dt className="min-w-0 text-ui text-fg-2">
                 {t.label}
-                {t.note ? <span className="block text-caption text-fg-3">{t.note}</span> : null}
+                {t.note ? <span className="block text-pretty text-caption text-fg-3">{glued(t.note)}</span> : null}
               </dt>
               <dd className="m-0 shrink-0 type-figure text-fig-m text-fg">{t.value}</dd>
             </div>
@@ -46,7 +47,7 @@ export function Methodology({ thresholds, periodLength }: { readonly thresholds:
           {methodologyRules(thresholds, periodLength).map((r) => (
             <div key={r.title} className="min-w-0 border-b border-rule py-4">
               <dt className="text-ui font-semibold text-fg">{r.title}</dt>
-              <dd className="m-0 mt-1.5 max-w-none text-body text-fg-2">{r.text}</dd>
+              <dd className="m-0 mt-1.5 max-w-none text-pretty text-body text-fg-2">{glued(r.text)}</dd>
             </div>
           ))}
         </dl>
@@ -57,7 +58,7 @@ export function Methodology({ thresholds, periodLength }: { readonly thresholds:
           {LEGEND.map((f) => (
             <li key={f.key} className="flex min-w-0 flex-col gap-1 border-b border-rule py-3">
               <StatusDot tone={f.tone} hollow={f.hollow} label={f.label} className="text-ui font-medium text-fg" />
-              <span className="text-caption text-fg-2">{f.text}</span>
+              <span className="text-pretty text-caption text-fg-2">{glued(f.text)}</span>
             </li>
           ))}
         </ul>
@@ -83,7 +84,8 @@ export function FeedsTable({ protocol }: { readonly protocol: DeployedProtocol }
       primary: true,
       render: (r) => <KeyLink label={r.label} whole />,
     },
-    { key: 'unit', header: 'Answer', render: (r) => (keyKindOf(r.label) === 'slice' ? 'per $1 face, 6 decimals' : '$/M dTok, 6 decimals') },
+    // one line: the unit and its decimals never part
+    { key: 'unit', header: 'Answer', render: (r) => <span className="whitespace-nowrap">{keyKindOf(r.label) === 'slice' ? 'per $1 face, 6 decimals' : '$/M dTok, 6 decimals'}</span> },
     {
       key: 'address',
       header: 'IndexFeed',
@@ -98,7 +100,12 @@ export function FeedsTable({ protocol }: { readonly protocol: DeployedProtocol }
       rows={rows}
       rowKey={(r) => r.label}
       empty={<Empty label="No feeds in this deployment">The deployment file lists no IndexFeed adapter.</Empty>}
-      caption={`chain ${protocol.chainId} · n = ${rows.length} ${noun(rows.length, 'feed')} · roundId = index period · latestRoundData reverts NoData() until a key has an official value`}
+      caption={
+        <>
+          <EditionText parts={[`chain ${protocol.chainId}`, `n = ${rows.length} ${noun(rows.length, 'feed')}`, 'roundId = index period']} />
+          <span className="block text-pretty">latestRoundData reverts NoData() until a key has an official{NBSP}value.</span>
+        </>
+      }
     />
   );
 }

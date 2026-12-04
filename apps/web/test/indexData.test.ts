@@ -43,8 +43,8 @@ const PERIOD = START / 3_600n;
 describe('keys, labels and units', () => {
   it('tells DGT keys from slice keys and names their units', () => {
     assert.deepEqual(['DGT.G2.EUW.D2', 'SLICE.PTU.AZURE-OPENAI', 'GPU.H100'].map(keyKindOf), ['dgt', 'slice', 'other']);
-    assert.deepEqual([valueUnitOf('dgt'), valueUnitOf('slice'), valueUnitOf('other')], ['$/M dTok', 'per $1 of face', '$/M dTok']);
-    assert.deepEqual([valueSuffixOf('dgt'), valueSuffixOf('slice')], ['/M dTok', 'per $1 of face']);
+    assert.deepEqual([valueUnitOf('dgt'), valueUnitOf('slice'), valueUnitOf('other')], ['$/M dTok', 'per $1 face', '$/M dTok']);
+    assert.deepEqual([valueSuffixOf('dgt'), valueSuffixOf('slice')], ['/M dTok', 'per $1 face']);
     assert.equal(indexValueText('dgt', 2_460_000n), '$2.460');
     assert.equal(indexValueText('slice', 650_000n), '0.6500');
     assert.equal(indexVolumeText('dgt', 600_000n), '600k dTok');

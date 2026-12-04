@@ -12,7 +12,7 @@ import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { StatusDot } from '../components/atlas/StatusDot.js';
 import { KeyLink } from '../components/cpi/KeyLink.js';
 import { DeploymentMap } from '../components/network/DeploymentMap.js';
-import { AddressValue, Code, EditionText, Kv, TAP_LINK } from '../components/network/Kv.js';
+import { AddressValue, Code, EditionText, glued, Kv, TAP_LINK } from '../components/network/Kv.js';
 import { AddNetworkButton, ContractsTable, DevnetPanel, IcmPanel, L1Panel } from '../components/network/Panels.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { Page, PageHeader } from '../components/Page.js';
@@ -75,6 +75,8 @@ function NetworkView() {
   const snapshot = isSnapshotChain(chainId);
   const map = deployment ? deploymentMap(deployment, listDeployments(), (id) => networkInfo(id).name) : null;
   const deployedAt = deployment ? BigInt(Math.floor(Date.parse(deployment.deployedAt) / 1000)) : null;
+  // what the chain rows say while there is no head: the alert above names the failure in the same words
+  const headWhy = live.isError ? 'the RPC is not answering' : 'reading the chain';
 
   const feedColumns: Column<ContractRow>[] = [
     {
@@ -137,8 +139,8 @@ function NetworkView() {
                     <Missing why={isLocalChain(chainId) ? 'local chains have no block explorer' : 'no block explorer known for this network'} />
                   ),
                 },
-                { term: 'Block', value: l ? <span className="tabular-nums">{countText(l.head.number)}</span> : <Missing why="reading the chain" /> },
-                { term: 'Chain time', value: l ? timeText(l.head.timestamp) : <Missing why="reading the chain" /> },
+                { term: 'Block', value: l ? <span className="tabular-nums">{countText(l.head.number)}</span> : <Missing why={headWhy} /> },
+                { term: 'Chain time', value: l ? timeText(l.head.timestamp) : <Missing why={headWhy} /> },
                 mismatch ? { term: 'RPC reports', value: <span className="text-down">chain id {l.rpcChainId}: the RPC URL points at another chain</span> } : null,
               ]}
             />
@@ -191,7 +193,7 @@ function NetworkView() {
             label="Reference prices"
             id="netfeeds-head"
             title="Index feeds"
-            dek="One IndexFeed per key, for other contracts: AggregatorV3Interface, 6 decimals, roundId = period. Open a key for its history."
+            dek={glued('One IndexFeed per key, for other contracts: AggregatorV3Interface, 6 decimals, roundId = period. Open a key for its history.')}
           />
           <div className="mt-8">
             <DataTable label="Index feeds" columns={feedColumns} rows={feeds} rowKey={(r) => r.name} caption={`chain ${chainId} · n = ${feeds.length} ${noun(feeds.length, 'feed')}`} />

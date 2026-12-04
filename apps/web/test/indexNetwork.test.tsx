@@ -18,18 +18,18 @@ import { indexKey, IndexFlag, parseDeployment, TNE_L1_CHAIN_ID, type Deployment 
 import { clampedCentre, StepLine } from '../src/components/atlas/StepLine.js';
 import { KeyLink } from '../src/components/cpi/KeyLink.js';
 import { ToastProvider } from '../src/components/Toast.js';
-import { IndexKeyPage, keyLede } from '../src/pages/IndexPage.js';
+import { IndexKeyPage, keyLede, publishedText } from '../src/pages/IndexPage.js';
 import { getSelectedChainId, setSelectedChainId } from '../src/lib/network.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
-import { flagDots, FLAG_LOOK } from '../src/components/cpi/Flags.js';
-import { keyStatus } from '../src/components/cpi/KeysTable.js';
+import { flagDots, FlagDots, flagSummary, FlagSummary, FLAG_LOOK } from '../src/components/cpi/Flags.js';
+import { endedText, keyStatus } from '../src/components/cpi/KeysTable.js';
 import { DeploymentMap, deploymentMapSummary } from '../src/components/network/DeploymentMap.js';
 import { L1Panel } from '../src/components/network/Panels.js';
 import { CHAINS } from '../src/lib/chains.js';
-import { AddressValue, EditionText } from '../src/components/network/Kv.js';
+import { AddressValue, EditionText, glued, provenanceParts, Prose } from '../src/components/network/Kv.js';
 import { indexHeadline } from '../src/lib/headline.js';
-import { BOARD_HISTORY, historySteps, keyName, loadKeyHistories, officialChange, SDK_THRESHOLDS, thresholdRows } from '../src/lib/indexData.js';
+import { BOARD_HISTORY, historySteps, indexVolumeShort, isMalformedKeyLabel, keyName, loadKeyHistories, officialChange, SDK_THRESHOLDS, thresholdRows } from '../src/lib/indexData.js';
 import type { IndexPointData } from '../src/lib/market.js';
 import { avalancheIds, deploymentMap, mapGroups, networkLede } from '../src/lib/networkInfo.js';
 import { resolveProtocol, type DeployedProtocol } from '../src/lib/protocol.js';
@@ -102,7 +102,7 @@ describe('keys in words and thresholds as figures', () => {
   it('names a key by grade, hub and data class', () => {
     assert.equal(keyName('DGT.G2.EUW.D2'), 'G2 Workhorse · EU West · D2 ZDR');
     assert.equal(keyName('DGT.G1.USE.D0'), 'G1 Frontier · US East · D0 Open');
-    assert.equal(keyName('SLICE.PTU.AZURE-OPENAI'), 'Commitment slices, per $1 of face');
+    assert.equal(keyName('SLICE.PTU.AZURE-OPENAI'), 'Commitment slices · Desk');
     assert.equal(keyName('GPU.H100'), 'Index key');
     assert.equal(keyName('DGT.G9.XXX.D9'), 'Graded throughput');
   });
@@ -176,6 +176,33 @@ describe('flags as dots', () => {
     assert.equal(drift[0]?.label, 'Drift hold');
     assert.equal(drift[0]?.tone, 'caution');
     assert.ok(flagDots(IndexFlag.LOW_N).every((d) => !d.title?.includes('’')));
+  });
+
+  it('folds two or more failed sufficiency tests into one caution dot for a single line, each named for screen readers', () => {
+    const thin = IndexFlag.LOW_N | IndexFlag.LOW_PAIRS | IndexFlag.PAIR_CONCENTRATION | IndexFlag.CONTRIBUTOR_CONCENTRATION | IndexFlag.BUYER_CONCENTRATION | IndexFlag.CARRIED;
+    const items = flagSummary(thin);
+    assert.equal(items.length, 2, 'the fold and Carried');
+    const fold = items[0]!;
+    assert.ok('kind' in fold);
+    assert.equal(fold.label, '5 tests failed');
+    assert.equal(fold.names, 'Low n, Few pairs, Pair concentration, Contributor concentration, Buyer concentration');
+    assert.match(fold.title, /^Sufficiency tests failed: Low n \(fewer than 5 arm's-length transactions\); Few pairs \(/);
+    assert.equal('kind' in items[1]! ? '' : items[1]!.label, 'Carried');
+    // one failed test, a hold, or a sufficient point stay as they are
+    assert.deepEqual(flagSummary(IndexFlag.LOW_N | IndexFlag.CARRIED).map((d) => d.label), ['Low n', 'Carried']);
+    assert.deepEqual(flagSummary(IndexFlag.OUTLIER_HOLD).map((d) => d.label), ['Outlier hold']);
+    assert.deepEqual(flagSummary(IndexFlag.SUFFICIENT).map((d) => d.label), ['Sufficient']);
+    const out = renderToStaticMarkup(<FlagSummary flags={thin} />);
+    assert.equal(text(out), '5 tests failed : Low n, Few pairs, Pair concentration, Contributor concentration, Buyer concentration Carried');
+    assert.match(out, /<span class="sr-only">: Low n, Few pairs/);
+    assert.match(out, /title="Sufficiency tests failed: Low n/);
+  });
+
+  it("lets a flag's words wrap in a narrow cell, the dot kept with the first word", () => {
+    const out = renderToStaticMarkup(<FlagDots flags={IndexFlag.CONTRIBUTOR_CONCENTRATION} wrap />);
+    // one StatusDot holds the dot and "Contributor"; "concentration" follows as text in the caution colour
+    assert.match(out, /^<span class="[^"]*flex-wrap[^"]*"><span class="min-w-0 pl-3 -indent-3 text-caution" title="One seller entity above 30% of volume"><span class="inline-flex [^"]*whitespace-nowrap[^"]*"[^>]*>.*?<span>Contributor<\/span><\/span> concentration<\/span><\/span>$/);
+    assert.ok(!renderToStaticMarkup(<FlagDots flags={IndexFlag.CONTRIBUTOR_CONCENTRATION} />).includes('indent'), 'whole words by default');
   });
 
   it("marks a key by its latest point: the official period's own value, a carried one, or none", () => {
@@ -312,6 +339,32 @@ describe('words that never break badly', () => {
     );
   });
 
+  it('keeps provenance parts, numbers with their units and identifiers whole', () => {
+    assert.deepEqual(provenanceParts({ chainId: 31_337, block: 1_002n, at: 1_764_939_840n, n: [5, 'keys'], extra: ['values $/M dTok'] }), [
+      'chain 31337',
+      'block 1,002',
+      '5 Dec 2025 13:04 UTC',
+      'n = 5 keys',
+      'values $/M dTok',
+    ]);
+    assert.equal(glued('the value 24 periods back, 6 decimals, roundId = period at 14:00 UTC'), 'the value 24\u00a0periods back, 6\u00a0decimals, roundId\u00a0=\u00a0period at 14:00\u00a0UTC');
+    assert.equal(glued('3 distinct pairs in 5 Dec'), '3 distinct pairs in 5 Dec', 'only units are glued');
+    assert.equal(
+      renderToStaticMarkup(<Prose>Delivery Assurance Fund (ERC-4626): levies in, cover out</Prose>),
+      '<span class="block text-pretty">Delivery Assurance Fund (<span class="whitespace-nowrap">ERC-4626</span>): levies in, cover out</span>',
+    );
+  });
+
+  it('says when a point was published and how long ago a period ended, in words', () => {
+    const end = 1_764_939_600n; // 5 Dec 2025 13:00 UTC, a period's end
+    assert.equal(publishedText(end + 61n * 60n, end), 'published 14:01 UTC', 'the same day: the clock time');
+    assert.equal(publishedText(end + 86_400n, end), 'published 6 Dec 13:00 UTC', 'a later day: with the date');
+    assert.equal(endedText('2 h 3 min ago'), 'ended 2 h 3 min ago');
+    assert.equal(endedText('now'), 'just ended');
+    assert.equal(indexVolumeShort('slice', 120_000_000_000n), '$120k face');
+    assert.equal(indexVolumeShort('dgt', 12_000_000n), '12M dTok');
+  });
+
   it('keeps a chart label inside its plot', () => {
     assert.equal(clampedCentre(2, 40, 0, 300), 20);
     assert.equal(clampedCentre(295, 40, 0, 300), 280);
@@ -355,9 +408,13 @@ function routed(path: string, pattern: string, element: ReactNode): string {
 
 describe('the key page under its title', () => {
   it('says what a key is from its label and the deployment period alone', () => {
-    assert.equal(keyLede('DGT.G2.EUW.D2', 3_600), 'G2 Workhorse · EU West · D2 ZDR: one value per 1 h period, in $/M dTok, from the primary trades of every series under this key.');
-    assert.equal(keyLede('SLICE.PTU.AZURE-OPENAI', undefined), 'Commitment slices: one value per period, per $1 of face, from the settled desk slices of its instrument.');
+    const nb = (s: string) => s.replace(/_/g, '\u00a0');
+    assert.equal(keyLede('DGT.G2.EUW.D2', 3_600), nb('G2 Workhorse · EU West · D2 ZDR: one value per 1_h period, in $/M_dTok, from the primary trades of every series under this key.'));
+    assert.equal(keyLede('SLICE.PTU.AZURE-OPENAI', undefined), nb('Commitment slices: one value per period, per $1_face, from the settled desk slices of its instrument.'));
     assert.equal(keyLede('NOT-A-KEY', 3_600), undefined);
+    // a DGT label that does not decode names no key: no lede that describes one
+    assert.ok(isMalformedKeyLabel('DGT.G1.USE.D9') && !isMalformedKeyLabel('DGT.G1.USE.D2') && !isMalformedKeyLabel('SLICE.PTU.AZURE-OPENAI'));
+    assert.equal(keyLede('DGT.G1.USE.D9', 3_600), undefined);
   });
 
   it('keeps the key as the one h1, with the way back, when the network has no deployment', () => {

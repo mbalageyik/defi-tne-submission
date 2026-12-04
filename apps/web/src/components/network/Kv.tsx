@@ -5,8 +5,10 @@
  * anywhere instead of overflowing; an address keeps its copy button and its explorer link beside it.
  */
 import { Fragment, type ReactNode } from 'react';
+import { countText, timeText, type ProvenanceInput } from '../../lib/format.js';
 import { cx } from '../atlas/classes.js';
 import { ExternalMark } from '../atlas/icons.js';
+import { NBSP } from '../atlas/tokens.js';
 import { CopyButton } from '../CopyButton.js';
 
 /**
@@ -58,6 +60,46 @@ export function EditionText({ parts }: { readonly parts: readonly (string | null
   );
 }
 
+/**
+ * The parts of a provenance line, as lib/format.ts provenanceText joins them ("chain 31337", "block 1,002",
+ * "5 Dec 2026 13:04 UTC", "n = 5 keys", extras), for EditionText: each part stays whole, so a narrow column
+ * breaks the line between parts and never inside a time or a unit.
+ */
+export function provenanceParts(p: ProvenanceInput): string[] {
+  const parts = [`chain ${p.chainId}`];
+  if (p.block !== undefined) parts.push(`block ${countText(p.block)}`);
+  if (p.at !== undefined) parts.push(timeText(p.at));
+  if (p.n) parts.push(`n = ${countText(p.n[0])}${p.n[1] ? ` ${p.n[1]}` : ''}`);
+  if (p.extra) parts.push(...p.extra);
+  return parts;
+}
+
+/**
+ * A short phrase of prose in a narrow cell (what a contract does, a caption sentence): its last line never
+ * holds a single word (text-wrap: pretty), and identifiers such as ERC-4626 or EIP-712 never break at their
+ * hyphen.
+ */
+export function Prose({ children, className }: { readonly children: string; readonly className?: string | undefined }) {
+  const parts = children.split(/((?:ERC|EIP)-\d+)/);
+  return (
+    <span className={cx('block text-pretty', className)}>
+      {parts.map((p, i) =>
+        i % 2 === 1 ? (
+          <span key={i} className="whitespace-nowrap">
+            {p}
+          </span>
+        ) : (
+          p
+        ),
+      )}
+    </span>
+  );
+}
+
+/** Glue a number to the unit after it ("24 periods", "1 h") and "x = y" together, so no line ends between them. */
+export const glued = (text: string): string =>
+  text.replace(/(\d) (?=(?:periods?|h|min|s|d|keys?|prints?|feeds?|decimals|dTok|UTC)\b)/g, `$1${NBSP}`).replace(/ = /g, `${NBSP}=${NBSP}`);
+
 /** A code value (address, hash, URL, chain id in hex): mono, breaks anywhere rather than overflow. */
 export function Code({ children, title, className }: { readonly children: ReactNode; readonly title?: string | undefined; readonly className?: string | undefined }) {
   return (
@@ -77,6 +119,8 @@ export function AddressValue({
   href,
   hrefLabel = 'explorer',
   noExplorer = 'no block explorer on this network',
+  className,
+  wholeFromLg = false,
 }: {
   readonly value: string;
   /** What is copied, for the button's name ("CapacityExchange address"). */
@@ -86,10 +130,14 @@ export function AddressValue({
   readonly hrefLabel?: string | undefined;
   /** The title when there is no link. */
   readonly noExplorer?: string | undefined;
+  /** For the code (a smaller size where a column is narrow). */
+  readonly className?: string | undefined;
+  /** From 1024 px the address stays on one line with its buttons beside it (a table column takes its width). */
+  readonly wholeFromLg?: boolean | undefined;
 }) {
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-      <Code title={href ? value : `${value} (${noExplorer})`} className="min-w-0">
+    <span className={cx('flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5', wholeFromLg && 'lg:flex-nowrap')}>
+      <Code title={href ? value : `${value} (${noExplorer})`} className={cx('min-w-0', wholeFromLg && 'lg:shrink-0 lg:whitespace-nowrap', className)}>
         {value}
       </Code>
       <span className="inline-flex shrink-0 items-center gap-3">

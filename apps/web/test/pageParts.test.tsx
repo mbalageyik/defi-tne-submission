@@ -223,9 +223,10 @@ describe('Index keys and the provisional period', () => {
     assert.ok(out.includes('title="none of 1 published period passed the sufficiency tests">none yet</span>'));
     assert.ok(out.includes('title="no period published yet">none yet</span>'));
     assert.ok(out.includes(missing('no published point yet')));
-    // A shortfall flag is caution: its word in the caution colour, its tooltip the test it failed.
-    assert.match(out, /class="[^"]*text-caution[^"]*" title="Fewer than 3 distinct unrelated buyer–seller pairs"/);
-    assert.match(rowOf(out, 'DGT.G3.EUW.D1'), /Low n Few pairs/);
+    // A shortfall is caution: on the board's one line the failed tests fold into one caution dot, each
+    // test named for screen readers and, with what it measures, in the tooltip.
+    assert.match(out, /class="[^"]*text-caution[^"]*" title="Sufficiency tests failed: Low n \(fewer than 5 arm&#x27;s-length transactions\); Few pairs \(fewer than 3 distinct unrelated buyer–seller pairs\)"/);
+    assert.match(rowOf(out, 'DGT.G3.EUW.D1'), /2 tests failed : Low n, Few pairs/);
     assert.match(text(inApp(<KeysTable protocol={LOCAL} view={{ ...VIEW, rows: [] }} />)), /No keys yet A key appears with its first print/);
   });
 
@@ -251,7 +252,7 @@ describe('Index keys and the provisional period', () => {
   it('gives the running period its bounds, the VWAP so far and the flags it would carry, marked provisional', () => {
     const out = inApp(<ProvisionalTable protocol={LOCAL} view={VIEW} />);
     const t = keyed(out);
-    assert.ok(t.includes(`period ${PERIOD}: ${timeText(START)} to ${timeText(START + HOUR)} · provisional: not published`), t);
+    assert.ok(t.includes(`period ${PERIOD}: ${timeCell(START)}–${timeCell(START + HOUR).split(' ').pop()} UTC · provisional: not published`), t);
     assert.ok(t.includes('$2.455 /M dTok'), t);
     assert.ok(out.includes(missing("no arm's-length print this period")));
     assert.ok(out.includes(missing("no arm's-length print yet")));
@@ -286,7 +287,7 @@ describe('Index keys and the provisional period', () => {
     assert.match(t, /SLICE\.PTU\.AZURE-OPENAI per \$1 face, 6 decimals/);
     assert.ok(out.includes(`href="https://testnet.snowtrace.io/address/${FEED}"`));
     assert.ok(out.includes('href="/index/DGT.G2.EUW.D2"'));
-    assert.match(t, /chain 43113 · n = 2 feeds · roundId = index period · latestRoundData reverts NoData\(\) until a key has an official value/);
+    assert.match(t, /chain 43113 · n = 2 feeds · roundId = index period latestRoundData reverts NoData\(\) until a key has an official value\./);
     const plain = inApp(<FeedsTable protocol={local} />);
     assert.ok(!plain.includes('href="http'));
     assert.ok(plain.includes(`title="${FEED} (no block explorer on this network)"`));

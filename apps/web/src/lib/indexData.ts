@@ -34,14 +34,14 @@ export type IndexKeyKind = 'dgt' | 'slice' | 'other';
 /** DGT keys price compute ($/M dTok); SLICE keys value commitments per $1 of face. */
 export const keyKindOf = (label: string): IndexKeyKind => (label.startsWith('DGT.') ? 'dgt' : label.startsWith('SLICE.') ? 'slice' : 'other');
 
-/** What a key's value counts, for captions and the feed snippet. */
+/** What a key's value counts, for captions and the feed snippet (docs/DESIGN.md §6.8: "$/M dTok", "per $1 face"). */
 export function valueUnitOf(kind: IndexKeyKind): string {
-  return kind === 'slice' ? 'per $1 of face' : '$/M dTok';
+  return kind === 'slice' ? 'per $1 face' : '$/M dTok';
 }
 
-/** The unit written right after a value that indexValueText formatted ("$2.460 /M dTok", "0.6500 per $1 of face"). */
+/** The unit written right after a value that indexValueText formatted ("$2.460 /M dTok", "0.6500 per $1 face"). */
 export function valueSuffixOf(kind: IndexKeyKind): string {
-  return kind === 'slice' ? 'per $1 of face' : '/M dTok';
+  return kind === 'slice' ? 'per $1 face' : '/M dTok';
 }
 
 /**
@@ -74,9 +74,19 @@ export const indexValueText = (kind: IndexKeyKind, value: bigint): string => (ki
 export const indexVolumeText = (kind: IndexKeyKind, volume: bigint): string =>
   kind === 'slice' ? `${moneyText(volume)} face` : formatDTok(volume, { compact: true });
 
+/** A period's volume for a narrow column: compact dTok ("12M dTok"), compact face value in whole dollars ("$120k face"). */
+export const indexVolumeShort = (kind: IndexKeyKind, volume: bigint): string =>
+  kind === 'slice' ? `$${formatDTok(volume / 1_000_000n, { compact: true, unit: false })} face` : formatDTok(volume, { compact: true });
+
+/**
+ * A label that claims to be a DGT key but does not decode (DGT.G1.USE.D9: no such data class): it can never
+ * name a key on chain, so the page says so instead of waiting for a first print.
+ */
+export const isMalformedKeyLabel = (label: string): boolean => keyKindOf(label) === 'dgt' && keyOfLabel(label) === undefined;
+
 /**
  * A key in words, for the line under it: "G2 Workhorse · EU West · D2 ZDR" for a DGT key, "Commitment
- * slices, per $1 of face" for a slice key, "Index key" for anything else.
+ * slices · Desk" for a slice key (as the Overview's board names it), "Index key" for anything else.
  */
 export function keyName(label: string): string {
   const kind = keyKindOf(label);
@@ -88,7 +98,7 @@ export function keyName(label: string): string {
       return 'Graded throughput';
     }
   }
-  return kind === 'slice' ? 'Commitment slices, per $1 of face' : 'Index key';
+  return kind === 'slice' ? 'Commitment slices · Desk' : 'Index key';
 }
 
 // ── Methodology ───────────────────────────────────────────────────────────────────────────
@@ -125,7 +135,7 @@ export function methodologyRules(t: IndexThresholds, periodLength: bigint): Meth
     {
       title: 'Prints',
       text:
-        'Every primary trade of a series records a print under its DGT key (price in $/M dTok, volume in dTok); resales do not. Every settled desk slice records one under its instrument\'s SLICE key (value per $1 of face, volume in face value).',
+        'Every primary trade of a series records a print under its DGT key (price in $/M dTok, volume in dTok); resales do not. Every settled desk slice records one under its instrument\'s SLICE key (value per $1 face, volume in face value).',
     },
     {
       title: 'Related entities',
