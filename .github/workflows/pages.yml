@@ -37,6 +37,9 @@ jobs:
       # No VITE_DEFAULT_CHAIN_ID: the build opens on Fuji when it carries a Fuji deployment, else on the
       # Demo snapshot (apps/web/public/snapshot, a read-only recording of a local run); both are offered.
       - name: Build web app (Fuji when deployed, else the Demo snapshot)
+        # optional repository variable FUJI_RPC_URL_WEB: a Fuji RPC for visitors' browsers, when the public one rate-limits
+        env:
+          VITE_RPC_URL_43113: ${{ vars.FUJI_RPC_URL_WEB }}
         run: pnpm --filter @tne/web build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
