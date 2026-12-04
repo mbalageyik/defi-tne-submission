@@ -213,8 +213,11 @@ describe('the static site on the Demo snapshot', { skip }, () => {
         for (const route of pagesToCheck) clean(await open(page, route), `${route} as ${name}`);
         if (persona === 13) assert.match(await open(page, '/use'), /DGT\.G\d\./, 'the buyer holds units');
         if (persona === 5) assert.match(await open(page, '/provide'), /Brightwater/, 'the provider record');
-        const series = await open(page, '/series/1');
-        clean(series, `/series/1 as ${name}`);
+        // The newest series is still trading on a seeded run, so its ticket has a Buy button (a finalized
+        // series' closed ticket offers no write to someone who holds none of it).
+        const newest = `/series/${manifest!.crawl.series}`;
+        const series = await open(page, newest);
+        clean(series, `${newest} as ${name}`);
         assert.ok(series.includes(SNAPSHOT_READ_ONLY) || series.includes('Read-only recording'), 'a transaction button says the recording is read-only');
         const origin = new URL(site.url).origin;
         assert.deepEqual(

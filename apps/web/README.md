@@ -36,8 +36,8 @@ nodes) with no chain, gateway or keeper behind it. It is labelled as a recording
   that failed, with "Not in the demo snapshot" in the page's error state;
 - the app's clock stands still at the recorded chain time, so every question that depends on "now" is
   the one that was recorded;
-- nothing can be sent: transaction buttons say "This is a read-only recording. Connect to Fuji or run
-  the stack locally to trade.", signatures are refused with the same sentence, and the faucet is hidden;
+- nothing can be sent: transaction buttons say "This is a read-only recording. To trade, run the stack
+  locally with pnpm dev.", signatures are refused with the same sentence, and the faucet is hidden;
 - **View as** replaces "Act as": pick one of the seed's demo accounts (fictional names) to see its
   holdings, positions, provider record and slices, read-only;
 - it has its own chain id inside the app (313370), so nothing it caches is shared with the local devnet.
@@ -81,6 +81,6 @@ checks that code exists), and `rpc.json` is stored gzip-compressed. Options: `--
 the files with a plain static server, and visits every route on the Demo snapshot with nothing else
 running. It fails on a request to any other origin (a local chain, gateway or keeper included), a
 console error, an error state, a request the recording does not hold, or a page without recorded data;
-it also views as a buyer and a provider and checks that their writes say they cannot run.
-`SNAPSHOT_SITE_DIST=<dir>` checks an existing build instead; `SNAPSHOT_SITE_ALL=1` also visits every
-route as every demo account (about 7 minutes).
+it also views as a buyer and a provider and checks that their writes say they cannot run (on the
+newest series, which a seeded run still trades). `SNAPSHOT_SITE_DIST=<dir>` checks an existing build
+instead; `SNAPSHOT_SITE_ALL=1` also visits every route as every demo account (about 10 minutes).
