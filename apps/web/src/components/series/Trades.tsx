@@ -44,8 +44,9 @@ export function Trades({ protocol, detail, names, account }: TradesProps) {
     { key: 'lots', header: 'Lots', align: 'right', render: (t) => countText(t.lots) },
     { key: 'notional', header: 'Notional', align: 'right', render: (t) => moneyText(t.notional) },
     { key: 'source', header: 'Source', render: (t) => <span className="text-fg-2">{t.source === Source.Resale ? 'Resale' : 'Primary'}</span> },
-    { key: 'buyer', header: 'Buyer', render: (t) => <Account address={t.buyer} name={nameText(nameOf(names, protocol.chainId, t.buyer))} you={isYou(t.buyer)} /> },
-    { key: 'seller', header: 'Seller', render: (t) => <Account address={t.seller} name={nameText(nameOf(names, protocol.chainId, t.seller))} you={isYou(t.seller)} /> },
+    // on phones each name takes the card's width under its label, so a name never stacks one word a line
+    { key: 'buyer', header: 'Buyer', block: true, render: (t) => <Account address={t.buyer} name={nameText(nameOf(names, protocol.chainId, t.buyer))} you={isYou(t.buyer)} /> },
+    { key: 'seller', header: 'Seller', block: true, render: (t) => <Account address={t.seller} name={nameText(nameOf(names, protocol.chainId, t.seller))} you={isYou(t.seller)} /> },
     {
       key: 'tx',
       header: 'Tx',
@@ -53,7 +54,8 @@ export function Trades({ protocol, detail, names, account }: TradesProps) {
       nowrap: true,
       render: (t) => {
         const href = explorerUrl(protocol.chainId, 'tx', t.transactionHash, protocol.explorer);
-        const text = shortAddress(t.transactionHash, 6, 4);
+        // short enough for the 768 px table beside two names (the whole hash is the title)
+        const text = shortAddress(t.transactionHash, 4, 4);
         return href ? (
           <a href={href} target="_blank" rel="noreferrer" title={t.transactionHash} className="inline-flex items-center gap-1 text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
             {text}

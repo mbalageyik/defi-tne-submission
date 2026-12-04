@@ -78,9 +78,10 @@ describe('captions and names that wrap cleanly', () => {
     assert.equal(keepLastWords('The minimum order in this series is 10 lots'), `The minimum order in this series is 10${NBSP}lots`);
   });
 
-  it('never breaks a model name in parentheses, nor leaves the last word of a name alone', () => {
-    assert.equal(nameText('Lisbon Homelab (RTX 4090)'), `Lisbon Homelab${NBSP}(RTX${NBSP}4090)`);
+  it('never breaks a model name in parentheses, nor leaves the last word of a longer name alone', () => {
+    assert.equal(nameText('Lisbon Homelab (RTX 4090)'), `Lisbon Homelab (RTX${NBSP}4090)`);
     assert.equal(nameText('Meridian Bank AI team'), `Meridian Bank AI${NBSP}team`);
+    assert.equal(nameText('Ashgrove Compute'), 'Ashgrove Compute', 'a two-word name keeps a dense table narrow');
     assert.equal(nameText(undefined), undefined);
   });
 });

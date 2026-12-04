@@ -29,12 +29,15 @@ export function captionText(text: string): string {
 }
 
 /**
- * A name for a narrow cell: a parenthetical stays whole ("(RTX 4090)") and the last two words stay
- * together ("Meridian Bank AI team" breaks as "Meridian Bank / AI team", never "… / team").
+ * A name for a narrow cell: a parenthetical stays whole ("(RTX 4090)"), and a name of three words or
+ * more keeps its last two together ("Meridian Bank AI team" breaks as "Meridian Bank / AI team", never
+ * "… / team"). A two-word name may still stack in a narrow cell, one word a line: gluing it would widen
+ * a dense table's column past its sheet at 768 and 1024 px.
  */
 export function nameText(name: string): string;
 export function nameText(name: string | undefined): string | undefined;
 export function nameText(name: string | undefined): string | undefined {
   if (name === undefined) return undefined;
-  return keepLastWords(name.replace(/\([^)]*\)/g, (p) => p.replace(/ /g, NBSP)));
+  const glued = name.replace(/\([^)]*\)/g, (p) => p.replace(/ /g, NBSP));
+  return !name.includes('(') && name.split(' ').length >= 3 ? keepLastWords(glued) : glued;
 }
