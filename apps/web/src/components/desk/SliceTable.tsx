@@ -14,6 +14,7 @@ import type { DeployedProtocol } from '../../lib/protocol.js';
 import { cx } from '../atlas/classes.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot } from '../atlas/StatusDot.js';
+import { NBSP } from '../atlas/tokens.js';
 import { CopyButton } from '../CopyButton.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
@@ -25,6 +26,9 @@ import { TokenHead, Words } from './Words.js';
 
 /** An in-app link in ink with a hairline underline (links are never magenta). */
 export const INK_LINK = 'text-fg underline decoration-rule-2 underline-offset-4 transition-colors duration-150 ease-atlas hover:decoration-fg';
+
+/** A terms line whose breaks fall only between its parts: each " · " glued to the part before it, each number to its unit. */
+const glueTerms = (text: string): string => text.replace(/ · /g, `${NBSP}· `).replace(/(\d) /g, `$1${NBSP}`);
 
 /** A link that is the only way into a row's page: at least 44 x 44 px below 768 px and on touch screens (DESIGN §6.9). */
 export const TAP_LINK =
@@ -111,7 +115,7 @@ export function SliceTable({
                 <CopyButton text={s.instrument} what={`instrument id of slice #${s.id}`} />
               </span>
             )}
-            <span className="text-caption text-fg-3">{terms ? `${terms} · ${hub}` : hub}</span>
+            <span className="text-caption text-fg-3">{glueTerms(terms ? `${terms} · ${hub}` : hub)}</span>
           </span>
         );
       },

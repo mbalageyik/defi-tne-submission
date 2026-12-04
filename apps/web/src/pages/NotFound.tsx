@@ -4,7 +4,7 @@
  * dashed ring in open water as the illustration.
  */
 import { Link, useLocation } from 'react-router-dom';
-import { LABEL } from '../components/atlas/classes.js';
+import { cx, LABEL } from '../components/atlas/classes.js';
 import { LinkArrow } from '../components/atlas/icons.js';
 import { Locator } from '../components/atlas/Locator.js';
 import { Page, PageHeader } from '../components/Page.js';
@@ -27,8 +27,10 @@ export function NotFoundPage() {
         title="No page at this address"
         lede={
           <>
-            Nothing of Exchange of AI lives at <span className="break-code type-key text-[0.92em] text-fg">{pathname}</span>; the two pages below are good
-            places to pick up the route.
+            Nothing of Exchange of AI lives at{' '}
+            {/* a short address stays on one line; a long one may break anywhere rather than run off the page */}
+            <span className={cx(pathname.length <= 24 ? 'whitespace-nowrap' : 'break-code', 'type-key text-[0.92em] text-fg')}>{pathname}</span>; the two pages below
+            are good places to pick up the route.
           </>
         }
       />

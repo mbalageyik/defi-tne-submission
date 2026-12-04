@@ -92,7 +92,7 @@ function NoDesk({ chainId }: { readonly chainId: number }) {
             Switch to {networkInfo(id).name}
           </button>
         ))}
-        <Link to="/network" className={INK_LINK}>
+        <Link to="/network" className={cx(INK_LINK, 'whitespace-nowrap')}>
           <LinkArrow>Network and contracts</LinkArrow>
         </Link>
       </span>
@@ -235,7 +235,7 @@ export function SlicePage() {
             lede={
               <>
                 {`"${id ?? ''}" is not a slice id. `}
-                <Link to="/desk" className={INK_LINK}>
+                <Link to="/desk" className={cx(INK_LINK, 'whitespace-nowrap')}>
                   <LinkArrow>All slices</LinkArrow>
                 </Link>
               </>
@@ -329,7 +329,7 @@ function SliceView({ sliceId }: { readonly sliceId: bigint }) {
         {query.error instanceof SliceNotFoundError ? (
           <Empty label="No such slice">
             Slice #{String(sliceId)} is not on the desk on chain {protocol.chainId}.{' '}
-            <Link to="/desk" className={INK_LINK}>
+            <Link to="/desk" className={cx(INK_LINK, 'whitespace-nowrap')}>
               <LinkArrow>All slices</LinkArrow>
             </Link>
           </Empty>
