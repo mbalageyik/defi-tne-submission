@@ -11,7 +11,7 @@ import { WagmiProvider } from 'wagmi';
 import { listDeployments } from '@tne/sdk';
 import { AccountButton } from '../src/components/AccountMenu.js';
 import { Footer, FOOTER_COLUMNS, testNetworkText } from '../src/components/Footer.js';
-import { networkStatusText, type NetworkStatusInput } from '../src/components/NetworkStatus.js';
+import { gluedLine, networkStatusText, type NetworkStatusInput } from '../src/components/NetworkStatus.js';
 import { Page, PageHeader } from '../src/components/Page.js';
 import { Command } from '../src/components/States.js';
 import { MODE_TEXT } from '../src/lib/networkInfo.js';
@@ -87,6 +87,23 @@ describe('network status', () => {
     assert.equal(t.word, 'RPC not answering');
     assert.equal(t.full, 'Local devnet · chain 31337 · http://127.0.0.1:8545');
     assert.doesNotMatch(t.sentence, /undefined|null|NaN/);
+  });
+
+  it('breaks its line only after a " · ", never inside the chain time, and lets a long address wrap', () => {
+    const t = networkStatusText(base);
+    assert.equal(t.parts.join(' · '), t.full);
+    const line = gluedLine(t.parts);
+    // every separator hangs on the part before it, so no line starts with the dot
+    assert.doesNotMatch(line, / ·/);
+    assert.equal(line.replace(/\u00a0/g, ' '), t.full);
+    // the only breakable spaces are the ones after a separator
+    assert.deepEqual(
+      line.split(' '),
+      ['Local\u00a0devnet\u00a0·', 'chain\u00a031337\u00a0·', 'block\u00a0969\u00a0·', 'chain\u00a0time\u00a05\u00a0Dec\u00a02026\u00a010:04\u00a0UTC\u00a0·', 'gateway\u00a0up\u00a0·', 'keeper\u00a0up'],
+    );
+    // an RPC address keeps its ordinary spaces (it has none) and may wrap anywhere in the footer
+    const down = gluedLine(networkStatusText({ ...base, headError: true, rpcUrl: 'https://api.avax-test.network/ext/bc/C/rpc' }).parts);
+    assert.ok(down.endsWith(' https://api.avax-test.network/ext/bc/C/rpc'));
   });
 });
 

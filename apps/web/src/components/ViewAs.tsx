@@ -125,6 +125,42 @@ export function ViewAsControl() {
   );
 }
 
+/** The role of a seed account in words, on the buttons of the in-page prompts ("Fjord Health · buyer"). */
+const PROMPT_ROLE_WORD: Readonly<Record<string, string>> = {
+  ops: 'ops',
+  attestor: 'attestor',
+  consentAuthority: 'consent authority',
+  treasury: 'treasury',
+  provider: 'provider',
+  buyer: 'buyer',
+  liquidityProvider: 'liquidity provider',
+  corporateSeller: 'commitment seller',
+};
+
+/**
+ * A seed-account button in a prompt: from 640 px one line, "Fjord Health · buyer"; below, the role moves
+ * under the name in the caption colour and the words may wrap, so a long name ("Provider consent desk
+ * (simulated)") never runs out of its panel and the role is never dropped.
+ */
+export const SEED_ACCOUNT_BUTTON = cx(
+  buttonClass('secondary', 'sm'),
+  'max-sm:h-auto max-sm:min-h-11 max-sm:max-w-full max-sm:flex-col max-sm:items-start max-sm:gap-0.5 max-sm:whitespace-normal max-sm:py-2 max-sm:text-left max-sm:leading-snug',
+);
+
+/** The words of a seed-account button: the name (after `verb`, "View as"), then the role. */
+export function SeedAccountLabel({ index, verb }: { readonly index: number; readonly verb?: string | undefined }) {
+  const a = demoAccountAt(index);
+  return (
+    <>
+      <span>{verb ? `${verb} ${shortDemoName(a.name)}` : shortDemoName(a.name)}</span>
+      <span className="sm:-ml-1 max-sm:font-normal max-sm:text-fg-3">
+        <span className="max-sm:hidden">{'· '}</span>
+        {PROMPT_ROLE_WORD[a.role] ?? a.role}
+      </span>
+    </>
+  );
+}
+
 /** In a page, in place of "Connect a wallet": the demo accounts that fit the page, to view as. */
 export function ViewAsPrompt({ accounts }: { readonly accounts: readonly number[] }) {
   const viewAs = useViewAs();
@@ -137,16 +173,11 @@ export function ViewAsPrompt({ accounts }: { readonly accounts: readonly number[
       </p>
       {accounts.length > 0 ? (
         <div className="mt-4 flex flex-wrap gap-2">
-          {accounts.map((index) => {
-            const a = demoAccountAt(index);
-            return (
-              <button key={index} type="button" className={buttonClass('secondary', 'sm')} title={`View as ${shortDemoName(a.name)} · ${ROLE_WORD[a.role] ?? a.role}`} onClick={() => void viewAs(index)}>
-                View as {shortDemoName(a.name)}
-                {/* the role word goes below 640 px, so a long name never runs out of its panel */}
-                <span className="-ml-1 max-sm:hidden">{`· ${ROLE_WORD[a.role] ?? a.role}`}</span>
-              </button>
-            );
-          })}
+          {accounts.map((index) => (
+            <button key={index} type="button" className={SEED_ACCOUNT_BUTTON} onClick={() => void viewAs(index)}>
+              <SeedAccountLabel index={index} verb="View as" />
+            </button>
+          ))}
         </div>
       ) : null}
     </div>

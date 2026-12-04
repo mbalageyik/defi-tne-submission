@@ -18,6 +18,7 @@ import { useGatewayStatus, useKeeperService, type ServiceState } from '../lib/se
 import { isSnapshotChain } from '../lib/snapshot.js';
 import { cx } from './atlas/classes.js';
 import { StatusDot, type StatusTone } from './atlas/StatusDot.js';
+import { NBSP } from './atlas/tokens.js';
 
 export type NetworkStatusVariant = 'strip' | 'footer' | 'menu';
 
@@ -45,6 +46,8 @@ export interface NetworkStatusText {
   readonly word: string;
   /** The words after the dot, with the network's name: the menu's and the footer's line. */
   readonly full: string;
+  /** The same words as parts (`full` is them joined by " · "), so a line can break only between them. */
+  readonly parts: readonly string[];
   /** The words after the dot without the name (the strip from 1280 px, where the selector names the network). */
   readonly strip: string;
   /** The strip's short form below 1280 px: "block 969 · 10:04 UTC". */
@@ -68,6 +71,7 @@ export function networkStatusText(input: NetworkStatusInput): NetworkStatusText 
       state: 'down',
       word,
       full: [name, ...tail].join(SEP),
+      parts: [name, ...tail],
       strip: tail.join(SEP),
       short: `chain ${chainId}`,
       sentence: [word, name, ...tail].join(SEP),
@@ -76,11 +80,11 @@ export function networkStatusText(input: NetworkStatusInput): NetworkStatusText 
   if (input.headError && !input.head) {
     // The Demo snapshot replays recorded reads: a head it lacks is missing from the recording, not a dead RPC.
     const word = 'Head not recorded';
-    return { state: 'down', word, full: `${name} · the chain head is not in the recording`, strip: 'the chain head is not in the recording', short: 'not in the recording', sentence: `${word} · ${name}` };
+    return { state: 'down', word, full: `${name} · the chain head is not in the recording`, parts: [name, 'the chain head is not in the recording'], strip: 'the chain head is not in the recording', short: 'not in the recording', sentence: `${word} · ${name}` };
   }
   if (!input.head) {
     const reading = `Reading chain ${chainId}…`;
-    return { state: 'reading', word: reading, full: '', strip: '', short: '', sentence: reading };
+    return { state: 'reading', word: reading, full: '', parts: [], strip: '', short: '', sentence: reading };
   }
   const block = `block ${countText(input.head.number)}`;
   const time = `chain time ${timeText(input.head.now)}`;
@@ -91,6 +95,7 @@ export function networkStatusText(input: NetworkStatusInput): NetworkStatusText 
       state: 'recorded',
       word: 'Recorded',
       full: [name, ...tail].join(SEP),
+      parts: [name, ...tail],
       strip: tail.join(SEP),
       short: `${block}${SEP}${clockText(input.head.now)}`,
       sentence: ['Recorded', name, ...tail].join(SEP),
@@ -104,6 +109,7 @@ export function networkStatusText(input: NetworkStatusInput): NetworkStatusText 
     state: 'live',
     word: 'Live',
     full: [name, ...tail].join(SEP),
+    parts: [name, ...tail],
     strip: tail.join(SEP),
     short: `${block}${SEP}${clockText(input.head.now)}`,
     sentence: ['Live', name, ...tail].join(SEP),
@@ -157,7 +163,17 @@ export function NetworkStatus({ chainId, variant = 'strip', className }: Network
       <span aria-hidden="true" className="px-1.5 text-fg-3">
         ·
       </span>
-      <span className="break-words">{t.full}</span>
+      <span className="break-words">{gluedLine(t.parts)}</span>
     </span>
   );
+}
+
+/**
+ * The parts joined for running text (docs/DESIGN.md §6.5): each " · " is glued to the part before it
+ * with a no-break space, so a line never starts with the dot, and a short part ("chain time 5 Dec 2026
+ * 10:04 UTC", "gateway up") never breaks inside; a long one (an RPC address) still wraps (exported for
+ * tests).
+ */
+export function gluedLine(parts: readonly string[]): string {
+  return parts.map((p, i) => `${p.length <= 32 && !p.includes('/') ? p.replace(/ /g, NBSP) : p}${i < parts.length - 1 ? `${NBSP}·` : ''}`).join(' ');
 }

@@ -51,8 +51,11 @@ export function StatusDot({ tone, label, hollow = false, pulse = false, blink = 
   const dot = DOT[tone];
   const box = size === 'md' ? 'size-2' : 'size-1.5';
   return (
-    <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap', WORD[tone], className)} title={title}>
-      <span aria-hidden="true" className={cx('relative inline-flex shrink-0', box)}>
+    // The word gives the line its baseline (items-baseline), so in running text it sits on its neighbours'
+    // baseline; the dot is centred on the word (self-center). With items-center the dot's bottom edge
+    // would be the baseline and the word would sit 2 px low.
+    <span className={cx('inline-flex items-baseline gap-1.5 whitespace-nowrap', WORD[tone], className)} title={title}>
+      <span aria-hidden="true" className={cx('relative inline-flex shrink-0 self-center', box)}>
         {pulse ? <span className={cx('absolute inset-0 rounded-full motion-safe:animate-ping', dot.fill)} /> : null}
         <span className={cx('relative inline-block', SHAPE(tone), box, hollow ? cx('border bg-transparent', dot.ring) : dot.fill, blink && 'motion-safe:animate-live')} />
       </span>

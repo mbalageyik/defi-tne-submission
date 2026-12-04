@@ -53,6 +53,8 @@ describe('status and change', () => {
     assert.match(out, /title="short of what was sold"/);
     assert.match(html(<StatusDot tone="live" pulse label="Live" />), /motion-safe:animate-ping/);
     assert.match(html(<StatusDot tone="ink" hollow label="Carried" />), /bg-transparent/);
+    // In running text the word, not the dot's bottom edge, sits on the line's baseline; the dot is centred on it.
+    assert.match(html(<StatusDot tone="muted" label="Demo activity" />), /^<span class="inline-flex items-baseline[^"]*"><span aria-hidden="true" class="[^"]*self-center[^"]*">/);
   });
 
   it('gives a change its triangle, sign and words', () => {

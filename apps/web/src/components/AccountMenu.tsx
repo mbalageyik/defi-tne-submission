@@ -93,7 +93,12 @@ export function AccountButton({ buttonRef, open, onToggle, name, prefix, connect
     <button
       ref={buttonRef}
       type="button"
-      className={cx(buttonClass(connected ? 'secondary' : 'ink', 'sm'), 'min-w-0 max-w-64 gap-1.5 max-md:max-w-30 max-md:px-3!')}
+      className={cx(
+        buttonClass(connected ? 'secondary' : 'ink', 'sm'),
+        'min-w-0 max-w-64 gap-1.5 max-md:max-w-30',
+        // the caution diamond stays on phones: tighter insides so a short address ("0x1CBd…C9Ec") still fits whole
+        caution ? 'max-md:gap-1.5 max-md:px-2!' : 'max-md:px-3!',
+      )}
       data-testid="account-menu"
       aria-haspopup="menu"
       aria-expanded={open}
@@ -101,7 +106,9 @@ export function AccountButton({ buttonRef, open, onToggle, name, prefix, connect
       onClick={onToggle}
     >
       {connected ? (
-        <span aria-hidden="true" className={cx('inline-block size-1.5 shrink-0', caution ? 'rotate-45 bg-caution-mark' : 'rounded-full bg-fg', prefix && !caution && 'max-md:hidden')} />
+        // On phones the round dot goes (the name in place of "Connect wallet" already says it), so the
+        // name keeps the button's width; the caution diamond (wallet on another chain) always stays.
+        <span aria-hidden="true" className={cx('inline-block size-1.5 shrink-0', caution ? 'rotate-45 bg-caution-mark' : 'rounded-full bg-fg max-md:hidden')} />
       ) : null}
       <span className="flex min-w-0 items-baseline gap-1.5 max-md:flex-col max-md:items-start max-md:gap-0.5">
         {prefix ? (
