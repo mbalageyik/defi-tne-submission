@@ -7,7 +7,7 @@
  *
  * Routes default to every page; `/series/auto` opens the first series listed on Markets. Each route is
  * captured full-page at 1440×900 and 390×844 as <name>-desktop.png / <name>-phone.png, where the name
- * is the route's (`/index/DGT.G2.EUW.D2` → index-DGT-G2-EUW-D2) unless given as `name=route`.
+ * is the route's (`/index/DGT.G2.EUW.D2` -> index-DGT-G2-EUW-D2) unless given as `name=route`.
  * Options (env): ACT_AS = demo account name to pick in the account menu first (local devnet),
  * THEME = light | dark, PREFIX = file name prefix, CHAIN = chain id for the ?chain= parameter,
  * VIEWPORTS = desktop,phone (default both), SCALE = device scale factor (default 1; 2 for the images in
@@ -37,7 +37,7 @@ const DEFAULT_ROUTES = ['/', '/markets', '/series/auto', '/provide', '/use', '/d
 
 const routeName = (route) => (route === '/' ? 'overview' : route.replace(/^\//, '').replace(/[^a-z0-9]+/gi, '-'));
 
-/** `name=/route` or `/route` → { name, route }. */
+/** `name=/route` or `/route` -> { name, route }. */
 function parseTarget(arg) {
   const eq = arg.indexOf('=');
   if (eq > 0 && !arg.startsWith('/')) return { name: arg.slice(0, eq), route: arg.slice(eq + 1) };

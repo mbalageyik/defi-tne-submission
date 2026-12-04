@@ -35,7 +35,7 @@ const PROVIDER_STATUS_CHIPS: Readonly<Record<number, ChipSpec>> = {
   4: { tone: 'critical', variant: 'solid' },
 };
 
-/** IProviderRegistry ProviderStatus → chip. */
+/** IProviderRegistry ProviderStatus -> chip. */
 export function providerStatusChip(status: number): Chip {
   const spec = PROVIDER_STATUS_CHIPS[status] ?? { tone: 'ghost', variant: 'outline' };
   const label = PROVIDER_STATUS_LABELS[status as keyof typeof PROVIDER_STATUS_LABELS] ?? `Status ${status}`;
@@ -62,7 +62,7 @@ const SLICE_CHIPS: Readonly<Record<number, ChipSpec>> = {
   17: { tone: 'neutral', variant: 'solid' },
 };
 
-/** ICommitmentDesk SliceState → chip. */
+/** ICommitmentDesk SliceState -> chip. */
 export function sliceStateChip(state: number): Chip {
   const spec = SLICE_CHIPS[state] ?? { tone: 'ghost', variant: 'outline' };
   const label = SLICE_STATE_LABELS[state as keyof typeof SLICE_STATE_LABELS] ?? `State ${state}`;
@@ -102,7 +102,7 @@ export function holdKind(flags: number, point: { readonly value: bigint; readonl
 }
 
 /**
- * IndexFlags bitmask → chips, in bit order; the description is each chip's title. With the point's value
+ * IndexFlags bitmask -> chips, in bit order; the description is each chip's title. With the point's value
  * and VWAP, a hold the drift test raised reads Drift hold.
  */
 export function indexFlagChips(flags: number, point?: { readonly value: bigint; readonly vwap: bigint }, outlierBandBps?: number): readonly Chip[] {
@@ -129,7 +129,7 @@ export function txChip(state: TxChipState): Chip {
   }
 }
 
-/** Order source (Primary / Resale) → neutral outline chip. */
+/** Order source (Primary / Resale) -> neutral outline chip. */
 export function sourceChip(source: number): Chip {
   return { tone: 'neutral', variant: 'outline', label: SOURCE_LABELS[source as keyof typeof SOURCE_LABELS] ?? `Source ${source}` };
 }

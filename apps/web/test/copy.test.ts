@@ -144,7 +144,9 @@ describe('copy', () => {
   });
 
   it('keeps UI files to the glyphs the font subsets carry (comments may also cite § and draw ─ rules)', () => {
-    const subset = new Set([...'·—–…×→↗≥≤≈°']);
+    // what the three faces carry (docs/DESIGN.md §2.3): no arrows, no comparison signs (inline SVG and words
+    // instead), and the minus sign U+2212 (also written MINUS or '\u2212')
+    const subset = new Set([...'·—–…×°\u2212']);
     const inComments = new Set(['§', '─']);
     const hits: string[] = [];
     for (const file of [...SOURCES, join(APP, 'index.html')]) {

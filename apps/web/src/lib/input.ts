@@ -11,7 +11,7 @@ export interface ParsedInput {
   readonly error: string | undefined;
 }
 
-/** A decimal amount with at most `decimals` places, ≥ 0: "2.455" with 6 decimals → 2_455_000n. */
+/** A decimal amount with at most `decimals` places, >= 0: "2.455" with 6 decimals -> 2_455_000n. */
 export function parseDecimalInput(text: string, decimals: number): ParsedInput {
   const t = text.trim();
   if (t === '') return { value: undefined, error: undefined };
@@ -25,7 +25,7 @@ export function parseDecimalInput(text: string, decimals: number): ParsedInput {
   }
 }
 
-/** A whole number ≥ 1 (lots): "12" → 12n. */
+/** A whole number >= 1 (lots): "12" -> 12n. */
 export function parseIntegerInput(text: string): ParsedInput {
   const t = text.trim().replace(/,/g, '');
   if (t === '') return { value: undefined, error: undefined };

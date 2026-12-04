@@ -259,7 +259,7 @@ export function indexHttp(recording: HttpRecording): HttpIndex {
   return { responses: new Map(recording.entries.map(([service, method, path, status, body]) => [httpKey(service, method, path), { status, body }] as const)) };
 }
 
-/** `snapshot://gateway/v1/providers?x=1` → service "gateway", path "/v1/providers?x=1"; undefined for other URLs. */
+/** `snapshot://gateway/v1/providers?x=1` -> service "gateway", path "/v1/providers?x=1"; undefined for other URLs. */
 export function parseSnapshotUrl(url: string): { readonly service: string; readonly path: string } | undefined {
   if (!url.startsWith(SNAPSHOT_SCHEME)) return undefined;
   const rest = url.slice(SNAPSHOT_SCHEME.length);

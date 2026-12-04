@@ -27,7 +27,7 @@ export interface Book {
   readonly bids: readonly BookOrder[];
   readonly bestAsk: BookOrder | undefined;
   readonly bestBid: BookOrder | undefined;
-  /** bestAsk - bestBid when both exist (may be ≤ 0: a crossed book stays visible, never hidden). */
+  /** bestAsk - bestBid when both exist (may be <= 0: a crossed book stays visible, never hidden). */
   readonly spread: bigint | undefined;
   readonly askLots: bigint;
   readonly bidLots: bigint;

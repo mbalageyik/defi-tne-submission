@@ -178,7 +178,7 @@ export interface NetworkLive {
   readonly head: ChainHead;
   /** The chain id the RPC reports (should equal the selected network's). */
   readonly rpcChainId: number;
-  /** Contract name → whether its address holds code on this chain. */
+  /** Contract name -> whether its address holds code on this chain. */
   readonly code: Readonly<Record<string, boolean>>;
   readonly icm: IcmView | null;
 }

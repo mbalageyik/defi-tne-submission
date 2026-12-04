@@ -46,7 +46,7 @@ export function primaryPriceFloor(reference: Pick<ReferencePrice, 'price' | 'flo
   return tick > 0n ? ceilDiv(min, tick) * tick : min;
 }
 
-/** True when `price` clears the floor (price × 1e4 ≥ R × floorBps, as the contract tests it). */
+/** True when `price` clears the floor (price × 1e4 >= R × floorBps, as the contract tests it). */
 export const clearsPriceFloor = (price: bigint, reference: Pick<ReferencePrice, 'price' | 'floorBps'>): boolean =>
   reference.price !== 0n && price * 10_000n >= reference.price * reference.floorBps;
 
@@ -87,7 +87,7 @@ export function fillableLots(
 ): bigint {
   if (reference === 0n) return remaining;
   if (maker.deposited < maker.required || maker.deposited <= maker.exposure) return 0n;
-  // ceil(n × k / 1e6) ≤ room exactly when n × k ≤ room × 1e6
+  // ceil(n × k / 1e6) <= room exactly when n × k <= room × 1e6
   const perLot = lotDTok * exposurePerMillion(price, reference, params);
   const n = ((maker.deposited - maker.exposure) * PRICE_SCALE) / perLot;
   return n < remaining ? n : remaining;

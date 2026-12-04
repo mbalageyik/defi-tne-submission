@@ -69,7 +69,7 @@ export function statusTone(status: number): { readonly tone: StatusTone; readonl
   }
 }
 
-/** The status's meaning without its leading word when the dot already says it ("Qualified: may place …" → "May place …"). */
+/** The status's meaning without its leading word when the dot already says it ("Qualified: may place …" -> "May place …"). */
 export function meaningAfter(label: string, meaning: string): string {
   const prefix = `${label}: `;
   if (!meaning.startsWith(prefix)) return meaning;

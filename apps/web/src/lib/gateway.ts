@@ -507,7 +507,7 @@ export async function revokeKeys(base: string, revocation: SignedKeyRevocation, 
   }
 }
 
-/** The node WebSocket address for a gateway base URL: http → ws, https → wss, path /v1/nodes/connect. */
+/** The node WebSocket address for a gateway base URL: http -> ws, https -> wss, path /v1/nodes/connect. */
 export function nodeSocketUrl(base: string): string {
   return `${base.replace(/^http(s?):\/\//, (_m, s: string) => `ws${s}://`).replace(/\/+$/, '')}/v1/nodes/connect`;
 }

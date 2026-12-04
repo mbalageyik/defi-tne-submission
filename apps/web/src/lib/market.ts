@@ -626,7 +626,7 @@ export interface SeriesDetail {
   readonly tradeCount: number;
   readonly volumeLots: bigint;
   readonly volumeNotional: bigint;
-  /** When each seller's delivery report was finalized (lowercase seller → unix seconds). */
+  /** When each seller's delivery report was finalized (lowercase seller -> unix seconds). */
   readonly reportTimes: ReadonlyMap<string, bigint>;
   readonly account: AccountView | undefined;
   /**
