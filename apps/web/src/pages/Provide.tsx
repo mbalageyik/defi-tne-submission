@@ -14,7 +14,8 @@ import { GatewayMeasurement, NodeSetup } from '../components/provide/NodeSetup.j
 import { AsksTable, PositionsTable } from '../components/provide/Positions.js';
 import { Eligibility, EMPTY_REGISTRATION, RegisterForm, RegistryRecordView } from '../components/provide/Registry.js';
 import { Provenance } from '../components/atlas/Figure.js';
-import { SheetHeader } from '../components/atlas/SheetHeader.js';
+import { buttonClass, cx } from '../components/atlas/classes.js';
+import { SellerSummary, SellerTabs } from '../components/provide/SellerDesk.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
@@ -160,6 +161,21 @@ export function positionsDek(data: ProviderConsole): string {
   return `${plural(n, 'series', 'series')}, ${lotsText(sold)} sold: ${countText(open)} open, ${countText(n - open)} settled${short > 0 ? `, ${countText(short)} short` : ', none short'}.`;
 }
 
+/** A compact section head: the title, one line under it, and the source on the right. */
+function Head({ id, title, dek, aside }: { readonly id: string; readonly title: string; readonly dek?: ReactNode; readonly aside?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-rule pb-3">
+      <div className="min-w-0 max-w-3xl">
+        <h2 id={id} className="type-display text-h3 text-fg">
+          {title}
+        </h2>
+        {dek ? <p className="mt-1 text-pretty text-ui text-fg-2">{dek}</p> : null}
+      </div>
+      {aside ? <div className="min-w-0 text-caption text-fg-3">{aside}</div> : null}
+    </div>
+  );
+}
+
 function ProvideView() {
   const protocol = useDeployed();
   const { address } = useAccount();
@@ -183,83 +199,97 @@ function ProvideView() {
   const recorded = isSnapshotChain(protocol.chainId);
   const measure = measureSheet(recorded);
 
+  const scrollTo = (id: string, focus?: string): void => {
+    const el = document.getElementById(id);
+    el?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    if (focus) window.setTimeout(() => document.querySelector<HTMLInputElement>(focus)?.focus({ preventScroll: true }), 400);
+  };
+  const registrySection = (
+    <section aria-labelledby="registry-head" className="min-w-0">
+      <Head id="registry-head" title="Registry" dek={<RegistryDekText text={registryDek(data, address !== undefined, failed)} record={data?.provider} />} aside={source('ProviderRegistry')} />
+      <div className="mt-6 min-w-0">
+        {!address ? (
+          <ConnectPrompt chainId={protocol.chainId} purpose="register a node and sell capacity" accounts={PROVIDE_DEMO_ACCOUNTS} />
+        ) : failed ? (
+          <ErrorState label="Could not read your provider record" error={query.error} onRetry={() => void query.refetch()} />
+        ) : !data ? (
+          <Loading chainId={protocol.chainId} />
+        ) : (
+          <div className="grid min-w-0 gap-x-6 gap-y-10 lg:grid-cols-12">
+            <div className="min-w-0 lg:col-span-7">
+              {record ? (
+                <RegistryRecordView record={record} history={data.history} />
+              ) : (
+                <RegisterForm protocol={protocol} params={data.params} form={form} onChange={setForm} backend={backend} onBackend={onBackend} />
+              )}
+            </div>
+            {/* Beside a long form the map stays in view (under the sticky header) as the fields fill in. */}
+            <div className="min-w-0 lg:sticky lg:top-[calc(var(--a-header)+16px)] lg:col-span-5 lg:self-start">
+              {record ? (
+                <NodeMap name={record.metadata?.name ?? ''} hardware={record.metadata?.hardware} region={record.region} kind={record.kind} source="record" />
+              ) : (
+                <NodeMap name={form.name} hardware={form.hardware} region={form.region} kind={form.kind} source="form" />
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
   return (
     <>
-      <section aria-labelledby="registry-head" className="min-w-0">
-        <SheetHeader sheet={1} label="Record" title="Registry" id="registry-head" dek={<RegistryDekText text={registryDek(data, address !== undefined, failed)} record={data?.provider} />} aside={source('ProviderRegistry')} />
-        <div className="mt-8 min-w-0">
-          {!address ? (
-            <ConnectPrompt chainId={protocol.chainId} purpose="register a node and sell capacity" accounts={PROVIDE_DEMO_ACCOUNTS} />
-          ) : failed ? (
-            <ErrorState label="Could not read your provider record" error={query.error} onRetry={() => void query.refetch()} />
-          ) : !data ? (
-            <Loading chainId={protocol.chainId} />
-          ) : (
-            <div className="grid min-w-0 gap-x-6 gap-y-10 lg:grid-cols-12">
-              <div className="min-w-0 lg:col-span-7">
-                {record ? (
-                  <RegistryRecordView record={record} history={data.history} />
-                ) : (
-                  <RegisterForm protocol={protocol} params={data.params} form={form} onChange={setForm} backend={backend} onBackend={onBackend} />
-                )}
-              </div>
-              {/* Beside a long form the map stays in view (under the sticky header) as the fields fill in. */}
-              <div className="min-w-0 lg:sticky lg:top-[calc(var(--a-header)+16px)] lg:col-span-5 lg:self-start">
-                {record ? (
-                  <NodeMap name={record.metadata?.name ?? ''} hardware={record.metadata?.hardware} region={record.region} kind={record.kind} source="record" />
-                ) : (
-                  <NodeMap name={form.name} hardware={form.hardware} region={form.region} kind={form.kind} source="form" />
-                )}
-              </div>
-            </div>
-          )}
+      {/* a registered seller: the desk first (who it is, what is free, its orders and positions); else the registry form first */}
+      {data && record ? (
+        <div className="flex min-w-0 flex-col gap-4 lg:-mt-10">
+          <SellerSummary
+            data={data}
+            symbol={symbol}
+            actions={
+              <>
+                <button type="button" className={buttonClass('primary', 'md')} onClick={() => scrollTo('collateral-head', 'section[aria-labelledby="collateral-head"] input')}>
+                  Deposit collateral
+                </button>
+                <button type="button" className={buttonClass('secondary', 'md')} onClick={() => scrollTo('collateral-head')}>
+                  Withdraw collateral
+                </button>
+                <Link to="/markets" className={cx(buttonClass('secondary', 'md'), 'no-underline hover:no-underline')}>
+                  Place an ask
+                </Link>
+              </>
+            }
+          />
+          <SellerTabs data={data} orders={<AsksTable protocol={protocol} data={data} />} positions={<PositionsTable protocol={protocol} data={data} />} />
         </div>
-      </section>
+      ) : (
+        registrySection
+      )}
 
       {accountSheets ? (
-        <>
-          <section aria-labelledby="collateral-head" className="min-w-0">
-            <SheetHeader
-              sheet={2}
-              label="Backing"
-              title="Collateral"
-              id="collateral-head"
-              dek={glueDek(data ? collateralDek(data) : 'Reading your collateral: what is deposited, what your open sales require and what is free.')}
-              aside={source('CapacityExchange')}
-            />
-            <div className="mt-8 min-w-0">
-              {data ? <CollateralPanel protocol={protocol} data={data} symbol={symbol} primary={record !== null} /> : <Loading chainId={protocol.chainId} />}
-            </div>
-          </section>
-
-          <section aria-labelledby="asks-head" className="min-w-0">
-            <SheetHeader sheet={3} label="Orders" title="Your asks" id="asks-head" dek={glueDek(data ? asksDek(data) : 'Reading your resting asks.')} aside={source('CapacityExchange')} />
-            <div className="mt-8 min-w-0">{data ? <AsksTable protocol={protocol} data={data} /> : <Loading chainId={protocol.chainId} />}</div>
-          </section>
-
-          <section aria-labelledby="positions-head" className="min-w-0">
-            <SheetHeader
-              sheet={4}
-              label="Outcomes"
-              title="Positions"
-              id="positions-head"
-              dek={glueDek(data ? positionsDek(data) : 'Reading your positions and how each settled.')}
-              aside={source('CapacityExchange')}
-            />
-            <div className="mt-8 min-w-0">{data ? <PositionsTable protocol={protocol} data={data} /> : <Loading chainId={protocol.chainId} />}</div>
-          </section>
-        </>
+        <section aria-labelledby="collateral-head" className="min-w-0">
+          <Head id="collateral-head" title="Collateral" dek={glueDek(data ? collateralDek(data) : 'Reading your collateral: what is deposited, what your open sales require and what is free.')} aside={source('CapacityExchange')} />
+          <div className="mt-6 min-w-0">
+            {data ? <CollateralPanel protocol={protocol} data={data} symbol={symbol} primary={record !== null} /> : <Loading chainId={protocol.chainId} />}
+          </div>
+        </section>
       ) : null}
 
+      {accountSheets && !(data && record) ? (
+        <section aria-label="Your trading" className="min-w-0">
+          <Head id="asks-head" title="Your asks" dek={glueDek(data ? asksDek(data) : 'Reading your resting asks.')} />
+          <div className="mt-6 min-w-0">{data ? <AsksTable protocol={protocol} data={data} /> : <Loading chainId={protocol.chainId} />}</div>
+          <div className="mt-10">
+            <Head id="positions-head" title="Positions" dek={glueDek(data ? positionsDek(data) : 'Reading your positions and how each settled.')} />
+          </div>
+          <div className="mt-6 min-w-0">{data ? <PositionsTable protocol={protocol} data={data} /> : <Loading chainId={protocol.chainId} />}</div>
+        </section>
+      ) : null}
+
+      {data && record ? registrySection : null}
+
       <section aria-labelledby="node-head" className="min-w-0">
-        <SheetHeader
-          sheet={accountSheets ? 5 : 2}
-          label="Setup"
-          title="Node"
-          id="node-head"
-          dek={glueLast('tne-node connects your backend to the gateway, which routes buyers to it and probes its speed.')}
-        />
-        <div className="mt-8 min-w-0">
+        <Head id="node-head" title="Node" dek={glueLast('tne-node connects your backend to the gateway, which routes buyers to it and probes its speed.')} />
+        <div className="mt-6 min-w-0">
           <NodeSetup
             protocol={protocol}
             account={address}
@@ -274,14 +304,8 @@ function ProvideView() {
 
       {address ? (
         <section aria-labelledby="measure-head" className="min-w-0">
-          <SheetHeader
-            sheet={accountSheets ? 6 : 3}
-            label={measure.label}
-            title="Gateway measurement"
-            id="measure-head"
-            dek={glueLast(measure.dek)}
-          />
-          <div className="mt-8 min-w-0">
+          <Head id="measure-head" title="Gateway measurement" dek={glueLast(measure.dek)} aside={<span className="type-label text-fg-3">{measure.label}</span>} />
+          <div className="mt-6 min-w-0">
             <GatewayMeasurement protocol={protocol} account={address} />
           </div>
         </section>

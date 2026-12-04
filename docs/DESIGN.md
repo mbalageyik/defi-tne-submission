@@ -1036,6 +1036,21 @@ PageHeader "Sell graded throughput" (lede and glossary as today). Data: `useProv
 - States: not connected (ConnectPrompt: Lisbon Homelab, Brightwater DC), reading, error, not registered (form),
   registered, snapshot (View as), wallet on another chain.
 
+**Provide as a seller desk (revision).** For a registered provider the page opens like a trading app's
+account screen:
+1. **"Seller summary" panel.** On the left the name and registry status, its kind, hub and hardware, and
+   "May sell" in the series' own words: the logos and "Pulsar · Comet · Spark series in EU West, data terms
+   up to …". In the middle free collateral as the lead figure, with deposited, backs open sales, open notional
+   and paid to you. On the right the group "Seller actions": Deposit collateral (the page's magenta), Withdraw
+   collateral and Place an ask, which goes to Markets. These buttons are named apart from the form's
+   "Deposit" so the e2e selectors stay unique.
+2. **"Your trading" panel.** Tabs Open orders | Positions over the "Your asks" and "Your positions" tables;
+   both stay in the DOM.
+3. Then Collateral, Registry (the record and the map), Node and Gateway measurement, each under a compact h2.
+   The region names the video uses stay: Registry, Collateral, Gateway measurement.
+
+Before registration the Registry form comes first, as before.
+
 ### 4.7 Use `/use` (provide-use group)
 
 PageHeader "Your capacity". Data: `useHoldings`, `useNames`, `useTokenSymbol`, `useHeldKey`, `keyBinding`,
