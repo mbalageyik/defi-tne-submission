@@ -8,6 +8,10 @@
  *
  * The imbalance is what the contract charges; it is paid from the seller's collateral first, then by the
  * Assurance Fund up to its cap per claim, so a projection states it as owed, not as guaranteed.
+ *
+ * Once a seller is settled the projection gives way to what settlement paid (`settledOutcome`): the
+ * payout, the refund and the imbalance as the contract recorded them, with what collateral and the fund
+ * paid toward it.
  */
 import { DEFAULT_EXCHANGE_PARAMS, previewSettlement, type ExchangeParams } from '@tne/sdk';
 
@@ -88,6 +92,100 @@ export const scenarioPositions = (sellers: readonly { readonly notional: bigint;
 
 /** "100%", "80%", "0%": an outcome as a whole percent. */
 export const outcomeText = (bps: number): string => `${Math.round(bps / 100)}%`;
+
+// ── After settlement: what it paid ────────────────────────────────────────────────────────────
+
+/** A seller's position as CapacityExchange.positionOf reports it (lib/market.ts SellerRecord). */
+export interface SettledPosition {
+  readonly seller: string;
+  readonly lots: bigint;
+  readonly notional: bigint;
+  readonly settled: boolean;
+  readonly defaulted: boolean;
+  readonly deliveredBps: number;
+  readonly sellerPayout: bigint;
+  readonly refund: bigint;
+  readonly imbalance: bigint;
+  readonly collateralSlashed: bigint;
+  readonly vaultCovered: bigint;
+}
+
+/** What settling one seller paid, from its settled position. */
+export interface SettledOutcome {
+  readonly seller: string;
+  readonly lots: bigint;
+  readonly notional: bigint;
+  readonly deliveredBps: number;
+  /** Settled after the report grace without a report: counted as delivered in full. */
+  readonly defaulted: boolean;
+  /** notional × delivered share. */
+  readonly delivered: bigint;
+  /** The seller fee on what was delivered (delivered minus the payout). */
+  readonly sellerFee: bigint;
+  /** Paid to the seller. */
+  readonly payout: bigint;
+  /** The undelivered notional, back to the holders. */
+  readonly refund: bigint;
+  /** The imbalance owed for the shortfall. */
+  readonly imbalance: bigint;
+  /** Paid toward the imbalance from the seller's collateral. */
+  readonly slashed: bigint;
+  /** Paid toward the imbalance by the Assurance Fund. */
+  readonly covered: bigint;
+  /** The part of the imbalance nobody paid (collateral and the fund's cap ran out). */
+  readonly uncovered: bigint;
+  /** Into the buyer pool for the holders: refund + slashed + covered. */
+  readonly toHolders: bigint;
+}
+
+export function settledOutcome(p: SettledPosition): SettledOutcome {
+  const delivered = (p.notional * BigInt(p.deliveredBps)) / 10_000n;
+  const sellerFee = delivered > p.sellerPayout ? delivered - p.sellerPayout : 0n;
+  const paidToward = p.collateralSlashed + p.vaultCovered;
+  return {
+    seller: p.seller,
+    lots: p.lots,
+    notional: p.notional,
+    deliveredBps: p.deliveredBps,
+    defaulted: p.defaulted,
+    delivered,
+    sellerFee,
+    payout: p.sellerPayout,
+    refund: p.refund,
+    imbalance: p.imbalance,
+    slashed: p.collateralSlashed,
+    covered: p.vaultCovered,
+    uncovered: p.imbalance > paidToward ? p.imbalance - paidToward : 0n,
+    toHolders: p.refund + paidToward,
+  };
+}
+
+/** Which version of the outcomes sheet a series gets: what settlement paid, or what it would pay. */
+export type OutcomeMode = 'would-pay' | 'paid-so-far' | 'paid';
+
+/** 'paid' once every seller with lots is settled, 'paid-so-far' once one is, else 'would-pay'. */
+export function outcomeMode(sellers: readonly Pick<SettledPosition, 'lots' | 'settled'>[]): OutcomeMode {
+  const positions = sellers.filter((s) => s.lots > 0n);
+  const settled = positions.filter((s) => s.settled).length;
+  if (settled === 0) return 'would-pay';
+  return settled === positions.length ? 'paid' : 'paid-so-far';
+}
+
+/** The sheet's title and dek for each mode. */
+export const OUTCOME_HEAD: Readonly<Record<OutcomeMode, { readonly title: string; readonly dek: string }>> = {
+  'would-pay': {
+    title: 'What settlement would pay',
+    dek: "The positions of this series run through the contract's settlement rule at three delivery outcomes.",
+  },
+  'paid-so-far': {
+    title: 'What settlement paid so far',
+    dek: 'Each settled seller as it settled: what it delivered as metered, what it was paid and what went back to the holders. The others settle once their report is in or the grace is over.',
+  },
+  paid: {
+    title: 'What settlement paid',
+    dek: 'Each seller as it settled: what it delivered as metered, what it was paid after the seller fee and what went back to the holders.',
+  },
+};
 
 /** The adder rule in words: "max(15% × spot, $0.25)". */
 export function adderText(params: Pick<ExchangeParams, 'adderAlphaBps' | 'adderFloor'> = DEFAULT_EXCHANGE_PARAMS): string {

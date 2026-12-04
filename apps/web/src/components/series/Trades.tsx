@@ -23,7 +23,23 @@ export interface TradesProps {
 export function Trades({ protocol, detail, names, account }: TradesProps) {
   const isYou = (a: string): boolean => account !== undefined && a.toLowerCase() === account.toLowerCase();
   const columns: Column<TradeRow>[] = [
-    { key: 'time', header: 'Time (UTC)', label: 'Time', nowrap: true, primary: true, render: (t) => (t.timestamp > 0n ? timeCell(t.timestamp) : `block ${t.blockNumber}`) },
+    // the primary cell heads its block on phones, without its column label: it says UTC itself there
+    {
+      key: 'time',
+      header: 'Time (UTC)',
+      label: 'Time',
+      nowrap: true,
+      primary: true,
+      render: (t) =>
+        t.timestamp > 0n ? (
+          <>
+            {timeCell(t.timestamp)}
+            <span className="sm:hidden"> UTC</span>
+          </>
+        ) : (
+          `block ${t.blockNumber}`
+        ),
+    },
     { key: 'price', header: 'Price', align: 'right', render: (t) => <span className="text-fg tabular-nums">{priceText(t.price)}</span> },
     { key: 'lots', header: 'Lots', align: 'right', render: (t) => countText(t.lots) },
     { key: 'notional', header: 'Notional', align: 'right', render: (t) => moneyText(t.notional) },

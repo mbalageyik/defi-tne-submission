@@ -2,7 +2,9 @@
  * An index history as a step line (docs/DESIGN.md §3.3): each published value holds until the next
  * period; carried values (an insufficient period that kept the last official value) are dashed; a period
  * with nothing published leaves a gap; the latest point is marked. `spark` draws it small without axes
- * (the index board's wide variant and tables).
+ * (the index board's wide variant and tables). `running` adds the period in progress as its own live mark
+ * after the line, a little apart from it: the published line keeps its ink dot, and only what is happening
+ * now is in the live colour (§2.2.1).
  */
 import { useMemo } from 'react';
 import { cx } from './classes.js';
@@ -31,6 +33,11 @@ export interface StepLineProps {
   readonly sparkWidth?: number | undefined;
   /** The latest point is the period in progress: it is marked in the live colour. */
   readonly live?: boolean | undefined;
+  /**
+   * The period in progress, with its value so far: drawn as a live mark after the line, at the right edge;
+   * the latest published point stays ink. Leave it out when nothing is live (the Demo snapshot).
+   */
+  readonly running?: { readonly value: number } | undefined;
   readonly label?: string | undefined;
   readonly className?: string | undefined;
 }
@@ -67,15 +74,21 @@ export function stepSegments(points: readonly StepPoint[], x: (t: number) => num
   return out;
 }
 
-export function StepLine({ points, unit, valueText, timeText, height, spark = false, sparkWidth = 96, live = false, label = 'Index history', className }: StepLineProps) {
+export function StepLine({ points, unit, valueText, timeText, height, spark = false, sparkWidth = 96, live = false, running, label = 'Index history', className }: StepLineProps) {
   const [ref, measured] = useElementWidth<HTMLDivElement>();
   const fonts = useFontsReady();
   const sorted = useMemo(() => [...points].sort((a, b) => a.t - b.t), [points]);
   const width = spark ? sparkWidth : measured;
   const H = height ?? (spark ? 24 : 220);
-  const pad = spark ? { top: 3, right: 4, bottom: 3, left: 1 } : { top: 14, right: 56, bottom: 26, left: 4 };
+  const runV = running && Number.isFinite(running.value) ? running.value : undefined;
+  const dot = spark ? 2.25 : 3.5;
+  // the plot's right edge (the value axis sits past it); the running mark takes its own room inside it,
+  // apart from the line's last dot
+  const axisRight = spark ? 4 : 56;
+  const runRoom = runV !== undefined ? (spark ? 10 : 18) : 0;
+  const pad = spark ? { top: 3, right: axisRight + runRoom, bottom: 3, left: 1 } : { top: 14, right: axisRight + runRoom, bottom: 26, left: 4 };
   const values = sorted.map((p) => p.value);
-  const ext = extent(values);
+  const ext = extent(runV !== undefined ? [...values, runV] : values);
 
   const geo = useMemo(() => {
     if (width <= 0 || sorted.length === 0 || !ext) return null;
@@ -95,16 +108,18 @@ export function StepLine({ points, unit, valueText, timeText, height, spark = fa
       return { t, text, w, at: clampedCentre(x(t), w, 0, width - pad.right) };
     });
     const keepTime = thinLabels(timeLabels.map((l) => ({ at: l.at, width: l.w })), 8).map((i) => timeLabels[i]!);
-    return { x, y, segs, ticks, keepTime, t1 };
-  }, [width, sorted, ext, spark, H, pad.left, pad.right, pad.top, pad.bottom, fonts]);
+    // the running mark: at the right edge of the plot, at its value so far
+    const runAt = runV !== undefined ? { cx: width - axisRight - dot, cy: y(runV) } : null;
+    return { x, y, segs, ticks, keepTime, t1, runAt };
+  }, [width, sorted, ext, spark, H, pad.left, pad.right, pad.top, pad.bottom, fonts, runV, axisRight, dot]);
 
   const lastWithValue = [...sorted].reverse().find((p) => p.value !== null);
   const carriedCount = sorted.filter((p) => p.carried && p.value !== null).length;
   const gaps = sorted.filter((p) => p.value === null).length;
   const summary =
     lastWithValue && lastWithValue.value !== null
-      ? `${label}: ${sorted.length} periods from ${timeText(sorted[0]!.t)}, latest ${valueText(lastWithValue.value)} ${unit} at ${timeText(lastWithValue.t)}${carriedCount ? `, ${carriedCount} carried` : ''}${gaps ? `, ${gaps} without a value` : ''}.`
-      : `${label}: no published value yet.`;
+      ? `${label}: ${sorted.length} periods from ${timeText(sorted[0]!.t)}, latest ${valueText(lastWithValue.value)} ${unit} at ${timeText(lastWithValue.t)}${carriedCount ? `, ${carriedCount} carried` : ''}${gaps ? `, ${gaps} without a value` : ''}${runV !== undefined ? `; this period so far ${valueText(runV)} ${unit}` : ''}.`
+      : `${label}: no published value yet${runV !== undefined ? `; this period so far ${valueText(runV)} ${unit}` : ''}.`;
 
   const svg = geo ? (
     <svg width={width} height={H} aria-hidden="true" focusable="false" className="block overflow-visible">
@@ -112,12 +127,12 @@ export function StepLine({ points, unit, valueText, timeText, height, spark = fa
         <g>
           <g stroke="var(--a-rule)" strokeWidth={1}>
             {geo.ticks.map((v) => (
-              <line key={v} x1={pad.left} x2={width - pad.right} y1={crisp(geo.y(v))} y2={crisp(geo.y(v))} />
+              <line key={v} x1={pad.left} x2={width - axisRight} y1={crisp(geo.y(v))} y2={crisp(geo.y(v))} />
             ))}
           </g>
           <g className="font-mono" fontSize={11} fill="var(--a-fg-3)">
             {geo.ticks.map((v) => (
-              <text key={v} x={width - pad.right + 8} y={geo.y(v) + 4}>
+              <text key={v} x={width - axisRight + 8} y={geo.y(v) + 4}>
                 {valueText(v)}
               </text>
             ))}
@@ -138,8 +153,9 @@ export function StepLine({ points, unit, valueText, timeText, height, spark = fa
         ))}
       </g>
       {geo.segs.length > 0 ? (
-        <circle cx={geo.segs[geo.segs.length - 1]!.x1} cy={geo.segs[geo.segs.length - 1]!.y} r={spark ? 2.25 : 3.5} fill={live ? 'var(--a-live-mark)' : 'var(--a-fg)'} />
+        <circle cx={geo.segs[geo.segs.length - 1]!.x1} cy={geo.segs[geo.segs.length - 1]!.y} r={dot} fill={live && runV === undefined ? 'var(--a-live-mark)' : 'var(--a-fg)'} />
       ) : null}
+      {geo.runAt ? <circle data-running="" cx={geo.runAt.cx} cy={geo.runAt.cy} r={dot} fill="var(--a-live-mark)" /> : null}
     </svg>
   ) : null;
 

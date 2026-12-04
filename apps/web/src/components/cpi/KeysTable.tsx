@@ -1,20 +1,19 @@
 /**
  * The keys of the Compute Price Index as a night instrument (docs/DESIGN.md §3.3 IndexBoard `wide`, §4.4):
  * one row per key with its official value (the VWAP of its last sufficient period, carried until the next
- * one) and the change against the value before it, the period, age, n, pairs and volume behind it, the
- * latest published period's flags as StatusDots, the last 24 periods as a step line, and the count of
- * published points. Each key links to its page by its label. From 1024 px a table; below, each row is a
- * block (one DOM for every width). The running period's provisional figures are a table of their own.
+ * one) and the change against the official value before it, the period, age, n, pairs and volume behind
+ * it, the latest published period's flags as StatusDots, the recent periods as a step line (with the
+ * running period as a live mark after it while it has prints) over the count of published points. Each
+ * key links to its page by its label. From 1024 px a table; below, each row is a block (one DOM for every
+ * width). The running period's provisional figures are a table of their own.
  */
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import type { Hex } from 'viem';
 import { periodBounds } from '@tne/sdk';
 import { keyHref } from '../../lib/routes.js';
 import { clockText, countText, durationText, noun, provenanceText, timeCell, timeText } from '../../lib/format.js';
 import { indexHeadline, type IndexHeadline } from '../../lib/headline.js';
 import {
-  BOARD_HISTORY,
   historySteps,
   indexValueText,
   indexVolumeText,
@@ -30,13 +29,14 @@ import { isSnapshotChain } from '../../lib/snapshot.js';
 import { cx, NIGHT_PANEL } from '../atlas/classes.js';
 import { Delta } from '../atlas/Delta.js';
 import { Provenance } from '../atlas/Figure.js';
-import { KeyText } from '../atlas/KeyDecoder.js';
+import { Tri } from '../atlas/icons.js';
 import { StatusDot } from '../atlas/StatusDot.js';
 import { StepLine } from '../atlas/StepLine.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
 import { Missing } from '../Value.js';
 import { FlagDots } from './Flags.js';
+import { KeyLink } from './KeyLink.js';
 
 export { keyHref };
 
@@ -64,20 +64,24 @@ function KeyMark({ status, className }: { readonly status: KeyStatus; readonly c
   );
 }
 
-const TH = 'px-3 py-2.5 type-label font-medium text-fg-3';
+/** A head: one line from 1280 px (a wide flag cell never folds it); below, where every column is tight, it may take two. */
+const TH = 'px-2 py-2 type-label font-medium text-fg-3 xl:whitespace-nowrap xl:px-3';
 /** A body cell: a padded table cell from 1024 px, a grid item of the row's block below. */
-const TD = 'px-3 py-3 align-top text-ui text-fg-2 max-lg:p-0';
+const TD = 'px-2 py-2 align-top text-ui text-fg-2 xl:px-3 max-lg:p-0';
 /** The label a cell carries in the block layout (the table head names it from 1024 px). */
 const CellLabel = ({ children }: { readonly children: ReactNode }) => <span className="mb-0.5 block type-label text-fg-3 lg:hidden">{children}</span>;
 
-/** A key's name in words, its parts kept whole ("D2 ZDR" never splits), the line breaking only after a separator. */
+/**
+ * A key's name in words, its parts kept whole ("D2 ZDR" never splits), the line breaking only after a
+ * separator; a long part (a slice key's "Commitment slices, per $1 of face") wraps between its words.
+ */
 function NameParts({ name }: { readonly name: string }) {
   const parts = name.split(' · ');
   return (
     <>
       {parts.map((p, i) => (
         <span key={i}>
-          <span className="whitespace-nowrap">
+          <span className={p.length > 24 ? undefined : 'whitespace-nowrap'}>
             {p}
             {i < parts.length - 1 ? ' ·' : ''}
           </span>
@@ -103,22 +107,26 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
     ...r,
     headline: indexHeadline({ official: r.official, latest: r.latest, publishedCount: r.publishedCount, periodLength: view.periodLength, now: view.head.timestamp }),
   }));
-  const live = (r: KeyLine): boolean => !recorded && r.provisional.n > 0;
+  // Live is a data state (docs/DESIGN.md §2.2.1): the running period has an arm's-length print, and the
+  // chain is not a recording. Its value so far is drawn as its own mark after the published line.
+  const running = (r: KeyLine): { readonly value: number } | undefined => (!recorded && r.provisional.n > 0 && r.provisional.vwap > 0n ? { value: Number(r.provisional.vwap) } : undefined);
   const anyNone = rows.some((r) => keyStatus(r.headline) === 'none');
-  const anyLive = rows.some(live);
+  const anyLive = rows.some((r) => running(r) !== undefined);
+  const anyChange = rows.some((r) => r.headline.official !== null);
   const historyWhy = historyError ? 'could not read the recent points' : 'reading the chain';
   const none = (r: KeyLine) => <Missing why={r.headline.none?.detail ?? 'no official value yet'} />;
 
   return (
     <div className="min-w-0">
       <div className={cx(NIGHT_PANEL, 'min-w-0')}>
-        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 border-b border-rule px-4 py-3">
-          <div className="min-w-0">
-            <p className="type-label text-fg">Compute Price Index</p>
-            <p className="mt-1 text-caption text-fg-3">
-              Official values · one per {durationText(view.periodLength)} period · {countText(view.rows.length)} {noun(view.rows.length, 'key')}
-            </p>
-          </div>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 border-b border-rule px-4 py-2.5">
+          <p className="min-w-0 max-w-none text-caption text-fg-3">
+            <span className="mr-3 type-label text-fg">Compute Price Index</span>{' '}
+            <span>
+              Official value: the VWAP of a key&apos;s last sufficient period, carried until the next · one per {durationText(view.periodLength)} period ·{' '}
+              {countText(view.rows.length)} {noun(view.rows.length, 'key')}
+            </span>
+          </p>
           <StatusDot
             tone={recorded ? 'ink' : 'live'}
             pulse={!recorded}
@@ -149,17 +157,14 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
                 <th scope="col" className={cx(TH, 'text-right')}>
                   Pairs
                 </th>
-                <th scope="col" className={cx(TH, 'text-right lg:max-xl:hidden')}>
+                <th scope="col" className={cx(TH, 'text-right')}>
                   Volume
                 </th>
                 <th scope="col" className={TH}>
                   Latest period (UTC)
                 </th>
-                <th scope="col" className={cx(TH, 'lg:max-xl:hidden')}>
-                  Last {BOARD_HISTORY} periods
-                </th>
-                <th scope="col" className={cx(TH, 'pr-4 text-right lg:max-2xl:hidden')}>
-                  Published
+                <th scope="col" className={cx(TH, 'pr-4')}>
+                  Recent periods
                 </th>
               </tr>
             </thead>
@@ -178,24 +183,21 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
                     key={r.key}
                     className="border-b border-rule last:border-b-0 max-lg:grid max-lg:gap-x-3 max-lg:gap-y-3 max-lg:px-4 max-lg:py-4 max-md:grid-cols-6 md:max-lg:grid-cols-12"
                   >
-                    <th scope="row" className="py-3 pl-4 pr-3 text-left align-top font-normal max-lg:p-0 max-md:col-span-4 md:max-lg:col-span-8">
-                      <span className="flex min-w-0 items-start gap-2">
-                        <KeyMark status={status} className="mt-1.5" />
-                        <span className="min-w-0">
-                          <Link to={keyHref(r.label)} className="text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
-                            <KeyText text={r.label} />
-                          </Link>
-                          <span className="mt-0.5 block text-caption text-fg-3">
-                            <NameParts name={keyName(r.label)} />
-                          </span>
-                        </span>
+                    <th scope="row" className="py-2 pl-4 pr-2 text-left align-top font-normal xl:pr-3 max-lg:p-0 max-md:col-span-4 md:max-lg:col-span-8">
+                      {/* the mark sits on the key's line: centred on the 44 px link on phones and touch screens */}
+                      <span className="flex min-w-0 items-start gap-2 max-md:items-center pointer-coarse:items-center">
+                        <KeyMark status={status} className="mt-1.5 max-md:mt-0 pointer-coarse:mt-0" />
+                        <KeyLink label={r.label} whole />
+                      </span>
+                      <span className="mt-0.5 block pl-3.5 text-caption text-fg-3 max-md:mt-0 pointer-coarse:mt-0">
+                        <NameParts name={keyName(r.label)} />
                       </span>
                     </th>
                     <td className={cx(TD, 'text-right max-md:col-span-2 md:max-lg:col-span-4')}>
                       {o ? (
-                        <span className="lg:whitespace-nowrap">
-                          <span className="type-figure text-fig-s text-fg">{indexValueText(r.kind, o.value)}</span>{' '}
-                          <span className="whitespace-nowrap text-caption text-fg-3 max-lg:block">{valueSuffixOf(r.kind)}</span>
+                        <span className="xl:whitespace-nowrap">
+                          <span className="type-figure text-fig-m text-fg">{indexValueText(r.kind, o.value)}</span>{' '}
+                          <span className="whitespace-nowrap text-caption text-fg-3 max-xl:block">{valueSuffixOf(r.kind)}</span>
                         </span>
                       ) : (
                         <span className="text-fg-3" title={r.headline.none?.detail}>
@@ -203,8 +205,8 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
                         </span>
                       )}
                       {o ? (
-                        <span className="mt-1 flex justify-end">
-                          <Delta value={change} size="sm" missing={recent ? 'no earlier value in the recent periods' : historyWhy} />
+                        <span className="mt-0.5 flex justify-end">
+                          <Delta value={change} size="sm" missing={recent ? 'no earlier official value in the recent periods' : historyWhy} />
                         </span>
                       ) : null}
                     </td>
@@ -227,7 +229,7 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
                       <CellLabel>Pairs</CellLabel>
                       {o ? countText(o.pairs) : none(r)}
                     </td>
-                    <td className={cx(TD, 'whitespace-nowrap text-right tabular-nums lg:max-xl:hidden max-lg:text-left max-md:col-span-2 md:max-lg:col-span-4')}>
+                    <td className={cx(TD, 'text-right tabular-nums max-lg:text-left max-md:col-span-2 md:max-lg:col-span-4 xl:whitespace-nowrap')}>
                       <CellLabel>Volume</CellLabel>
                       {o ? indexVolumeText(r.kind, o.volume) : none(r)}
                     </td>
@@ -242,8 +244,8 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
                         <Missing why="no published point yet" />
                       )}
                     </td>
-                    <td className={cx(TD, 'lg:max-xl:hidden max-md:col-span-4 md:max-lg:col-span-4')}>
-                      <CellLabel>Last {BOARD_HISTORY} periods</CellLabel>
+                    <td className={cx(TD, 'pr-4 max-lg:col-span-6 max-lg:pr-0')}>
+                      <CellLabel>Recent periods</CellLabel>
                       {steps.some((s) => s.value !== null) ? (
                         <StepLine
                           spark
@@ -253,7 +255,7 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
                           unit={valueSuffixOf(r.kind)}
                           valueText={fmt}
                           timeText={(t) => timeText(BigInt(t))}
-                          live={live(r)}
+                          running={running(r)}
                           label={`${r.label}, last ${countText(steps.length)} periods`}
                         />
                       ) : recent ? (
@@ -261,10 +263,7 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
                       ) : (
                         <Missing why={historyWhy} />
                       )}
-                    </td>
-                    <td className={cx(TD, 'pr-4 text-right tabular-nums lg:max-2xl:hidden max-lg:col-span-2 max-lg:pr-0 max-lg:text-left')}>
-                      <CellLabel>Published</CellLabel>
-                      {countText(r.publishedCount)}
+                      <span className="mt-1 block whitespace-nowrap text-caption text-fg-3">{countText(r.publishedCount)} published</span>
                     </td>
                   </tr>
                 );
@@ -287,13 +286,23 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
               No official value yet
             </span>
           ) : null}
+          {anyChange ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="inline-flex items-center gap-0.5">
+                <Tri dir="up" className="text-up" />
+                <Tri dir="down" className="text-down" />
+              </span>
+              Change from the key&apos;s previous official value
+            </span>
+          ) : null}
           {anyLive ? (
-            <span className="inline-flex items-center gap-1.5 lg:max-xl:hidden">
+            <span className="inline-flex items-center gap-1.5">
               <svg width={20} height={8} viewBox="0 0 20 8" aria-hidden="true" focusable="false" className="block shrink-0">
-                <line x1={0} x2={16} y1={4} y2={4} stroke="var(--a-fg-3)" strokeWidth={1.25} />
+                <line x1={0} x2={8} y1={4} y2={4} stroke="var(--a-fg-3)" strokeWidth={1.25} />
+                <circle cx={8} cy={4} r={2.25} fill="var(--a-fg)" />
                 <circle cx={16} cy={4} r={2.25} fill="var(--a-live-mark)" />
               </svg>
-              Prints this period
+              After the line: this period so far, not yet published
             </span>
           ) : null}
         </div>
@@ -319,24 +328,23 @@ export function ProvisionalTable({ protocol, view }: { readonly protocol: Deploy
       header: 'Key',
       nowrap: true,
       primary: true,
-      render: (r) => (
-        <Link to={keyHref(r.label)} className="whitespace-nowrap text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
-          <KeyText text={r.label} />
-        </Link>
-      ),
+      render: (r) => <KeyLink label={r.label} whole />,
     },
-    { key: 'n', header: 'n so far', label: 'n', align: 'right', render: (r) => countText(r.provisional.n) },
+    // the heads of these narrow figure columns may fold onto two lines where the table is tight (below 1280 px)
+    { key: 'n', header: <HeadFold>n so far</HeadFold>, label: 'n', align: 'right', render: (r) => countText(r.provisional.n) },
     { key: 'pairs', header: 'Pairs', align: 'right', render: (r) => countText(r.provisional.pairs) },
     { key: 'volume', header: 'Volume', align: 'right', render: (r) => indexVolumeText(r.kind, r.provisional.volume) },
     {
       key: 'vwap',
-      header: 'VWAP so far',
+      header: <HeadFold>VWAP so far</HeadFold>,
+      label: 'VWAP so far',
       align: 'right',
       render: (r) =>
         r.provisional.vwap > 0n ? (
           <span>
             <span className="whitespace-nowrap font-semibold text-fg">{indexValueText(r.kind, r.provisional.vwap)}</span>{' '}
-            <span className="whitespace-nowrap text-caption text-fg-3">{valueSuffixOf(r.kind)}</span>
+            {/* under the value below 1024 px, so the column stays narrow beside the flags */}
+            <span className="whitespace-nowrap text-caption text-fg-3 max-lg:block">{valueSuffixOf(r.kind)}</span>
           </span>
         ) : (
           <Missing why="no arm's-length print this period" />
@@ -361,22 +369,36 @@ export function ProvisionalTable({ protocol, view }: { readonly protocol: Deploy
     },
   ];
   return (
-    <DataTable
-      label="Current period, provisional"
-      mobile="stack2"
-      columns={columns}
-      rows={view.rows}
-      rowKey={(r) => r.key}
-      empty={<Empty label="No keys yet">A key appears with its first print: a primary trade of a series, or a settled desk slice.</Empty>}
-      caption={provenanceText({
-        chainId: protocol.chainId,
-        block: view.head.number,
-        at: view.head.timestamp,
-        n: [view.rows.length, noun(view.rows.length, 'key')],
-        extra: [`period ${view.currentPeriod}: ${timeText(bounds.start)} to ${timeText(bounds.end)}`, 'provisional: not published'],
-      })}
-    />
+    // The secondary column (Last print) steps out below 1024 px, so the keys stay whole beside the flags.
+    <div className={SECONDARY_FROM_LG}>
+      <DataTable
+        label="Current period, provisional"
+        mobile="stack2"
+        columns={columns}
+        rows={view.rows}
+        rowKey={(r) => r.key}
+        empty={<Empty label="No keys yet">A key appears with its first print: a primary trade of a series, or a settled desk slice.</Empty>}
+        caption={provenanceText({
+          chainId: protocol.chainId,
+          block: view.head.number,
+          at: view.head.timestamp,
+          n: [view.rows.length, noun(view.rows.length, 'key')],
+          extra: [`period ${view.currentPeriod}: ${timeText(bounds.start)} to ${timeText(bounds.end)}`, 'provisional: not published'],
+        })}
+      />
+    </div>
   );
+}
+
+/**
+ * On a wrapper of a DataTable: the columns marked `hidePhone` (hidden below 640 px by the table itself)
+ * also step out below 1024 px, where the table layout is too narrow for them beside a column of flags.
+ */
+export const SECONDARY_FROM_LG = 'min-w-0 max-lg:[&_[data-hide-phone]]:hidden';
+
+/** A column head that may fold onto two lines (a right-aligned head stays on one line otherwise). */
+function HeadFold({ children }: { readonly children: string }) {
+  return <span className="whitespace-normal xl:whitespace-nowrap">{children}</span>;
 }
 
 /** The sum of the running period's arm's-length prints over every key. */

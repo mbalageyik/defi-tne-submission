@@ -25,7 +25,8 @@ export function DepthPanel({ book, seriesId, className }: { readonly book: Book;
         <DepthChart bids={levels(book.bids)} asks={levels(book.asks)} unit="$/M dTok" priceText={price} height={empty ? 96 : 220} label={`Depth of series #${seriesId}`} />
       </div>
       <p className="mt-3 text-caption text-fg-2">
-        Lots resting at each price and better, from the best price outwards: bids to the left, asks to the right. The dashed line is the mid price.
+        Lots resting at each price and better, from the best price outwards: bids to the left, asks to the right.
+        {book.asks.length > 0 && book.bids.length > 0 ? ' The dashed line is the mid price.' : ''}
       </p>
     </section>
   );

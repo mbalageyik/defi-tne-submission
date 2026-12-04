@@ -11,16 +11,24 @@ import { termsSummary, type DeskSnapshot, type SliceRecord } from '../../lib/des
 import { moneyText, timeCell } from '../../lib/format.js';
 import { nameOf } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
+import { cx } from '../atlas/classes.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot } from '../atlas/StatusDot.js';
+import { CopyButton } from '../CopyButton.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
 import { Missing } from '../Value.js';
 import { ProvenanceLine } from './ProvenanceLine.js';
+import { keepLast } from './glue.js';
 import { sliceStatus } from './status.js';
+import { TokenHead, Words } from './Words.js';
 
 /** An in-app link in ink with a hairline underline (links are never magenta). */
 export const INK_LINK = 'text-fg underline decoration-rule-2 underline-offset-4 transition-colors duration-150 ease-atlas hover:decoration-fg';
+
+/** A link that is the only way into a row's page: at least 44 x 44 px below 768 px and on touch screens (DESIGN §6.9). */
+export const TAP_LINK =
+  'max-md:inline-flex max-md:min-h-11 max-md:min-w-11 max-md:items-center pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center';
 
 /** The ask cell's tone: transacted once settled or printed, posted while listed, none before listing. */
 export function askTone(slice: Pick<SliceRecord, 'state' | 'askPrice'>): 'transacted' | 'posted' | null {
@@ -45,7 +53,7 @@ export function Who({ address, names, chainId, you = false }: { readonly address
   const full = nameOf(names, chainId, address);
   return (
     <span title={full ? `${full} · ${address}` : address}>
-      {full ? shortDemoName(full) : <span className="type-key">{shortAddress(address)}</span>}
+      {full ? <Words text={shortDemoName(full)} /> : <span className="type-key">{shortAddress(address)}</span>}
       {you ? <span className="text-fg-3"> · you</span> : null}
     </span>
   );
@@ -77,7 +85,7 @@ export function SliceTable({
       nowrap: true,
       primary: true,
       render: (s) => (
-        <Link className={INK_LINK} to={`/desk/${s.id}`}>
+        <Link className={cx(INK_LINK, TAP_LINK)} to={`/desk/${s.id}`}>
           #{String(s.id)}
         </Link>
       ),
@@ -92,9 +100,17 @@ export function SliceTable({
         const hub = REGION_INFO[s.region as keyof typeof REGION_INFO]?.name ?? regionCode(s.region);
         return (
           <span className="flex min-w-0 flex-col">
-            <span title={s.instrument} className="min-w-0">
-              {s.instrumentName ? <KeyText text={s.instrumentName} /> : <span className="type-key">{`${s.instrument.slice(0, 10)}…`}</span>}
-            </span>
+            {s.instrumentName ? (
+              <span title={s.instrument} className="min-w-0">
+                <KeyText text={s.instrumentName} />
+              </span>
+            ) : (
+              // an instrument the app has no name for: its id cut in the middle, the whole id as the title, a copy button in the row
+              <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="type-key" title={s.instrument}>{`${s.instrument.slice(0, 6)}…${s.instrument.slice(-4)}`}</span>
+                <CopyButton text={s.instrument} what={`instrument id of slice #${s.id}`} />
+              </span>
+            )}
             <span className="text-caption text-fg-3">{terms ? `${terms} · ${hub}` : hub}</span>
           </span>
         );
@@ -116,14 +132,14 @@ export function SliceTable({
     },
     {
       key: 'face',
-      header: `Face · ${symbol}`,
+      header: <TokenHead label="Face" symbol={symbol} />,
       label: 'Face',
       align: 'right',
       render: (s) => (s.faceValue > 0n ? moneyText(s.faceValue) : <Missing why="set at attestation" />),
     },
     {
       key: 'ask',
-      header: `Ask · ${symbol}`,
+      header: <TokenHead label="Ask" symbol={symbol} />,
       label: 'Ask',
       align: 'right',
       render: (s) =>
@@ -152,11 +168,12 @@ export function SliceTable({
       rowKey={(s) => String(s.id)}
       empty={
         snapshot.slices.length > 0 ? (
-          <Empty label="No open slice">No open slice: show all to see settled and closed ones.</Empty>
+          <Empty label="No open slice">{keepLast('No open slice: show all to see settled and closed ones.')}</Empty>
         ) : (
           <Empty label="No slices">
-            No commitment has been offered on the desk yet. A company with reserved capacity it no longer needs opens a slice under Open a slice;
-            an attestor reviews it before it lists.
+            {keepLast(
+              'No commitment has been offered on the desk yet. A company with reserved capacity it no longer needs opens a slice under Open a slice; an attestor reviews it before it lists.',
+            )}
           </Empty>
         )
       }
@@ -166,7 +183,7 @@ export function SliceTable({
           block={snapshot.head.number}
           at={snapshot.now}
           n={[rows.length, `of ${snapshot.slices.length} slices`]}
-          extra={[...(snapshot.read < snapshot.total ? [`the newest ${snapshot.read} of ${snapshot.total} read`] : []), 'ask posted until printed']}
+          extra={[...(snapshot.read < snapshot.total ? [`the newest ${snapshot.read} of ${snapshot.total} read`] : []), 'ask posted until printed', 'times in UTC']}
         />
       }
     />

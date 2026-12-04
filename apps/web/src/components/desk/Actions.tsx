@@ -15,6 +15,7 @@ import { SALE_MODE_LABELS, type ConsentMessage } from '@tne/sdk';
 import { rpcUrlOf } from '../../lib/chains.js';
 import {
   authorityMode,
+  isSimulatedAuthority,
   nodeSigner,
   signConsentDecision,
   signExecutionConfirmation,
@@ -65,6 +66,7 @@ import { Empty } from '../States.js';
 import { TextField } from '../TextField.js';
 import { TxButton } from '../TxButton.js';
 import { CorridorBar } from './Corridor.js';
+import { keepLast } from './glue.js';
 import { Choice } from './Intake.js';
 
 const ROLE_LABELS: Readonly<Record<DeskRole, string>> = {
@@ -77,9 +79,9 @@ const ROLE_LABELS: Readonly<Record<DeskRole, string>> = {
   anyone: 'Anyone',
 };
 
-/** The role's label: the consent authority is marked simulated where the local node signs for it. */
+/** The role's label: the consent authority is marked simulated wherever it is the seed's demo key. */
 export function roleLabel(role: DeskRole, mode: AuthorityMode): string {
-  return role === 'authority' && mode.kind === 'simulated' ? 'Consent authority · simulated' : ROLE_LABELS[role];
+  return role === 'authority' && isSimulatedAuthority(mode) ? 'Consent authority · simulated' : ROLE_LABELS[role];
 }
 
 /** The step forward on the main path in each state (at most one per state): the view's primary button. */
@@ -99,7 +101,7 @@ function Step({ role, title, label, note, children }: { readonly role: string; r
     <article aria-label={label} className="grid min-w-0 gap-x-6 gap-y-3 border-t border-rule py-6 lg:grid-cols-12">
       <header className="min-w-0 lg:col-span-3">
         <p className={LABEL}>{role}</p>
-        <h3 className="mt-1.5 type-display text-h3 text-fg">{title}</h3>
+        <h3 className="mt-1.5 type-display text-h3 text-fg">{keepLast(title)}</h3>
       </header>
       <div className="flex min-w-0 flex-col gap-4 lg:col-span-9">
         {note ? <p className="max-w-prose text-body text-fg-2">{note}</p> : null}
@@ -141,12 +143,12 @@ function AttestForm({ protocol, detail, action, symbol, mode }: ActionProps) {
   const decision = planAttest(protocol, s.id, { docsHash, faceValue: f.value, providerBilling: b.value, bestAlternative: a.value });
   return (
     <Card action={action} mode={mode} note="Records the SHA-256 of the order form and the three attested values; the corridor follows from them.">
-      <TextField label="Order form or commitment documents (text)" rows={3} value={docs} onChange={setDocs} hint="Paste the documents as text; only their SHA-256 goes on chain" />
+      <TextField label="Order form or commitment documents (text)" rows={3} value={docs} onChange={setDocs} hint={keepLast('Paste the documents as text; only their SHA-256 goes on chain')} />
       {docsHash ? <HashLine label="docsHash" hash={docsHash} /> : null}
       <div className="grid min-w-0 gap-4 md:grid-cols-2 2xl:grid-cols-3">
         <AmountInput label={`Face value · ${symbol}`} value={face} onChange={setFace} unit={symbol} error={f.error} placeholder="0.00" />
         <AmountInput label={`Provider still bills · ${symbol}`} value={billing} onChange={setBilling} unit={symbol} error={b.error} hint="0 when prepaid" />
-        <AmountInput label={`Seller's best alternative · ${symbol}`} value={alt} onChange={setAlt} unit={symbol} error={a.error} hint="e.g. the provider's credit for an unused commitment" />
+        <AmountInput label={`Seller's best alternative · ${symbol}`} value={alt} onChange={setAlt} unit={symbol} error={a.error} hint={keepLast("e.g. the provider's credit for an unused commitment")} />
       </div>
       <TxButton protocol={protocol} label="Attest" plan={decision.plan} reason={action.reason ?? f.error ?? b.error ?? a.error ?? decision.reason} />
     </Card>
@@ -159,7 +161,7 @@ function RejectForm({ protocol, detail, action, mode }: ActionProps) {
   return (
     <Card action={action} mode={mode} note="Before listing only; the slice closes and nothing is owed.">
       <div className="max-w-md">
-        <TextField label="Reason code" mono value={text} onChange={setText} error={text ? code.error : undefined} placeholder="DOCS_INCOMPLETE" hint="at most 32 ASCII characters, stored as bytes32" />
+        <TextField label="Reason code" mono value={text} onChange={setText} error={text ? code.error : undefined} placeholder="DOCS_INCOMPLETE" hint={keepLast('at most 32 ASCII characters, stored as bytes32')} />
       </div>
       <TxButton protocol={protocol} variant="danger" label="Reject" plan={code.value ? planReject(protocol, detail.slice.id, code.value) : null} reason={action.reason ?? code.error} />
     </Card>
@@ -256,7 +258,7 @@ function RequestConsentForm({ protocol, detail, action, mode }: ActionProps) {
   const hash = letter.trim() ? documentHash(letter) : undefined;
   return (
     <Card action={action} mode={mode} note="Sends the assignment request to the instrument's consent authority; its SHA-256 is recorded.">
-      <TextField label="Consent letter (text)" rows={3} value={letter} onChange={setLetter} hint="Only its SHA-256 goes on chain" />
+      <TextField label="Consent letter (text)" rows={3} value={letter} onChange={setLetter} hint={keepLast('Only its SHA-256 goes on chain')} />
       {hash ? <HashLine label="letter hash" hash={hash} /> : null}
       <TxButton protocol={protocol} label="Request consent" plan={hash ? planRequestConsent(protocol, detail.slice.id, hash) : null} reason={action.reason ?? (hash ? undefined : 'Add the consent letter')} />
     </Card>
@@ -338,7 +340,9 @@ function ConsentForm({ protocol, detail, action, mode }: ActionProps) {
       note={
         mode.kind === 'simulated'
           ? `Simulated: ${mode.name} is a demo key held by the local node, standing in for the provider's consent desk. Any connected wallet relays its signature.`
-          : 'The authority signs Consent(sliceId, seller, buyer, approve, deadline); anyone relays it.'
+          : mode.kind === 'wallet' && mode.simulated
+            ? `Simulated: this wallet is ${mode.name ?? 'the seed authority'}, a demo key standing in for the provider's consent desk. It signs Consent(sliceId, seller, buyer, approve, deadline); anyone relays it.`
+            : 'The authority signs Consent(sliceId, seller, buyer, approve, deadline); anyone relays it.'
       }
     >
       <Choice
@@ -363,8 +367,7 @@ function ConsentForm({ protocol, detail, action, mode }: ActionProps) {
       {current ? (
         <div className="flex min-w-0 flex-col gap-3 border-t border-rule pt-4">
           <p className="break-code text-caption text-fg-2">
-            Signed <span className="type-key text-fg" title={current.signature}>{`${current.signature.slice(0, 18)}…`}</span> by{' '}
-            <span className="type-key text-fg">{authority}</span>
+            Signed <span className="type-key text-fg">{current.signature}</span> by <span className="type-key text-fg">{authority}</span>
           </p>
           <TxButton
             protocol={protocol}
@@ -405,9 +408,9 @@ function ExecutionForm({ protocol, detail, action, mode }: ActionProps) {
     <Card
       action={action}
       mode={mode}
-      note={`The authority confirms the assignment executed (e.g. the transfer record); due by ${timeText(detail.executionDeadline)}.${mode.kind === 'simulated' ? ' Simulated signer on the local devnet.' : ''}`}
+      note={`The authority confirms the assignment executed (e.g. the transfer record); due by ${timeText(detail.executionDeadline)}.${isSimulatedAuthority(mode) ? ' Simulated signer on the local devnet.' : ''}`}
     >
-      <TextField label="Execution evidence (text)" rows={2} value={evidence} onChange={setEvidence} hint="Only its SHA-256 goes on chain" />
+      <TextField label="Execution evidence (text)" rows={2} value={evidence} onChange={setEvidence} hint={keepLast('Only its SHA-256 goes on chain')} />
       {hash ? <HashLine label="execution hash" hash={hash} /> : null}
       <SignButton
         mode={mode}
@@ -497,8 +500,13 @@ export function HeldPayments({ protocol, amount, symbol }: { readonly protocol: 
   );
 }
 
-export function SliceActions({ protocol, detail, symbol, account }: { readonly protocol: DeployedProtocol; readonly detail: SliceDetail; readonly symbol: string; readonly account: `0x${string}` | undefined }) {
-  const mode = authorityMode(protocol.chainId, detail.consentAuthority, account);
+/**
+ * What the slice page can offer in this state: the authority's signing mode, the actions open to each
+ * role (none in a final state) and the payments held for the connected account. `open` is false when
+ * there is nothing at all to do here, so the page drops the wallet prompt and leads with the history.
+ */
+export function sliceActionsFor(chainId: number, detail: SliceDetail, account: `0x${string}` | undefined) {
+  const mode = authorityMode(chainId, detail.consentAuthority, account);
   const actions = sliceActions(detail.slice, {
     now: detail.now,
     account: detail.account,
@@ -510,11 +518,16 @@ export function SliceActions({ protocol, detail, symbol, account }: { readonly p
     sellerKybCleared: detail.sellerKybCleared,
   });
   const held = detail.account?.claimable ?? 0n;
+  return { mode, actions, held, open: actions.length > 0 || held > 0n };
+}
+
+export function SliceActions({ protocol, detail, symbol, account }: { readonly protocol: DeployedProtocol; readonly detail: SliceDetail; readonly symbol: string; readonly account: `0x${string}` | undefined }) {
+  const { mode, actions, held } = sliceActionsFor(protocol.chainId, detail, account);
   if (actions.length === 0) {
     return (
       <div className="flex min-w-0 flex-col gap-6">
         {held > 0n ? <HeldPayments protocol={protocol} amount={held} symbol={symbol} /> : null}
-        <Empty label="No actions open">This slice is in a final state; its history stays on chain.</Empty>
+        <Empty label="No actions open">{keepLast('This slice is in a final state; its history stays on chain.')}</Empty>
       </div>
     );
   }

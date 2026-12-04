@@ -1,7 +1,8 @@
 /**
  * The lifecycle of a slice as a route line (docs/DESIGN.md §4.8): the eleven states of the main path as
  * stations, left to right from 1024 px and stacked below it, the part travelled in ink and the part ahead
- * dashed in the control-edge colour (the part an exit skipped dashed and faint). Each station says when
+ * dashed in the control-edge colour (the part an exit skipped dotted, also in the control edge: 3:1, and
+ * told apart from the part ahead by its pattern and its words). Each station says when
  * the slice entered it (block time, linked to the explorer where the network has one), who moved it and
  * its note (a reason code). The current station is marked; while the slice is still in flight it is the
  * live "now" of the route (never on the Demo snapshot). The exits taken follow as a list, then the exits
@@ -29,7 +30,7 @@ const stateLabel = (state: number): string => SLICE_STATE_LABELS[state as keyof 
 const SEGMENT = {
   travelled: 'left-[6px] top-[17px] bottom-0 w-[3px] bg-fg lg:left-[15px] lg:right-0 lg:top-[6px] lg:bottom-auto lg:h-[3px] lg:w-auto',
   ahead: 'left-[6.5px] top-[17px] bottom-0 border-l-2 border-dashed border-edge lg:left-[15px] lg:right-0 lg:top-[6.5px] lg:bottom-auto lg:border-l-0 lg:border-t-2',
-  skipped: 'left-[6.5px] top-[17px] bottom-0 border-l-2 border-dashed border-rule-2 lg:left-[15px] lg:right-0 lg:top-[6.5px] lg:bottom-auto lg:border-l-0 lg:border-t-2',
+  skipped: 'left-[6.5px] top-[17px] bottom-0 border-l-2 border-dotted border-edge lg:left-[15px] lg:right-0 lg:top-[6.5px] lg:bottom-auto lg:border-l-0 lg:border-t-2',
 } as const;
 
 /** When the step was entered: its block time, a link to the transaction where there is an explorer. */
@@ -91,7 +92,7 @@ function Station({
         ? cx('border-[3px] bg-surface', live ? 'border-live-mark' : 'border-fg')
         : step.status === 'upcoming'
           ? 'border-2 border-edge bg-ground'
-          : 'border-2 border-dashed border-rule-2 bg-ground';
+          : 'border-2 border-dotted border-edge bg-ground';
   return (
     <li aria-current={current ? 'step' : undefined} className="relative min-w-0 pb-5 pl-9 last:pb-0 lg:pb-0 lg:pl-0 lg:pr-2 lg:pt-8">
       {segment ? <span aria-hidden="true" className={cx('absolute', SEGMENT[segment])} /> : null}

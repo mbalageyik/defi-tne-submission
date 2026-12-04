@@ -1,19 +1,20 @@
 /**
  * Index (docs/DESIGN.md §4.4): the Compute Price Index. Sheet 1 the keys on a night instrument (official
- * value, the change against the value before it, period, age, n, pairs, volume, the latest flags, the
- * last 24 periods); Sheet 2 the running period, provisional; Sheet 3 the methodology the contract
- * enforces (thresholds, rules, the flag legend); Sheet 4 the IndexFeed adapters and a Solidity reader.
- * One key's page: the key decoded as its title, its figures, its history as a step line and the published
- * points, the running period, the prints the related-entity rule kept out, and its feed.
+ * value, the change against the official value before it, period, age, n, pairs, volume, the latest
+ * flags, the recent periods); Sheet 2 the running period, provisional; Sheet 3 the methodology the
+ * contract enforces (thresholds, rules, the flag legend); Sheet 4 the IndexFeed adapters and a Solidity
+ * reader. One key's page: the key decoded as its title (shown whatever the network's state), its
+ * figures, its history as a step line in a night panel and the published points, the running period,
+ * the prints the related-entity rule kept out, and its feed.
  */
-import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { explorerUrl, IndexFlag, periodBounds } from '@tne/sdk';
 import { FlagDots } from '../components/cpi/Flags.js';
 import { FeedSnippet, FeedsTable, Methodology } from '../components/cpi/Methodology.js';
-import { KeysTable, printsSoFar, ProvisionalTable } from '../components/cpi/KeysTable.js';
+import { KeysTable, printsSoFar, ProvisionalTable, SECONDARY_FROM_LG } from '../components/cpi/KeysTable.js';
 import { useKeyHistories } from '../components/cpi/queries.js';
-import { AddressValue, Code, CopyValue, EditionText, Kv } from '../components/network/Kv.js';
+import { AddressValue, Code, CopyValue, EditionText, Kv, TAP_LINK } from '../components/network/Kv.js';
+import { cx, NIGHT_PANEL } from '../components/atlas/classes.js';
 import { Figure, Provenance } from '../components/atlas/Figure.js';
 import { LinkArrow } from '../components/atlas/icons.js';
 import { NBSP } from '../components/atlas/tokens.js';
@@ -27,8 +28,8 @@ import { ProtocolGate } from '../components/ProtocolGate.js';
 import { Stat } from '../components/Stat.js';
 import { Empty, ErrorState } from '../components/States.js';
 import { Account, Missing } from '../components/Value.js';
-import { useHead } from '../lib/chainQueries.js';
-import { useDeployed } from '../lib/deployedContext.js';
+import { useHead, useLiveness } from '../lib/chainQueries.js';
+import { DeployedContext, useDeployed } from '../lib/deployedContext.js';
 import { countText, durationText, noun, plural, provenanceText, timeCell, timeText } from '../lib/format.js';
 import { historyRows, indexHeadline, periodRef, type HistoryRow } from '../lib/headline.js';
 import {
@@ -36,6 +37,7 @@ import {
   IndexKeyNotFoundError,
   indexValueText,
   indexVolumeText,
+  keyKindOf,
   keyName,
   methodologyRules,
   snippetRow,
@@ -50,8 +52,7 @@ import { useProtocol } from '../lib/protocol.js';
 import { useNames } from '../lib/queries.js';
 import { safeDecode } from '../lib/routes.js';
 
-const LEDE =
-  'A reference price for graded AI compute built only from prints on chain: one value per key and period, published with its sample size, distinct pairs, volume and flags so every reader can judge the data behind it.';
+const LEDE = 'A reference price for graded AI compute, built only from prints on chain: one value per key and period, published with the data behind it.';
 
 /** The page's edition line: the chain and block the figures were read at, in corner brackets (from 1024 px on the right of the title). */
 function EditionLine() {
@@ -69,6 +70,13 @@ function EditionLine() {
 }
 
 const Reading = ({ chainId }: { readonly chainId: number }) => <p className="text-caption text-fg-3">Reading chain {chainId}…</p>;
+
+/** "All keys" and the like: a link with an arrow, 44 px tall on phones and touch screens. */
+const BackLink = ({ to, children }: { readonly to: string; readonly children: string }) => (
+  <Link to={to} className={TAP_LINK}>
+    <LinkArrow>{children}</LinkArrow>
+  </Link>
+);
 
 export function IndexPage() {
   return (
@@ -96,15 +104,17 @@ function IndexView() {
   const feeds = Object.keys(protocol.deployment.feeds).length;
   return (
     <>
-      <section aria-labelledby="keys-head">
+      {/* The board is the page's instrument: no dek above it, so its rows reach the first screen (the
+          board's own header says what an official value is). */}
+      {/* 48 px under the page header from 1024 px (not the 96 of the sheet rhythm), so the board's rows reach the first screen */}
+      <section aria-labelledby="keys-head" className="lg:-mt-12">
         <SheetHeader
           sheet={1}
           label="Keys"
           id="keys-head"
           title={withValue === v.rows.length ? `Official values of ${plural(v.rows.length, 'key')}` : `Official values: ${countText(withValue)} of ${plural(v.rows.length, 'key')}`}
-          dek="A key's official value is the VWAP of its last period that passed every sufficiency test, carried forward until the next one. Open a key for its history and its feed."
         />
-        <div className="mt-8">
+        <div className="mt-6">
           <KeysTable protocol={protocol} view={v} histories={histories.data} historyError={histories.isError && !histories.data ? histories.error : undefined} />
         </div>
       </section>
@@ -128,7 +138,7 @@ function IndexView() {
           label="Methodology"
           id="method-head"
           title={`${plural(rules.length, 'rule')} the contract enforces`}
-          dek="IOSCO Principle 7 asks a benchmark to disclose how much data stands behind each value. Every threshold here is read from ComputePriceIndex, and every published point carries its n, pairs, volume and flags."
+          dek="IOSCO Principle 7 asks that a benchmark rest on sufficient data, and Principle 9 that each determination disclose the data behind it. Every threshold here is read from ComputePriceIndex, and every published point carries its n, pairs, volume and flags."
         />
         <div className="mt-8">
           <Methodology thresholds={v.thresholds} periodLength={v.periodLength} />
@@ -161,9 +171,7 @@ export function IndexKeyPage() {
         <div className="flex min-w-0 flex-col gap-10">
           <PageHeader crumbs={[{ to: '/index', label: 'Index' }]} kicker={label ?? ''} title="No such key" />
           <Empty label="No such key">
-            <Link to="/index">
-              <LinkArrow>All keys</LinkArrow>
-            </Link>
+            This address does not name an index key: a key reads like DGT.G1.USE.D2. <BackLink to="/index">All keys</BackLink>
           </Empty>
         </div>
       </Page>
@@ -171,9 +179,15 @@ export function IndexKeyPage() {
   }
   return (
     <Page>
-      <ProtocolGate inline>
-        <KeyView label={decoded} />
-      </ProtocolGate>
+      {/* The key's title and its way back stay on the page whatever the network says: the gate's notice
+          (not deployed, RPC down) takes the figures' place under them. */}
+      <div className="flex min-w-0 flex-col gap-10">
+        <KeyHeader label={decoded} />
+        <ProtocolGate inline>
+          <KeyFigures label={decoded} />
+        </ProtocolGate>
+      </div>
+      <KeySheets label={decoded} />
     </Page>
   );
 }
@@ -197,63 +211,156 @@ function StatSource({ at, n }: { readonly at?: bigint | undefined; readonly n: n
   );
 }
 
-/** The key page's header: the breadcrumb, the key decoded as the h1, a lede and, on the right, the edition line. */
-function KeyHeader({ label, lede, aside }: { readonly label: string; readonly lede?: ReactNode; readonly aside?: ReactNode }) {
+/** What a key's value is, from its label and the deployment's period alone (the header stands before the chain is read). */
+export function keyLede(label: string, periodSeconds: number | undefined): string | undefined {
+  const per = `one value per ${periodSeconds !== undefined ? `${durationText(BigInt(periodSeconds))} ` : ''}period`;
+  const kind = keyKindOf(label);
+  if (kind === 'dgt') return `${keyName(label)}: ${per}, in $/M dTok, from the primary trades of every series under this key.`;
+  if (kind === 'slice') return `Commitment slices: ${per}, per $1 of face, from the settled desk slices of its instrument.`;
+  return undefined;
+}
+
+/** The key page's header: the breadcrumb, the key decoded as the h1, what its value is and, on the right, the edition line. */
+function KeyHeader({ label }: { readonly label: string }) {
+  const protocol = useProtocol();
   return (
     <PageHeader
       crumbs={[{ to: '/index', label: 'Index' }]}
       kicker={label}
       ownHeading
       title={<KeyDecoder ticker={label} as="h1" size="md" />}
-      lede={lede}
-      aside={aside}
+      lede={keyLede(label, protocol.deployment?.params.indexPeriod)}
+      aside={<EditionLine />}
     />
   );
 }
 
-function KeyView({ label }: { readonly label: string }) {
+/** The figures every part of the key page states the same way. */
+function keyFacts(d: KeyDetail) {
+  const latest = d.history[d.history.length - 1];
+  return {
+    latest,
+    unit: valueUnitOf(d.kind),
+    suffix: valueSuffixOf(d.kind),
+    fmt: (v: bigint) => indexValueText(d.kind, v),
+    h: indexHeadline({ official: d.official, latest: latest ?? null, publishedCount: d.publishedCount, periodLength: d.periodLength, now: d.head.timestamp }),
+    current: periodBounds(d.provisional.period, d.periodLength),
+  };
+}
+
+/** The key's figures under its title: the official value, the latest period and the running one; or why they cannot be read. */
+function KeyFigures({ label }: { readonly label: string }) {
   const protocol = useDeployed();
-  const names = useNames(protocol);
   const query = useKeyDetail(protocol, label);
   if (query.isError) {
     if (query.error instanceof IndexKeyNotFoundError) {
       return (
-        <div className="flex min-w-0 flex-col gap-10">
-          <KeyHeader label={label} />
-          <Empty label="No such key">
-            The index on chain {protocol.chainId} has no key {label}.{' '}
-            <Link to="/index">
-              <LinkArrow>All keys</LinkArrow>
-            </Link>
-          </Empty>
-        </div>
+        <Empty label="No such key">
+          The index on chain {protocol.chainId} has no key {label}: a key appears with its first print. <BackLink to="/index">All keys</BackLink>
+        </Empty>
       );
     }
-    return (
-      <div className="flex min-w-0 flex-col gap-10">
-        <KeyHeader label={label} />
-        <ErrorState label="Could not read the key" error={query.error} onRetry={() => void query.refetch()} />
-      </div>
-    );
+    return <ErrorState label="Could not read the key" error={query.error} onRetry={() => void query.refetch()} />;
   }
   const d = query.data;
-  if (!d) {
-    return (
-      <div className="flex min-w-0 flex-col gap-10">
-        <KeyHeader label={label} />
-        <Reading chainId={protocol.chainId} />
-      </div>
-    );
-  }
-  return <KeyDetailView detail={d} names={names} />;
+  if (!d) return <Reading chainId={protocol.chainId} />;
+  const { latest, suffix, fmt, h, current } = keyFacts(d);
+  return (
+    <StatStrip lead label="Key figures">
+      <Stat
+        label="Official value"
+        size="xl"
+        value={h.official ? fmt(h.official.value) : null}
+        unit={suffix}
+        tone="transacted"
+        missing="no official value yet"
+        note={
+          h.official ? (
+            <span className="flex flex-col gap-1">
+              <span>
+                <EditionText parts={[`period ${h.official.period.text}`, h.official.age]} />
+              </span>
+              <StatSource at={h.official.publishedAt} n={h.official.n} />
+            </span>
+          ) : (
+            `${h.none?.title ?? 'No official value yet'}: ${h.none?.detail ?? ''}`
+          )
+        }
+      />
+      <Stat
+        label="Latest period"
+        size="m"
+        value={h.latest && h.latest.value > 0n ? fmt(h.latest.value) : null}
+        unit={suffix}
+        tone="transacted"
+        missing={h.latest ? 'the latest period published no value' : 'no period published yet'}
+        note={
+          h.latest ? (
+            <span className="flex flex-col gap-1">
+              <span>{h.latest.period.text.replace(/ UTC$/, `${NBSP}UTC`)}</span>
+              <FlagDots flags={h.latest.flags} point={h.latest} className="text-caption" />
+              {latest ? <StatSource at={latest.publishedAt} n={latest.n} /> : null}
+            </span>
+          ) : undefined
+        }
+      />
+      <Stat
+        label="This period so far"
+        size="m"
+        value={d.provisional.vwap > 0n ? fmt(d.provisional.vwap) : null}
+        unit={suffix}
+        tone="transacted"
+        missing="no print this period"
+        note={
+          <span className="flex flex-col gap-1">
+            <span>
+              <EditionText parts={[plural(d.provisional.pairs, 'pair'), `ends ${timeCell(current.end)} UTC`]} />
+            </span>
+            <StatSource n={d.provisional.n} />
+          </span>
+        }
+      />
+    </StatStrip>
+  );
 }
 
-function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; readonly names: ReadonlyMap<string, string> }) {
+/**
+ * The key page's sheets, beside the gate: they render only once the key has been read on a live
+ * deployment (the gate shows the notice otherwise, under the title), each a direct child of the page so
+ * the sheet rhythm holds.
+ */
+function KeySheets({ label }: { readonly label: string }) {
+  const protocol = useProtocol();
+  if (protocol.status !== 'deployed') return null;
+  return (
+    <DeployedContext.Provider value={protocol}>
+      <KeySheetsRead label={label} />
+    </DeployedContext.Provider>
+  );
+}
+
+function KeySheetsRead({ label }: { readonly label: string }) {
   const protocol = useDeployed();
-  const latest = d.history[d.history.length - 1];
-  const unit = valueUnitOf(d.kind);
-  const suffix = valueSuffixOf(d.kind);
-  const fmt = (v: bigint) => indexValueText(d.kind, v);
+  const live = useLiveness(protocol);
+  const names = useNames(protocol);
+  const query = useKeyDetail(protocol, label);
+  if ((live.data && live.data.state !== 'ok') || query.isError || !query.data) return null;
+  return <KeyDetailSheets detail={query.data} names={names} />;
+}
+
+/** A column head with its unit: "Value · $/M dTok", on one line from 1280 px, the unit going under the name where the table is tight. */
+function HeadUnit({ name, unit }: { readonly name: string; readonly unit: string }) {
+  return (
+    <span className="whitespace-normal xl:whitespace-nowrap">
+      {name}
+      {NBSP}· <span className="whitespace-nowrap">{unit}</span>
+    </span>
+  );
+}
+
+function KeyDetailSheets({ detail: d, names }: { readonly detail: KeyDetail; readonly names: ReadonlyMap<string, string> }) {
+  const protocol = useDeployed();
+  const { unit, suffix, fmt, current } = keyFacts(d);
   const withValue = d.history.filter((h) => h.value > 0n);
   const carried = withValue.filter((h) => (h.flags & IndexFlag.CARRIED) !== 0).length;
   const first = withValue[0];
@@ -261,11 +368,9 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
   const rows = historyRows([...d.history].reverse());
   const bounds = (p: bigint) => periodBounds(p, d.periodLength);
   const span = (p: IndexPointData) => periodRef(p.period, d.periodLength).text.replace(/ UTC$/, '');
-  const h = indexHeadline({ official: d.official, latest: latest ?? null, publishedCount: d.publishedCount, periodLength: d.periodLength, now: d.head.timestamp });
   // the chart starts at the key's first value: the periods before it only say there was none yet
   const allSteps = historySteps(d.history, d.periodLength);
   const steps = allSteps.slice(Math.max(0, allSteps.findIndex((x) => x.value !== null)));
-  const current = bounds(d.provisional.period);
   const edition = provenanceText({ chainId: protocol.chainId, block: d.head.number, at: d.head.timestamp });
 
   const pointOf = (r: HistoryRow): IndexPointData => (r.kind === 'point' ? r.point : r.last);
@@ -281,112 +386,42 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
           span(r.point)
         ) : (
           <span>
-            {timeCell(bounds(r.first.period).start)} – {timeCell(bounds(r.last.period).end)}
+            {timeCell(bounds(r.first.period).start)}–{timeCell(bounds(r.last.period).end)}
             <span className="block text-caption text-fg-3">{plural(r.count, 'period')} without trades</span>
           </span>
         ),
     },
     {
       key: 'value',
-      header: 'Value',
+      header: <HeadUnit name="Value" unit={unit} />,
+      label: 'Value',
       align: 'right',
       render: (r) => (pointOf(r).value > 0n ? <span className="font-semibold text-fg">{fmt(pointOf(r).value)}</span> : <Missing why="no official value yet" />),
     },
-    { key: 'vwap', header: 'VWAP', align: 'right', render: (r) => (pointOf(r).vwap > 0n ? fmt(pointOf(r).vwap) : <Missing why="no arm's-length print" />) },
+    {
+      key: 'vwap',
+      header: <HeadUnit name="VWAP" unit={unit} />,
+      label: 'VWAP',
+      align: 'right',
+      render: (r) => (pointOf(r).vwap > 0n ? fmt(pointOf(r).vwap) : <Missing why="no arm's-length print" />),
+    },
     { key: 'n', header: 'n', align: 'right', render: (r) => countText(pointOf(r).n) },
     { key: 'pairs', header: 'Pairs', align: 'right', render: (r) => countText(pointOf(r).pairs) },
-    { key: 'volume', header: 'Volume', align: 'right', hidePhone: true, render: (r) => <span className="whitespace-nowrap">{indexVolumeText(d.kind, pointOf(r).volume)}</span> },
+    { key: 'volume', header: 'Volume', align: 'right', render: (r) => <span className="whitespace-nowrap">{indexVolumeText(d.kind, pointOf(r).volume)}</span> },
     { key: 'flags', header: 'Flags', block: true, render: (r) => <FlagDots flags={pointOf(r).flags} point={pointOf(r)} className="text-caption" /> },
     { key: 'published', header: 'Published (UTC)', label: 'Published', align: 'right', hidePhone: true, render: (r) => <span className="whitespace-nowrap">{timeCell(pointOf(r).publishedAt)}</span> },
   ];
 
   const excludedColumns: Column<ExcludedPrint>[] = [
     { key: 'time', header: 'Time (UTC)', label: 'Time', nowrap: true, primary: true, render: (e) => timeCell(e.timestamp) },
-    { key: 'price', header: `Price · ${unit}`, label: 'Price', align: 'right', render: (e) => fmt(e.price) },
+    { key: 'price', header: <HeadUnit name="Price" unit={unit} />, label: 'Price', align: 'right', render: (e) => fmt(e.price) },
     { key: 'buyer', header: 'Buyer', render: (e) => <Account address={e.buyer} name={nameOf(names, protocol.chainId, e.buyer)} /> },
     { key: 'seller', header: 'Seller', render: (e) => <Account address={e.seller} name={nameOf(names, protocol.chainId, e.seller)} /> },
     { key: 'reason', header: 'Reason', mono: true, render: (e) => <Code>{e.reason}</Code> },
   ];
 
-  const lede =
-    d.kind === 'slice'
-      ? `One value per ${durationText(d.periodLength)} period, per $1 of face, from the settled desk slices of its instrument. ${plural(d.publishedCount, 'published point')} so far.`
-      : d.kind === 'dgt'
-        ? `${keyName(d.label)}: one value per ${durationText(d.periodLength)} period, in $/M dTok, from the primary trades of every series under this key. ${plural(d.publishedCount, 'published point')} so far.`
-        : `One value per ${durationText(d.periodLength)} period. ${plural(d.publishedCount, 'published point')} so far.`;
-
   return (
     <>
-      <div className="flex min-w-0 flex-col gap-10">
-        <KeyHeader
-          label={d.label}
-          lede={lede}
-          aside={
-            <Provenance className="text-left">
-              <span className="block">
-                <EditionText parts={[`chain ${protocol.chainId}`, `block ${countText(d.head.number)}`]} />
-              </span>
-              <span className="block">chain time {timeText(d.head.timestamp)}</span>
-            </Provenance>
-          }
-        />
-        <StatStrip lead label="Key figures">
-          <Stat
-            label="Official value"
-            size="xl"
-            value={h.official ? fmt(h.official.value) : null}
-            unit={suffix}
-            tone="transacted"
-            missing="no official value yet"
-            note={
-              h.official ? (
-                <span className="flex flex-col gap-1">
-                  <span>
-                    <EditionText parts={[`period ${h.official.period.text}`, h.official.age]} />
-                  </span>
-                  <StatSource at={h.official.publishedAt} n={h.official.n} />
-                </span>
-              ) : (
-                `${h.none?.title ?? 'No official value yet'}: ${h.none?.detail ?? ''}`
-              )
-            }
-          />
-          <Stat
-            label="Latest period"
-            size="m"
-            value={h.latest && h.latest.value > 0n ? fmt(h.latest.value) : null}
-            unit={suffix}
-            tone="transacted"
-            missing={h.latest ? 'the latest period published no value' : 'no period published yet'}
-            note={
-              h.latest ? (
-                <span className="flex flex-col gap-1">
-                  <span>{h.latest.period.text.replace(/ UTC$/, `${NBSP}UTC`)}</span>
-                  <FlagDots flags={h.latest.flags} point={h.latest} className="text-caption" />
-                  {latest ? <StatSource at={latest.publishedAt} n={latest.n} /> : null}
-                </span>
-              ) : undefined
-            }
-          />
-          <Stat
-            label="This period so far"
-            size="m"
-            value={d.provisional.vwap > 0n ? fmt(d.provisional.vwap) : null}
-            unit={suffix}
-            tone="transacted"
-            missing="no print this period"
-            note={
-              <span className="flex flex-col gap-1">
-                <span>
-                  <EditionText parts={[plural(d.provisional.pairs, 'pair'), `ends ${timeCell(current.end)} UTC`]} />
-                </span>
-                <StatSource n={d.provisional.n} />
-              </span>
-            }
-          />
-        </StatStrip>
-      </div>
-
       <section aria-labelledby="hist-head">
         <SheetHeader
           sheet={1}
@@ -401,37 +436,43 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
         />
         <div className="mt-8 flex min-w-0 flex-col gap-10">
           {withValue.length > 1 ? (
-            <Figure
-              label="Index history"
-              title={first && last ? `${fmt(last.value)} ${suffix} now, from ${fmt(first.value)} on ${timeCell(periodBounds(first.period, d.periodLength).start)}` : 'Published values'}
-              caption="One step per period: each published value holds until the next period. Dashed steps were carried forward from an insufficient period; gaps had no official value yet. The dot is the latest point."
-              provenance={`${edition} · ${plural(withValue.length, 'value')} · ${unit}`}
-            >
-              <StepLine
-                points={steps}
-                unit={suffix}
-                valueText={(v) => fmt(BigInt(Math.round(v)))}
-                timeText={(t) => timeText(BigInt(t))}
-                height={220}
-                label={`${d.label} history`}
-              />
-            </Figure>
+            // a price history is an instrument: it sits in a night panel, like the board and the series chart
+            <div className={cx(NIGHT_PANEL, 'min-w-0 p-5 md:p-6')}>
+              <Figure
+                label="Index history"
+                title={first && last ? `${fmt(last.value)} ${suffix} now, from ${fmt(first.value)} on ${timeCell(periodBounds(first.period, d.periodLength).start)} UTC` : 'Published values'}
+                caption="One step per period: each published value holds until the next period. Dashed steps were carried forward from an insufficient period; gaps had no official value yet. The dot is the latest point."
+                provenance={`${edition} · ${plural(withValue.length, 'value')} · ${unit}`}
+              >
+                <StepLine
+                  points={steps}
+                  unit={suffix}
+                  valueText={(v) => fmt(BigInt(Math.round(v)))}
+                  timeText={(t) => timeText(BigInt(t))}
+                  height={220}
+                  label={`${d.label} history`}
+                />
+              </Figure>
+            </div>
           ) : null}
-          <DataTable
-            label="Published points"
-            mobile="scroll"
-            columns={historyColumns}
-            rows={rows}
-            rowKey={(r) => (r.kind === 'point' ? String(r.point.period) : `${r.first.period}-${r.last.period}`)}
-            empty={<Empty label="No published point yet">The keeper publishes each period once it has ended.</Empty>}
-            caption={provenanceText({
-              chainId: protocol.chainId,
-              block: d.head.number,
-              at: d.head.timestamp,
-              n: [d.history.length, `of ${countText(d.publishedCount)} points, newest first`],
-              extra: [`values ${unit}`],
-            })}
-          />
+          {/* Published steps out below 1024 px, so the table fits its box beside the flags. */}
+          <div className={SECONDARY_FROM_LG}>
+            <DataTable
+              label="Published points"
+              mobile="scroll"
+              columns={historyColumns}
+              rows={rows}
+              rowKey={(r) => (r.kind === 'point' ? String(r.point.period) : `${r.first.period}-${r.last.period}`)}
+              empty={<Empty label="No published point yet">The keeper publishes each period once it has ended.</Empty>}
+              caption={provenanceText({
+                chainId: protocol.chainId,
+                block: d.head.number,
+                at: d.head.timestamp,
+                n: [d.history.length, `of ${countText(d.publishedCount)} points, newest first`],
+                extra: [`values ${unit}`],
+              })}
+            />
+          </div>
         </div>
       </section>
 
@@ -534,9 +575,7 @@ function KeyDetailView({ detail: d, names }: { readonly detail: KeyDetail; reado
             ) : (
               <Empty label="No feed for this key">
                 The deployment has no IndexFeed for {d.label}. A contract reads its official value from <Code>ComputePriceIndex.keyInfo(key)</Code> with the key above.{' '}
-                <Link to="/index">
-                  <LinkArrow>All feeds</LinkArrow>
-                </Link>
+                <BackLink to="/index">All feeds</BackLink>
               </Empty>
             )}
           </div>

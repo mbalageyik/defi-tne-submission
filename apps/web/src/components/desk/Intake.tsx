@@ -7,8 +7,9 @@
  */
 import { useState } from 'react';
 import { isAddress, type Address } from 'viem';
+import { useAccount } from 'wagmi';
 import { DESK_FEES, REGION_INFO, SALE_MODE_LABELS } from '@tne/sdk';
-import { checkIntake, KNOWN_INSTRUMENTS, planIntake, planSetKyb, type DeskSnapshot, type IntakeForm } from '../../lib/desk.js';
+import { checkIntake, KNOWN_INSTRUMENTS, planIntake, planSetKyb, type DeskSnapshot, type IntakeCheck, type IntakeForm } from '../../lib/desk.js';
 import { bpsText, durationText, moneyText } from '../../lib/format.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { cx, FIELD_LABEL, LABEL, PANEL } from '../atlas/classes.js';
@@ -16,9 +17,15 @@ import { StatusDot } from '../atlas/StatusDot.js';
 import { SelectField, TextField } from '../TextField.js';
 import { TxButton } from '../TxButton.js';
 import { Missing } from '../Value.js';
+import { keepLast, unbroken } from './glue.js';
 import { Kv } from './Kv.js';
 
 export const EMPTY_INTAKE: IntakeForm = { instrument: KNOWN_INSTRUMENTS[0] ?? '', region: 0, units: '', unit: 'PTU', termMonths: '', billing: 'prepaid' };
+
+/** Why Open slice is disabled: the wallet first (a visitor connects before anything else), then the first missing field. */
+export function intakeReason(connected: boolean, errors: IntakeCheck['errors']): string | undefined {
+  return connected ? Object.values(errors)[0] : 'Connect a wallet';
+}
 
 /** A choice between a few options with a line of meaning each: native radios, sentence-case labels. */
 export function Choice<V extends string>({
@@ -52,6 +59,7 @@ export function Choice<V extends string>({
 }
 
 export function IntakePanel({ protocol }: { readonly protocol: DeployedProtocol }) {
+  const { address } = useAccount();
   const [form, setForm] = useState<IntakeForm>(EMPTY_INTAKE);
   const set = <K extends keyof IntakeForm>(k: K, v: IntakeForm[K]): void => setForm({ ...form, [k]: v });
   const check = checkIntake(form);
@@ -66,7 +74,7 @@ export function IntakePanel({ protocol }: { readonly protocol: DeployedProtocol 
           value={form.instrument}
           onChange={(v) => set('instrument', v.toUpperCase())}
           error={touched ? e.instrument : undefined}
-          hint="e.g. PTU.AZURE-OPENAI: its keccak256 is the instrument id"
+          hint={keepLast('e.g. PTU.AZURE-OPENAI: its keccak256 is the instrument id')}
         />
         <SelectField
           label="Hub"
@@ -95,8 +103,8 @@ export function IntakePanel({ protocol }: { readonly protocol: DeployedProtocol 
           protocol={protocol}
           label="Open slice"
           plan={check.args ? planIntake(protocol, check.args) : null}
-          reason={Object.values(e)[0]}
-          note="mints the title NFT to you; an attestor reviews the documents next"
+          reason={intakeReason(address !== undefined, e)}
+          note={keepLast('mints the title NFT to you; an attestor reviews the documents next')}
         />
       </div>
     </div>
@@ -147,15 +155,15 @@ export function DeskParams({ snapshot, symbol }: { readonly snapshot: DeskSnapsh
         wide
         items={[
           { label: 'Listing bond', value: `${moneyText(snapshot.listingBond)} ${symbol}` },
-          { label: 'Execution window', value: `${durationText(snapshot.executionWindow)} after consent` },
-          snapshot.maxTransferWindow !== undefined ? { label: 'Transfer by', value: `at most ${durationText(snapshot.maxTransferWindow)} after listing` } : null,
+          { label: 'Execution window', value: `${unbroken(durationText(snapshot.executionWindow))} after consent` },
+          snapshot.maxTransferWindow !== undefined ? { label: 'Transfer by', value: `at most ${unbroken(durationText(snapshot.maxTransferWindow))} after listing` } : null,
           snapshot.floorParams
             ? {
                 label: 'Stolen-inventory floor',
                 value:
                   snapshot.floorParams.bps === 0n
                     ? 'off'
-                    : `asks at least ${Number(snapshot.floorParams.bps) / 100}% of the official slice index value, while it is at most ${durationText(snapshot.floorParams.maxReferenceAge)} old`,
+                    : `asks at least ${Number(snapshot.floorParams.bps) / 100}% of the official slice index value, while it is at most ${unbroken(durationText(snapshot.floorParams.maxReferenceAge))} old`,
               }
             : null,
           {

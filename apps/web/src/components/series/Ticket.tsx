@@ -24,6 +24,7 @@ import type { TxPlan, TxStep } from '../../lib/tx.js';
 import { useActAs } from '../../lib/useActAs.js';
 import { AmountInput } from '../AmountInput.js';
 import { buttonClass, cx, FIELD, FIELD_LABEL, PANEL, SEGMENT, SEGMENT_ITEM } from '../atlas/classes.js';
+import { LinkArrow } from '../atlas/icons.js';
 import { LotStepper, TicketNote, TicketSummary, type SummaryRow } from '../atlas/LotTicket.js';
 import { TxButton } from '../TxButton.js';
 
@@ -49,8 +50,13 @@ export interface TicketProps {
   /** The order picked in the book (an ask in buy mode, a bid in sell mode). */
   readonly selectedId: bigint | undefined;
   readonly onSelect: (id: bigint | undefined) => void;
+  /** After delivery ends the ticket closes and points here: the page's Settlement sheet. */
+  readonly onSettlement?: (() => void) | undefined;
   readonly className?: string | undefined;
 }
+
+/** Tabs and radios reach 44 px on phones and touch screens (DESIGN §6.9). */
+const TAP = 'max-md:min-h-11 pointer-coarse:min-h-11';
 
 /**
  * An order as its option reads under the field's label ("Ask"), short enough for a narrow ticket:
@@ -68,7 +74,7 @@ export function windowShort(start: bigint, end: bigint): string {
   return sameDay ? `${timeCell(start)}–${clockText(end)}` : `${timeCell(start)} – ${timeCell(end)} UTC`;
 }
 
-export function Ticket({ protocol, detail, names, symbol, mode, onMode, selectedId, onSelect, className }: TicketProps) {
+export function Ticket({ protocol, detail, names, symbol, mode, onMode, selectedId, onSelect, onSettlement, className }: TicketProps) {
   const { address, chainId: walletChainId } = useAccount();
   const now = useChainNow(protocol.chainId, 5_000);
   const [lotsInput, setLotsInput] = useState('1');
@@ -256,6 +262,29 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
       : undefined;
 
   const readOnly = isSnapshotChain(protocol.chainId);
+
+  // after delivery ends nothing trades: the ticket says so and points to where holders go next
+  if (closed) {
+    return (
+      <section className={cx(PANEL, 'p-4 sm:p-5', className)} aria-label="Trade ticket">
+        <p className="text-ui">
+          <span className="font-semibold text-fg">Trading closed</span> <span className="text-fg-2">at delivery end, {timeText(detail.series.end)}</span>
+        </p>
+        <p className="mt-2 text-caption text-fg-2">
+          {detail.book.finalized
+            ? 'Every seller is settled: holders redeem their share of the buyer pool in Settlement.'
+            : 'Each seller settles once its delivery report is in or the report grace is over; holders redeem in Settlement after that.'}
+          {account && account.units > 0n ? ` You hold ${lotsText(account.units)} of this series.` : ''}
+        </p>
+        {onSettlement ? (
+          <button type="button" className={cx(buttonClass('secondary', 'md'), 'mt-4')} onClick={onSettlement}>
+            <LinkArrow>Go to Settlement</LinkArrow>
+          </button>
+        ) : null}
+      </section>
+    );
+  }
+
   let walletLine: ReactNode = null;
   if (!address) {
     walletLine = isDemoChain(protocol.chainId) ? (
@@ -290,7 +319,7 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
             type="button"
             role="tab"
             aria-selected={mode === m.mode}
-            className={cx(SEGMENT_ITEM, 'flex-1 px-2')}
+            className={cx(SEGMENT_ITEM, 'flex-1 px-2', TAP)}
             onClick={() => {
               onMode(m.mode);
               onSelect(undefined);
@@ -397,7 +426,7 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
           protocol={protocol}
           plan={plan}
           label={actLabel()}
-          reason={closed ?? decision.reason}
+          reason={lots.error ?? ((mode === 'ask' || mode === 'bid') && price.error ? price.error : undefined) ?? decision.reason}
           variant={mode === 'buy' ? 'primary' : mode === 'sell' ? 'ink' : 'secondary'}
           size="lg"
           block
@@ -463,7 +492,7 @@ function SourcePicker({
   readonly resaleNote: string;
 }) {
   const option = (source: number, label: string, note: string) => (
-    <label className="flex min-w-0 cursor-pointer items-baseline gap-2 text-ui text-fg">
+    <label className={cx('flex min-w-0 cursor-pointer items-baseline gap-2 text-ui text-fg max-md:items-center', TAP)}>
       <input type="radio" name={name} checked={value === source} onChange={() => onChange(source)} className="size-4 shrink-0 translate-y-0.5 accent-fg" />
       <span className="min-w-0">
         {label} <span className="text-caption text-fg-3">· {note}</span>

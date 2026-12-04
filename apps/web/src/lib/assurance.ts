@@ -6,14 +6,15 @@
  *
  * Exits take two steps (security review C3, C18, C21): requestExit covers the shares the account holds
  * then; after the cooldown a window opens in which at most those shares can be withdrawn or redeemed.
- * Shares received later need a request of their own, and a new request replaces a pending one.
+ * Shares received later need a request of their own, and a new request replaces a pending one. Every
+ * deployed fund has these rules, so their reads are required: a failed read fails the fund's read (the
+ * page's error with Retry) rather than turn it into a fund that lets shares out at any time.
  */
 import { encodeAbiParameters, keccak256, type Address, type Hex, type PublicClient } from 'viem';
 import { assuranceVaultAbi, capacityExchangeAbi, capacityTokenAbi, coverCap, mockUsdcAbi, seriesTicker } from '@tne/sdk';
 import { bytes32Text } from './bytes.js';
-import { durationText, moneyText, relativeText, timeText } from './format.js';
+import { moneyText, relativeText, timeText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
-import { optionalRead } from './chainReads.js';
 import { readHead, toSeries, type ChainHead } from './market.js';
 import type { DeployedProtocol } from './protocol.js';
 import type { TxPlan, TxStep } from './tx.js';
@@ -159,8 +160,8 @@ export async function loadVault(
   const shareUnit = 10n ** BigInt(decimals);
   const [sharePrice, cooldown, window, vaultLogs, settledLogs] = await Promise.all([
     client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'convertToAssets', args: [shareUnit] }),
-    optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitCooldown' })),
-    optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitWindow' })),
+    client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitCooldown' }),
+    client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitWindow' }),
     readLogs(client as never, { chainId: protocol.chainId, address: vault, abi: assuranceVaultAbi, eventNames: ['LevyReceived', 'Covered'], fromBlock: protocol.fromBlock, toBlock: head.number }),
     readLogs(client as never, { chainId: protocol.chainId, address: exchange, abi: capacityExchangeAbi, eventNames: ['SellerSettled'], fromBlock: protocol.fromBlock, toBlock: head.number }),
   ]);
@@ -215,24 +216,24 @@ export async function loadVault(
     })
     .reverse();
 
-  const exitRules: ExitRules | null = cooldown !== undefined && window !== undefined ? { cooldown: BigInt(cooldown), window: BigInt(window) } : null;
+  const exitRules: ExitRules = { cooldown: BigInt(cooldown), window: BigInt(window) };
 
   let accountView: VaultAccount | undefined;
   if (account) {
+    // the exit reads are required too: a failed one would otherwise say "no exit requested" or overstate what the window covers
     const [shares, maxWithdraw, maxRedeem, balance, allowance, exitWindow, exitShares] = await Promise.all([
       client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'balanceOf', args: [account] }),
       client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'maxWithdraw', args: [account] }),
-      // read by this page only since the two-step exits: a recording from before may not hold it
-      optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'maxRedeem', args: [account] })),
+      client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'maxRedeem', args: [account] }),
       client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'balanceOf', args: [account] }),
       client.readContract({ address: usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [account, vault] }),
-      exitRules ? optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitWindowOf', args: [account] })) : Promise.resolve(undefined),
-      exitRules ? optionalRead(client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitSharesOf', args: [account] })) : Promise.resolve(undefined),
+      client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitWindowOf', args: [account] }),
+      client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'exitSharesOf', args: [account] }),
     ]);
     const assets = shares === 0n ? 0n : await client.readContract({ address: vault, abi: assuranceVaultAbi, functionName: 'convertToAssets', args: [shares] });
-    const [opensAt, closesAt] = exitWindow ?? [0n, 0n];
-    const exit: ExitRequest | null = BigInt(closesAt) === 0n ? null : { opensAt: BigInt(opensAt), closesAt: BigInt(closesAt), shares: exitShares ?? null };
-    accountView = { address: account, shares, assets, maxWithdraw, maxRedeem: maxRedeem ?? (maxWithdraw > 0n ? shares : 0n), exit, balance, allowance };
+    const [opensAt, closesAt] = exitWindow;
+    const exit: ExitRequest | null = BigInt(closesAt) === 0n ? null : { opensAt: BigInt(opensAt), closesAt: BigInt(closesAt), shares: BigInt(exitShares) };
+    accountView = { address: account, shares, assets, maxWithdraw, maxRedeem, exit, balance, allowance };
   }
 
   return {
@@ -292,15 +293,34 @@ export function exitStatus(view: Pick<VaultView, 'exitRules'>, account: Pick<Vau
   return { phase, opensAt: e.opensAt, closesAt: e.closesAt, covered, uncovered: account.shares - covered };
 }
 
+/** No-break spaces in a short phrase (a date, a countdown, a span), so a line never splits it (DESIGN §6.5). */
+const unbroken = (text: string): string => text.replace(/ /g, '\u00a0');
+
+/**
+ * A span of chain time in words, the one form the fund's pages use for the exit rules: "1 day",
+ * "2 days", "6 hours"; the number and its unit never apart.
+ */
+export function spanText(seconds: bigint): string {
+  const [n, unit] =
+    seconds > 0n && seconds % 86_400n === 0n
+      ? [seconds / 86_400n, 'day']
+      : seconds > 0n && seconds % 3_600n === 0n
+        ? [seconds / 3_600n, 'hour']
+        : seconds > 0n && seconds % 60n === 0n
+          ? [seconds / 60n, 'minute']
+          : [seconds, 'second'];
+  return unbroken(`${n} ${unit}${n === 1n ? '' : 's'}`);
+}
+
 /** Where the exit stands, in a sentence with its times (chain time, UTC) and the next step. */
 export function exitText(status: ExitStatus, rules: ExitRules | null, now: bigint): string {
-  const at = (ts: bigint | null): string => (ts === null ? '' : `${timeText(ts)} (${relativeText(ts, now)})`);
+  const at = (ts: bigint | null): string => (ts === null ? '' : `${unbroken(timeText(ts))} (${unbroken(relativeText(ts, now))})`);
   switch (status.phase) {
     case 'free':
       return 'This fund lets shares out at any time.';
     case 'none':
       return rules
-        ? `No exit requested. Request one: after a cooldown of ${durationText(rules.cooldown)}, a window of ${durationText(rules.window)} opens in which you can withdraw.`
+        ? `No exit requested. Request one: a cooldown of ${spanText(rules.cooldown)}, then a window of ${spanText(rules.window)} in which you can withdraw.`
         : 'No exit requested.';
     case 'cooldown':
       return `Exit requested: your window opens ${at(status.opensAt)} and closes ${at(status.closesAt)}. Until then your shares keep bearing cover the fund pays.`;
@@ -355,7 +375,7 @@ function exitBlocker(status: ExitStatus): string | undefined {
     case 'none':
       return 'Request an exit first: withdrawals open in its window after the cooldown';
     case 'cooldown':
-      return `Your exit window opens ${status.opensAt !== null ? timeText(status.opensAt) : 'after the cooldown'}`;
+      return `Your exit window opens ${status.opensAt !== null ? unbroken(timeText(status.opensAt)) : 'after the cooldown'}`;
     case 'closed':
       return 'Your exit window has closed: request a new exit';
     case 'open':

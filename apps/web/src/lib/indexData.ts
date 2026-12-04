@@ -116,8 +116,9 @@ export interface MethodologyRule {
 }
 
 /**
- * The index rules as the contract enforces them (IOSCO Principle 7 data-sufficiency disclosure), with
- * the thresholds read from the chain and the period length of this deployment.
+ * The index rules as the contract enforces them (IOSCO Principles 7, data sufficiency, and 9, the
+ * disclosure of each determination's data), with the thresholds read from the chain and the period
+ * length of this deployment.
  */
 export function methodologyRules(t: IndexThresholds, periodLength: bigint): MethodologyRule[] {
   return [

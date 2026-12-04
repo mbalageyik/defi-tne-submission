@@ -11,7 +11,7 @@ import { explorerUrl, isLocalChain, type Deployment } from '@tne/sdk';
 import { advanceTime } from '../../lib/devtools.js';
 import { appEnv } from '../../lib/env.js';
 import { explainError } from '../../lib/errors.js';
-import { countText, durationText, moneyText, plural, timeText } from '../../lib/format.js';
+import { countText, durationText, moneyText, noun, plural, timeText } from '../../lib/format.js';
 import { contractRows, L1_FACTS, PRECOMPILES, type ContractRow, type IcmView, type NetworkLive, type Precompile } from '../../lib/networkInfo.js';
 import { useKeeperStatus, useKeeperTime } from '../../lib/pageQueries.js';
 import { useKeeperService } from '../../lib/services.js';
@@ -56,7 +56,7 @@ export function ContractsTable({ deployment, explorer, live }: { readonly deploy
       columns={columns}
       rows={rows}
       rowKey={(r) => r.name}
-      caption={`chain ${deployment.chainId} · ${deployment.mode} deployment · block ${countText(deployment.blockNumber)} · ${timeText(BigInt(Math.floor(Date.parse(deployment.deployedAt) / 1000)))} · n = ${rows.length} contracts`}
+      caption={`chain ${deployment.chainId} · ${deployment.mode} deployment · block ${countText(deployment.blockNumber)} · ${timeText(BigInt(Math.floor(Date.parse(deployment.deployedAt) / 1000)))} · n = ${rows.length} ${noun(rows.length, 'contract')}`}
     />
   );
 }
@@ -185,8 +185,8 @@ export function IcmPanel({
       <Empty label="Single chain: no ICM">
         {mode === 'single' ? (
           <>
-            This deployment runs every contract on one chain. In <Code>l1</Code> mode the market runs on the T&amp;E Compute L1 and ICM carries published index points to an
-            IndexMirror on C-Chain and moves USDC between a SettlementTokenHome on C-Chain and its remote on the L1.
+            This deployment runs every contract on one chain. When the market runs on the T&amp;E Compute L1 (the l1 deployment mode), ICM carries published index points to
+            an IndexMirror on C-Chain and moves USDC between a SettlementTokenHome on C-Chain and its remote on the L1.
           </>
         ) : (
           'The deployment for this network lists no ICM messenger.'
@@ -267,6 +267,11 @@ export function IcmPanel({
   );
 }
 
+/**
+ * The panel's own steps. Its group is named apart from the chain strip's "Fast-forward chain time (local
+ * devnet)", so the /Fast-forward/ group the e2e journeys click stays one per page (docs/DESIGN.md §4.11);
+ * each button's name starts with its visible label (WCAG 2.5.3).
+ */
 const FORWARD: readonly { readonly seconds: number; readonly label: string }[] = [
   { seconds: 600, label: '+10 min' },
   { seconds: 3_600, label: '+1 h' },
@@ -309,7 +314,7 @@ export function DevnetPanel({ chainId }: { readonly chainId: number }) {
   return (
     <div className="flex min-w-0 flex-col gap-8">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <div role="group" aria-label="Fast-forward chain time" className="flex flex-wrap gap-2">
+        <div role="group" aria-label="Chain time controls" className="flex flex-wrap gap-2">
           {FORWARD.map((f) => (
             <button
               key={f.seconds}
@@ -317,7 +322,7 @@ export function DevnetPanel({ chainId }: { readonly chainId: number }) {
               className={buttonClass('secondary', 'md')}
               disabled={busy !== null}
               aria-busy={busy === f.seconds || undefined}
-              aria-label={`Move chain time ${f.label.slice(1)} forward`}
+              aria-label={`${f.label}: move chain time ${f.label.slice(1)} forward`}
               onClick={() => void go(f.seconds, f.label)}
             >
               {busy === f.seconds ? `${f.label}…` : f.label}

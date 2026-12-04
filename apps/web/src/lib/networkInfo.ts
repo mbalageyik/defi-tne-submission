@@ -26,7 +26,7 @@ export const CONTRACT_ROLES: Readonly<Record<string, string>> = {
   ProviderRegistry: 'Providers: kind, hub, data class, grade, entity and status',
   CapacityToken: 'ERC-1155 units of every DGT series',
   DeliveryOracle: 'Delivery reports signed by the attestors (EIP-712, threshold)',
-  ComputePriceIndex: 'Compute price index: prints, sufficiency flags, published points',
+  ComputePriceIndex: 'Compute Price Index: prints, sufficiency flags, published points',
   AssuranceVault: 'Delivery Assurance Fund (ERC-4626): levies in, cover out',
   CapacityExchange: 'Order book, collateral, settlement and redemption of DGT series',
   CommitmentDesk: 'Commitment slices from intake to print, with consent signatures',

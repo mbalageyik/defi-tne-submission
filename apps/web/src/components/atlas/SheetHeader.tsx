@@ -46,7 +46,7 @@ export function SheetHeader({ sheet, phoneSheet, label, title, id, dek, aside, l
         <Heading id={id} className={cx('type-display text-fg', level === 3 ? 'text-h3' : 'text-h2')}>
           {title}
         </Heading>
-        {dek ? <div className="mt-3 max-w-[60ch] text-lede text-fg-2">{dek}</div> : null}
+        {dek ? <div className="mt-3 max-w-[60ch] text-pretty text-lede text-fg-2">{dek}</div> : null}
       </div>
       {aside ? <div className="min-w-0 text-caption text-fg-3 lg:col-span-3 lg:pt-2 lg:text-right">{aside}</div> : null}
     </header>

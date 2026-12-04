@@ -37,8 +37,8 @@ export function NotFoundPage() {
           <p className={LABEL}>Where to go</p>
           <ul className="mt-3 border-t border-fg">
             {PLACES.map((p) => (
-              <li key={p.to} className="border-b border-rule py-4">
-                <Link to={p.to} className="type-display text-h3 text-fg underline decoration-rule-2 underline-offset-[6px] hover:decoration-fg">
+              <li key={p.to} className="border-b border-rule pt-2 pb-4">
+                <Link to={p.to} className="inline-flex min-h-11 items-center type-display text-h3 text-fg underline decoration-rule-2 underline-offset-[6px] hover:decoration-fg">
                   <LinkArrow>{p.label}</LinkArrow>
                 </Link>
                 <p className="mt-1 max-w-prose text-caption text-fg-2">{p.what}</p>

@@ -21,20 +21,35 @@ const VIEWS: Readonly<Record<number, readonly [StatusTone, boolean, string]>> = 
   [SliceState.Attested]: ['muted', true, 'documents and values attested; KYB clears the seller next'],
   [SliceState.KybCleared]: ['muted', true, 'seller KYB-cleared; the operator checks the consent authority next'],
   [SliceState.ConsentPrecheck]: ['muted', true, 'consent authority on file; the seller can list it'],
-  [SliceState.Listed]: ['ink', false, 'listed: a KYB-cleared buyer can match it'],
+  [SliceState.Listed]: ['ink', false, 'a KYB-cleared buyer can match it'],
   [SliceState.Matched]: ['ink', true, "a buyer's cash is in escrow; the operator requests consent next"],
   [SliceState.ConsentRequested]: ['ink', true, "waiting for the instrument's consent authority to sign"],
   [SliceState.Consented]: ['ink', true, 'consent given; the authority confirms the execution next'],
   [SliceState.Executed]: ['ink', true, 'assignment executed; anyone can settle and print it'],
-  [SliceState.Settled]: ['ink', false, 'settled: the seller is paid, the print goes to the slice index'],
+  [SliceState.Settled]: ['ink', false, 'the seller is paid; the print goes to the slice index'],
   [SliceState.Printed]: ['ink', false, 'settled and printed in the slice index'],
-  [SliceState.Rejected]: ['down', false, 'rejected before listing; nothing is owed'],
-  [SliceState.Withdrawn]: ['muted', false, 'withdrawn by the seller: delisted, or backed out of a match'],
-  [SliceState.Expired]: ['muted', false, 'expired: the escrow went back to the buyer, the bond to the seller'],
-  [SliceState.Refused]: ['down', false, 'the consent authority refused: full refund to the buyer'],
-  [SliceState.FailedExecution]: ['down', false, 'not executed in time: the buyer is refunded in full'],
-  [SliceState.Refunded]: ['muted', false, "refunded: the buyer's escrow came back"],
+  [SliceState.Rejected]: ['down', false, 'turned down before listing; nothing is owed'],
+  [SliceState.Withdrawn]: ['muted', false, 'the seller delisted it, or backed out of a match'],
+  [SliceState.Expired]: ['muted', false, 'the escrow went back to the buyer and the bond to the seller'],
+  [SliceState.Refused]: ['down', false, 'the consent authority refused; the buyer was refunded in full'],
+  [SliceState.FailedExecution]: ['down', false, 'not executed in time; the buyer is refunded in full'],
+  [SliceState.Refunded]: ['muted', false, "the buyer's escrow came back in full"],
 };
+
+/** What a closed slice's Actions sheet says: what happened, and that nothing is left to do. */
+const FINAL: Readonly<Record<number, string>> = {
+  [SliceState.Printed]: 'Settled and printed in the slice index. Nothing is left to do.',
+  [SliceState.Rejected]: 'Turned down before listing; nothing is owed and nothing is left to do.',
+  [SliceState.Withdrawn]: 'Withdrawn by the seller. Nothing is left to do.',
+  [SliceState.Expired]: "Expired: the buyer's escrow and the seller's bond went back. Nothing is left to do.",
+  [SliceState.Refused]: 'The consent authority refused and the buyer was refunded in full. Nothing is left to do.',
+  [SliceState.Refunded]: "The buyer's escrow came back in full. Nothing is left to do.",
+};
+
+/** The Actions sheet's dek for a slice with no action open: what happened to it, then that nothing is left. */
+export function finalText(state: number): string {
+  return FINAL[state] ?? 'Nothing is left to do in this state.';
+}
 
 export function sliceStatus(state: number): SliceStatusView {
   const view = VIEWS[state];

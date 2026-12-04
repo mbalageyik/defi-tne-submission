@@ -53,6 +53,26 @@ export interface CandleChartProps {
 const PAD = { top: 12, right: 64, bottom: 26, left: 4 } as const;
 const HOUR = 3_600;
 
+/** A time tick's label: centred on its hour, anchored inwards where centring would cross the svg's edge. */
+export interface TimeTickLabel {
+  readonly t: number;
+  readonly text: string;
+  readonly at: number;
+  readonly width: number;
+  readonly anchor: 'start' | 'middle' | 'end';
+}
+
+/** Labels of hour ticks at `xOf(t)` in an svg `width` px wide (DESIGN §6.1: no label crosses the edge). */
+export function timeTickLabels(ticks: readonly number[], xOf: (t: number) => number, width: number, measure: (text: string) => number = (s) => textWidth(s, TICK_STYLE)): TimeTickLabel[] {
+  return ticks.map((t) => {
+    const text = hourTickText(t);
+    const w = measure(text);
+    const at = xOf(t);
+    const anchor = at - w / 2 < 0 ? 'start' : at + w / 2 > width ? 'end' : 'middle';
+    return { t, text, at, width: w, anchor };
+  });
+}
+
 /** Geometry of one candle: hollow when it closed at or above its open, filled when below. */
 export function candleShape(c: Candle, x: number, w: number, y: (v: number) => number) {
   const up = c.c >= c.o;
@@ -131,11 +151,8 @@ export function CandleChart({
       blocked,
     ).map((i) => ticks[i]!);
     const tt = timeTicks(t0, t1, plotW, 64, [6, 24]);
-    const timeLabels = tt.map((t) => ({ t, text: hourTickText(t) }));
-    const keepTime = thinLabels(
-      timeLabels.map((l) => ({ at: PAD.left + ((l.t - t0) / HOUR) * slot, width: textWidth(l.text, TICK_STYLE) })),
-      8,
-    ).map((i) => timeLabels[i]!);
+    const timeLabels = timeTickLabels(tt, (t) => PAD.left + ((t - t0) / HOUR) * slot, width);
+    const keepTime = thinLabels(timeLabels, 8).map((i) => timeLabels[i]!);
     return { plotW, plotH, priceH, y, x, bodyW, vy, slot, ys, keepTicks, keepTime, t0, last, plateH };
   }, [width, n, sorted, height, reference, valueText, fonts]);
 
@@ -268,7 +285,7 @@ export function CandleChart({
             {/* time ticks */}
             <g className="font-mono" fontSize={11} fill="var(--a-fg-3)">
               {geo.keepTime.map((l) => (
-                <text key={l.t} x={PAD.left + ((l.t - geo.t0) / HOUR) * geo.slot} y={height - 8} textAnchor="middle">
+                <text key={l.t} x={l.at} y={height - 8} textAnchor={l.anchor}>
                   {l.text}
                 </text>
               ))}

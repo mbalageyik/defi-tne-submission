@@ -9,7 +9,7 @@
  * right columns (5 of 12, 4 from 1280); on phones CSS order puts the figures before the rail and the
  * chart after the depth.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { Side } from '@tne/sdk';
@@ -31,11 +31,14 @@ import { Trades } from '../components/series/Trades.js';
 import { captionText } from '../components/series/caption.js';
 import { Empty, ErrorState, Loading } from '../components/States.js';
 import type { BookOrder } from '../lib/book.js';
+import { useLiveness } from '../lib/chainQueries.js';
 import { useChainNow } from '../lib/clock.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { provenanceText, relativeText } from '../lib/format.js';
 import { SeriesNotFoundError, type SeriesDetail } from '../lib/market.js';
+import { useProtocol, type DeployedProtocol } from '../lib/protocol.js';
 import { useNames, useSeriesDetail, useTokenSymbol } from '../lib/queries.js';
+import { OUTCOME_HEAD, outcomeMode } from '../lib/scenarios.js';
 import { isSnapshotChain } from '../lib/snapshot.js';
 import { askFill } from '../lib/ticket.js';
 
@@ -46,11 +49,35 @@ export function parseSeriesId(raw: string | undefined): bigint | undefined {
   return id > 0n ? id : undefined;
 }
 
+/**
+ * The page's breadcrumb and h1 while ProtocolGate shows its notice instead of the page (not deployed on
+ * this network, the RPC down, stale contracts): the gate's own conditions, read from the same queries,
+ * so the page keeps its level-1 heading (DESIGN §4.11, §7) and the gate replaces only the body.
+ */
+function GatedHead({ seriesId }: { readonly seriesId: bigint | undefined }) {
+  const protocol = useProtocol();
+  if (protocol.status !== 'deployed') return <BlockedHead seriesId={seriesId} />;
+  return <LiveGatedHead protocol={protocol} seriesId={seriesId} />;
+}
+
+function LiveGatedHead({ protocol, seriesId }: { readonly protocol: DeployedProtocol; readonly seriesId: bigint | undefined }) {
+  const live = useLiveness(protocol);
+  return live.data && live.data.state !== 'ok' ? <BlockedHead seriesId={seriesId} /> : null;
+}
+
+const BlockedHead = ({ seriesId }: { readonly seriesId: bigint | undefined }) => (
+  <div className="min-w-0">
+    <SeriesCrumbs seriesId={seriesId} />
+    <SeriesTitle seriesId={seriesId} />
+  </div>
+);
+
 export function SeriesPage() {
   const { id } = useParams();
   const seriesId = parseSeriesId(id);
   return (
     <Page>
+      <GatedHead seriesId={seriesId} />
       <ProtocolGate inline>
         {seriesId === undefined ? (
           <div className="min-w-0">
@@ -94,6 +121,14 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
   const clock = useChainNow(protocol.chainId, 5_000);
   const [mode, setMode] = useState<TicketMode>('buy');
   const [selectedId, setSelectedId] = useState<bigint | undefined>(undefined);
+  const settlementRef = useRef<HTMLElement>(null);
+  // the closed ticket's link: to the Settlement sheet, with the focus (never through the hash: HashRouter)
+  const toSettlement = (): void => {
+    const el = settlementRef.current;
+    if (!el) return;
+    el.scrollIntoView({ block: 'start' });
+    el.focus({ preventScroll: true });
+  };
 
   if (query.isError || !query.data) {
     let body;
@@ -146,8 +181,19 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
           </header>
 
           <div className="mt-6 min-w-0 max-md:order-1 lg:col-span-5 lg:col-start-8 lg:row-span-12 lg:row-start-1 lg:mt-0 lg:self-stretch xl:col-span-4 xl:col-start-9">
-            <div className="lg:sticky lg:top-[calc(var(--a-header)+16px)]">
-              <Ticket protocol={protocol} detail={d} names={names} symbol={symbol} mode={mode} onMode={setMode} selectedId={selectedId} onSelect={setSelectedId} />
+            {/* sticky under the header, never taller than the window under it: a long ticket scrolls in its column */}
+            <div className="lg:sticky lg:top-[calc(var(--a-header)+16px)] lg:max-h-[calc(100dvh-var(--a-header)-32px)] lg:overflow-y-auto lg:overscroll-contain">
+              <Ticket
+                protocol={protocol}
+                detail={d}
+                names={names}
+                symbol={symbol}
+                mode={mode}
+                onMode={setMode}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onSettlement={toSettlement}
+              />
             </div>
           </div>
 
@@ -189,7 +235,7 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
         </section>
       </div>
 
-      <section aria-labelledby="settlement-head" className="min-w-0">
+      <section ref={settlementRef} tabIndex={-1} aria-labelledby="settlement-head" className="min-w-0">
         <SheetHeader
           sheet={1}
           label="Settlement"
@@ -204,15 +250,10 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
       </section>
 
       <section aria-labelledby="outcomes-head" className="min-w-0">
-        <SheetHeader
-          sheet={2}
-          label="Outcomes"
-          id="outcomes-head"
-          title="What settlement would pay"
-          dek="The positions of this series run through the contract's settlement rule at three delivery outcomes."
-        />
+        {/* before settlement what it would pay; once a seller is settled, what it paid (never both) */}
+        <SheetHeader sheet={2} label="Outcomes" id="outcomes-head" title={OUTCOME_HEAD[outcomeMode(d.sellers)].title} dek={OUTCOME_HEAD[outcomeMode(d.sellers)].dek} />
         <div className="mt-8 max-w-4xl">
-          <Scenarios detail={d} symbol={symbol} />
+          <Scenarios detail={d} symbol={symbol} names={names} chainId={protocol.chainId} now={now} />
         </div>
       </section>
     </div>

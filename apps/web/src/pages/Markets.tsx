@@ -3,7 +3,7 @@
  * group rows, with its window, best resting prices, last print, volume and state. Filters by index key,
  * window and open/all (`filterRows`); the filter bar sticks under the header from 1024 px.
  */
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type CSSProperties } from 'react';
 import { keyLabel } from '@tne/sdk';
 import { ActivityNote } from '../components/ActivityNote.js';
 import { buttonClass } from '../components/atlas/classes.js';
@@ -12,6 +12,7 @@ import { FilterBar, type WindowFilter } from '../components/markets/FilterBar.js
 import { Timetable } from '../components/markets/Timetable.js';
 import { captionText } from '../components/series/caption.js';
 import { timetableGroups, timetableHead } from '../components/markets/timetable.js';
+import { Glossary } from '../components/Glossary.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { Empty, ErrorState, Loading } from '../components/States.js';
@@ -19,22 +20,39 @@ import { useChainNow } from '../lib/clock.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { provenanceText } from '../lib/format.js';
 import type { SeriesRow } from '../lib/market.js';
+import { useProtocol } from '../lib/protocol.js';
 import { useMarket, useTokenSymbol } from '../lib/queries.js';
 import { isSnapshotChain } from '../lib/snapshot.js';
 import { isOpenPhase } from '../lib/seriesState.js';
 
 export function MarketsPage() {
+  const protocol = useProtocol();
   return (
     <Page>
-      <PageHeader
-        kicker="Markets"
-        title="Series"
-        lede="One series per index key and delivery window. Primary trading closes when delivery starts; holders can resell until it ends."
-        glossary={['dgt', 'lot', 'price', 'primary']}
-      />
-      <ProtocolGate inline>
-        <SeriesTimetable />
-      </ProtocolGate>
+      {/* one block: the page head, then the timetable right under it, so its first rows make the first
+          screen (a trading screen is dense, DESIGN §1.4); the terms follow the table */}
+      <div className="min-w-0">
+        <PageHeader
+          kicker="Markets"
+          title="Series"
+          lede="One series per index key and delivery window. Primary trading closes when delivery starts; holders can resell until it ends."
+          aside={
+            protocol.status === 'deployed' ? (
+              <div className="lg:pt-1 lg:text-left">
+                <ActivityNote chainId={protocol.chainId} />
+              </div>
+            ) : undefined
+          }
+        />
+        <div className="mt-8 min-w-0">
+          <ProtocolGate inline>
+            <SeriesTimetable />
+          </ProtocolGate>
+        </div>
+        <div className="mt-12 min-w-0">
+          <Glossary terms={['dgt', 'lot', 'price', 'primary']} />
+        </div>
+      </div>
     </Page>
   );
 }
@@ -59,6 +77,9 @@ function SeriesTimetable() {
   const [key, setKey] = useState('all');
   const [window, setWindow] = useState<WindowFilter>('all');
   const [openOnly, setOpenOnly] = useState(true);
+  // the filter bar's height: the column heads stick right under it from 1024 px
+  const [filterH, setFilterH] = useState(0);
+  const onFilterHeight = useCallback((px: number) => setFilterH((h) => (h === px ? h : px)), []);
   const all = market.data?.rows;
   const keys = useMemo(() => [...new Set((all ?? []).map(keyOf))].sort(), [all]);
   const rows = useMemo(() => (all ? filterRows(all, { key, window, openOnly }) : undefined), [all, key, window, openOnly]);
@@ -93,15 +114,15 @@ function SeriesTimetable() {
   }
 
   return (
-    <section aria-labelledby="timetable-head" className="min-w-0">
+    <section aria-labelledby="timetable-head" className="min-w-0" style={{ '--markets-filter': `${filterH}px` } as CSSProperties}>
       <SheetHeader
         sheet={1}
         label="Timetable"
         id="timetable-head"
         title={head.title}
-        dek={head.dek}
+        dek={captionText(head.dek)}
         aside={m ? captionText(provenanceText({ chainId: protocol.chainId, block: m.head.number, at: m.now })) : undefined}
-        className="mb-6"
+        className="mb-4"
       />
       <FilterBar
         keys={keys}
@@ -112,10 +133,8 @@ function SeriesTimetable() {
         openOnly={openOnly}
         onOpenOnly={setOpenOnly}
         count={all && rows ? `${rows.length} of ${all.length} series` : undefined}
+        onHeight={onFilterHeight}
       />
-      <div className="mt-4">
-        <ActivityNote chainId={protocol.chainId} />
-      </div>
       <div className="mt-2 min-w-0">
         <Timetable groups={groups} symbol={symbol} recorded={isSnapshotChain(protocol.chainId)} state={state} />
       </div>

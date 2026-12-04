@@ -5,6 +5,7 @@
  * group. Pure: the page renders the groups, the tests check them.
  */
 import { clockText, relativeText, timeCell } from '../../lib/format.js';
+import { NBSP } from '../atlas/tokens.js';
 import type { SeriesRow } from '../../lib/market.js';
 
 export type GroupKind = 'delivering' | 'starts' | 'settling' | 'finalized' | 'closed';
@@ -37,24 +38,29 @@ export interface TimetableHead {
 
 const GROUPING = 'Grouped by delivery start, soonest first, then the series settling and the finalized ones.';
 
-/** The sheet's head for the listed series (all of them, whatever the filters), `now` being chain time. */
+/**
+ * The sheet's head for the listed series (all of them, whatever the filters), `now` being chain time: one
+ * line of numbers ("1 delivering now · 2 settling · next delivery at 14:00 UTC, in 55 min"), so the
+ * timetable itself starts on the first screen; the group rows say how it is ordered.
+ */
 export function timetableHead(rows: readonly SeriesRow[] | undefined, now: bigint): TimetableHead {
   if (rows === undefined) return { title: 'Series by delivery start', dek: GROUPING };
   if (rows.length === 0) return { title: 'Nothing listed yet', dek: GROUPING };
   // open as the filter means it (isOpenPhase): not finalized and not closed
   const open = rows.filter((r) => r.phase !== 'finalized' && r.phase !== 'closed').length;
-  if (open === 0) return { title: 'No series open', dek: `${rows.length} listed, every one finalized or closed. ${GROUPING}` };
+  if (open === 0) return { title: 'No series open', dek: `${rows.length} listed, every one finalized or closed.` };
   const delivering = rows.filter((r) => r.phase === 'delivering').length;
   const settling = rows.filter((r) => r.phase === 'awaiting-reports' || r.phase === 'settling').length;
   const upcoming = rows.filter((r) => r.phase === 'trading' && r.series.start > now);
   const next = upcoming.reduce<bigint | undefined>((m, r) => (m === undefined || r.series.start < m ? r.series.start : m), undefined);
-  const active = [...(delivering > 0 ? [`${delivering} ${delivering === 1 ? 'is' : 'are'} delivering now`] : []), ...(settling > 0 ? [`${settling} settling`] : [])];
   const parts = [
-    ...(active.length > 0 ? [`${active.join(' and ')}.`] : []),
-    ...(next !== undefined ? [`The next delivery starts at ${startText(next, now)}, ${relativeText(next, now)}.`] : []),
-    GROUPING,
+    ...(delivering > 0 ? [`${delivering} delivering now`] : []),
+    ...(settling > 0 ? [`${settling} settling`] : []),
+    ...(next !== undefined ? [`next delivery at ${startText(next, now)}, ${relativeText(next, now)}`] : []),
   ];
-  return { title: `${open} series open`, dek: parts.join(' ') };
+  if (parts.length === 0) return { title: `${open} series open`, dek: GROUPING };
+  const line = parts.join(`${NBSP}· `);
+  return { title: `${open} series open`, dek: `${line.charAt(0).toUpperCase()}${line.slice(1)}.` };
 }
 
 /** Groups the rows for the timetable, `now` being chain time. */

@@ -9,15 +9,17 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { REGION_INFO, SALE_MODE_LABELS, SliceState, isTerminalSliceState } from '@tne/sdk';
-import { HeldPayments, SliceActions } from '../components/desk/Actions.js';
+import { HeldPayments, SliceActions, sliceActionsFor } from '../components/desk/Actions.js';
 import { CautionBanner } from '../components/desk/Banner.js';
 import { CorridorBar } from '../components/desk/Corridor.js';
+import { keepLast, unbroken } from '../components/desk/glue.js';
 import { DeskParams, IntakePanel, KybPanel } from '../components/desk/Intake.js';
 import { Kv } from '../components/desk/Kv.js';
 import { ProvenanceLine } from '../components/desk/ProvenanceLine.js';
 import { DeskRoute } from '../components/desk/Route.js';
+import { Words } from '../components/desk/Words.js';
 import { askTone, INK_LINK, isOpenSlice, SliceStateDot, SliceTable, Who } from '../components/desk/SliceTable.js';
-import { sliceStatus } from '../components/desk/status.js';
+import { finalText, sliceStatus } from '../components/desk/status.js';
 import { SliceTimelineView } from '../components/desk/Timeline.js';
 import { buttonClass, cx, LABEL, SEGMENT, SEGMENT_ITEM } from '../components/atlas/classes.js';
 import { LinkArrow } from '../components/atlas/icons.js';
@@ -26,6 +28,7 @@ import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { StatStrip } from '../components/atlas/StatStrip.js';
 import { StatusDot } from '../components/atlas/StatusDot.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
+import { CopyButton } from '../components/CopyButton.js';
 import { useSelectNetwork } from '../components/NetworkSelector.js';
 import { Page, PageHeader, SHEET_GAP } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
@@ -33,7 +36,7 @@ import { Stat } from '../components/Stat.js';
 import { Empty, ErrorState } from '../components/States.js';
 import { Missing } from '../components/Value.js';
 import { networkInfo } from '../lib/chains.js';
-import { authorityMode } from '../lib/consent.js';
+import { isSimulatedAuthority } from '../lib/consent.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import {
   authorityChanged,
@@ -101,6 +104,9 @@ function Reading({ chainId }: { readonly chainId: number }) {
   return <p className="text-caption text-fg-3">Reading chain {chainId}…</p>;
 }
 
+/** A state's meaning as a sentence of its own: "the consent authority refused; …" becomes "The consent authority refused; …". */
+const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 function DeskView() {
   const protocol = useDeployed();
   const { address } = useAccount();
@@ -162,8 +168,9 @@ function DeskView() {
           <div className="mt-4 flex min-w-0 flex-wrap items-center gap-x-6 gap-y-3">
             {d.hiddenIntake > 0 ? (
               <p className="max-w-prose text-caption text-fg-2">
-                {d.hiddenIntake} {noun(d.hiddenIntake, 'slice')} in intake not shown: anyone can open one, so desk staff and its seller see them until an
-                attestor has reviewed the documents.
+                {d.hiddenIntake === 1
+                  ? '1 slice in intake is not shown: anyone can open one, so only desk staff and its seller see it until an attestor has reviewed the documents.'
+                  : `${d.hiddenIntake} slices in intake are not shown: anyone can open one, so only desk staff and each slice's seller see them until an attestor has reviewed the documents.`}
               </p>
             ) : null}
             {d.read < d.total ? (
@@ -201,7 +208,7 @@ function DeskView() {
                 </h3>
                 <span className="text-caption text-fg-3">KYB-role holders clear accounts</span>
               </div>
-              <div className="mt-4">{d ? <KybPanel protocol={protocol} snapshot={d} /> : null}</div>
+              <div className="mt-4">{d ? <KybPanel protocol={protocol} snapshot={d} /> : <Reading chainId={protocol.chainId} />}</div>
             </section>
           </div>
         </div>
@@ -252,9 +259,17 @@ export function sliceCorridor(d: Pick<SliceDetail, 'slice' | 'floor'>) {
 function SliceLede({ s }: { readonly s: SliceRecord }) {
   const t = s.terms;
   const hub = REGION_INFO[s.region as keyof typeof REGION_INFO]?.name ?? `region ${s.region}`;
-  const instrument = s.instrumentName ? <KeyText text={s.instrumentName} className="text-[0.92em]" /> : <span className="type-key text-[0.92em]" title={s.instrument}>{`${s.instrument.slice(0, 10)}…`}</span>;
-  const amount = t?.units !== undefined ? `${t.units} ${t.unit ?? 'units'} of ` : 'A slice of ';
-  const left = t?.termMonthsRemaining !== undefined ? `, ${t.termMonthsRemaining} ${noun(t.termMonthsRemaining, 'month')} left` : '';
+  const instrument = s.instrumentName ? (
+    <KeyText text={s.instrumentName} className="text-[0.92em]" />
+  ) : (
+    // an instrument the app has no name for: its id cut in the middle, the whole id as the title and a copy button beside it
+    <span className="inline-flex flex-wrap items-center gap-x-2 align-baseline">
+      <span className="type-key text-[0.92em]" title={s.instrument}>{`${s.instrument.slice(0, 6)}…${s.instrument.slice(-4)}`}</span>
+      <CopyButton text={s.instrument} what="instrument id" />
+    </span>
+  );
+  const amount = t?.units !== undefined ? `${unbroken(`${t.units} ${t.unit ?? 'units'}`)} of ` : 'A slice of ';
+  const left = t?.termMonthsRemaining !== undefined ? `, ${unbroken(`${t.termMonthsRemaining} ${noun(t.termMonthsRemaining, 'month')}`)} left` : '';
   const billing = t?.billing === 'monthly' ? ', billed monthly' : t?.billing ? `, ${t.billing}` : '';
   const mode = SALE_MODE_LABELS[s.mode as keyof typeof SALE_MODE_LABELS] ?? `mode ${s.mode}`;
   return (
@@ -264,7 +279,7 @@ function SliceLede({ s }: { readonly s: SliceRecord }) {
       {left}
       {billing}.{' '}
       {s.askPrice > 0n
-        ? `Listed in ${mode} mode${s.transferBy > 0n ? `; consent and execution must land by ${timeText(s.transferBy)}` : ''}.`
+        ? `Listed in ${mode} mode${s.transferBy > 0n ? `; consent and execution must land by ${unbroken(timeText(s.transferBy))}` : ''}.`
         : 'Not listed yet: the seller picks the sale mode and the ask when listing.'}
     </>
   );
@@ -347,10 +362,11 @@ function SliceDetailView({
   const corridor = s.faceValue > 0n ? sliceCorridor(d) : null;
   const tone = askTone(s);
   const cash = s.askPrice > 0n ? sliceCash(s) : null;
-  const mode = authorityMode(protocol.chainId, d.consentAuthority, account);
+  const { mode, actions, open } = sliceActionsFor(protocol.chainId, d, account);
   const isMe = (a: string | null): boolean => !!a && !!account && a.toLowerCase() === account.toLowerCase();
   const snapshot = isSnapshotChain(protocol.chainId);
-  const live = !isTerminalSliceState(s.state) && !snapshot;
+  const closed = isTerminalSliceState(s.state);
+  const live = !closed && !snapshot;
   const status = sliceStatus(s.state);
   const entered = [...timeline.main, ...timeline.exits].find((step) => step.status === 'current');
   const modeName = SALE_MODE_LABELS[s.mode as keyof typeof SALE_MODE_LABELS] ?? `mode ${s.mode}`;
@@ -376,21 +392,23 @@ function SliceDetailView({
           }
         />
         <StatStrip lead label="Slice figures">
-          <Stat label={`Face value · ${symbol}`} size="xl" value={s.faceValue > 0n ? moneyText(s.faceValue) : null} missing="set at attestation" note="the commitment's remaining value" />
+          <Stat label="Face value" size="xl" value={s.faceValue > 0n ? moneyText(s.faceValue) : null} unit={symbol} missing="set at attestation" note={keepLast("the commitment's remaining value")} />
           <Stat
-            label={`Ask · ${symbol}`}
+            label="Ask"
             size="m"
             value={s.askPrice > 0n ? moneyText(s.askPrice) : null}
+            unit={symbol}
             missing="set when the seller lists"
             note={tone === 'transacted' ? 'printed' : tone === 'posted' ? 'posted' : undefined}
           />
           <Stat
-            label={`Escrow · ${symbol}`}
+            label="Escrow"
             size="m"
             value={moneyText(s.escrowed)}
-            note={cash && s.escrowed > 0n ? `ask + buyer fee ${moneyText(cash.buyerFee)}` : 'held from match until settlement or refund'}
+            unit={symbol}
+            note={keepLast(cash && s.escrowed > 0n ? `ask + buyer fee ${moneyText(cash.buyerFee)}` : 'held from match until settlement or refund')}
           />
-          <Stat label={`Bond · ${symbol}`} size="m" value={moneyText(s.bond)} note={s.bond > 0n ? 'returned at settlement' : `listing bond ${moneyText(d.listingBond)}`} />
+          <Stat label="Bond" size="m" value={moneyText(s.bond)} unit={symbol} note={keepLast(s.bond > 0n ? 'returned at settlement' : `listing bond ${moneyText(d.listingBond)}`)} />
           <Stat
             label="Slice index"
             size="m"
@@ -398,13 +416,19 @@ function SliceDetailView({
             value={d.indexValue > 0n ? sliceValueText(d.indexValue) : null}
             missing="no official value yet"
             note={
-              d.floor.why === 'applies'
-                ? `sets the stolen-inventory floor at ${Number(d.floor.bps) / 100}%`
-                : d.floor.why === 'off'
-                  ? 'the stolen-inventory floor is off'
-                  : d.floor.why === 'stale'
-                    ? 'too old to set the stolen-inventory floor'
-                    : undefined
+              d.floor.why === 'applies' ? (
+                <>
+                  sets the <Words text="stolen-inventory" /> floor at {unbroken(`${Number(d.floor.bps) / 100}%`)}
+                </>
+              ) : d.floor.why === 'off' ? (
+                <>
+                  the <Words text="stolen-inventory" /> floor is off
+                </>
+              ) : d.floor.why === 'stale' ? (
+                <>
+                  too old to set the <Words text="stolen-inventory" /> floor
+                </>
+              ) : undefined
             }
           />
         </StatStrip>
@@ -423,16 +447,12 @@ function SliceDetailView({
         <section aria-labelledby="life-head" className="min-w-0">
           <SheetHeader
             sheet={1}
-            phoneSheet={2}
+            phoneSheet={open ? 2 : undefined}
             label="Route"
             title="Lifecycle"
             id="life-head"
-            dek={
-              entered?.at !== undefined
-                ? `${status.label} since ${timeCell(entered.at)} UTC: ${status.title}.`
-                : `${status.label}: ${status.title}.`
-            }
-            aside="Times from the desk's SliceTransition logs, in UTC"
+            dek={`${status.label}${entered?.at !== undefined ? `${closed ? ' ' : ' since '}${unbroken(`${timeCell(entered.at)} UTC`)}` : ''}. ${sentence(status.title)}.`}
+            aside={keepLast("Times from the desk's records, in UTC")}
           />
           <div className="mt-8 min-w-0">
             <SliceTimelineView timeline={timeline} chainId={protocol.chainId} names={names} explorer={protocol.explorer} live={live} />
@@ -442,7 +462,7 @@ function SliceDetailView({
         <section aria-labelledby="terms-head" className="min-w-0">
           <SheetHeader
             sheet={2}
-            phoneSheet={3}
+            phoneSheet={open ? 3 : undefined}
             label="Terms"
             title={
               corridor === null
@@ -471,7 +491,7 @@ function SliceDetailView({
                     <p className="mt-4 max-w-prose text-caption text-fg-2">{floorText(d.floor)}.</p>
                   </>
                 ) : (
-                  <Empty label="No corridor yet">The attestor records face value, provider billing and the seller's best alternative first.</Empty>
+                  <Empty label="No corridor yet">{keepLast("The attestor records face value, provider billing and the seller's best alternative first.")}</Empty>
                 )}
               </div>
             </section>
@@ -480,7 +500,7 @@ function SliceDetailView({
                 <h3 id="consent-head" className="type-display text-h3 text-fg">
                   Consent
                 </h3>
-                {mode.kind === 'simulated' ? (
+                {isSimulatedAuthority(mode) ? (
                   <span className="text-ui font-medium">
                     <StatusDot tone="ink" hollow label="Simulated" title="a demo key on the local devnet stands in for the provider's consent desk" />
                   </span>
@@ -516,22 +536,24 @@ function SliceDetailView({
           </div>
         </section>
 
-        <section aria-labelledby="actions-head" className="min-w-0 max-md:order-first">
+        <section aria-labelledby="actions-head" className={cx('min-w-0', open && 'max-md:order-first')}>
           <SheetHeader
             sheet={3}
-            phoneSheet={1}
+            phoneSheet={open ? 1 : undefined}
             label="Next step"
             title="Actions"
             id="actions-head"
             dek={
-              s.state === SliceState.Printed
-                ? 'Settled and printed: nothing is left to do.'
-                : 'What each role can do in this state; each step says why the connected account cannot take it.'
+              actions.length > 0
+                ? 'What each role can do in this state; each step says why the connected account cannot take it.'
+                : open
+                  ? 'The slice is closed; the desk holds a payment for this account to claim.'
+                  : finalText(s.state)
             }
             aside={<ProvenanceLine chainId={protocol.chainId} block={d.head.number} at={d.now} n={[d.transitions.length, noun(d.transitions.length, 'transition')]} />}
           />
           <div className="mt-8 flex min-w-0 flex-col gap-6">
-            {!account ? <ConnectPrompt chainId={protocol.chainId} purpose="take this slice's next step" accounts={DESK_DEMO_ACCOUNTS} /> : null}
+            {!account && open ? <ConnectPrompt chainId={protocol.chainId} purpose="take this slice's next step" accounts={DESK_DEMO_ACCOUNTS} /> : null}
             <SliceActions protocol={protocol} detail={d} symbol={symbol} account={account} />
           </div>
         </section>

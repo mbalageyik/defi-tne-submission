@@ -39,6 +39,11 @@ export interface TimeRailProps {
   /** The now plate's text; default "Now · " + timeText(now). */
   readonly nowText?: string | undefined;
   /**
+   * A shorter plate text for a crowded compact rail (the time alone); default timeText(now). The compact
+   * rail uses it only where the full text fits nowhere within its 56 px.
+   */
+  readonly nowShort?: string | undefined;
+  /**
    * The Demo snapshot or a stale head (docs/DESIGN.md §2.2.1): nothing is live, so "now" is drawn in
    * ink (the recorded time), not in the live colour. Default false.
    */
@@ -148,9 +153,46 @@ export function railGeometry(stations: readonly RailStation[], now: number, widt
   };
 }
 
-export type PlateSpot = { readonly row: 'above' | 'below' | 'top'; readonly x: number };
+export type PlateSpot = { readonly row: 'above' | 'below' | 'top' | 'line'; readonly x: number; readonly short?: boolean | undefined };
 
 const overlaps = (a: Interval, list: readonly Interval[], gap: number): boolean => list.some((b) => a.x0 < b.x1 + gap && a.x1 > b.x0 - gap);
+
+/**
+ * The compact rail keeps its 56 px (the series header's budget, docs/DESIGN.md §3.3): the now plate goes
+ * beside the now line in the label row, then the time row, then on the line itself beside the now dot
+ * (a solid plate over the line, clear of every station ring and break), first with the full text and
+ * then with the short one; only when none of these is free does it take a row of its own above.
+ */
+export function placeCompactNowPlate(
+  nowX: number,
+  widths: { readonly full: number; readonly short: number },
+  above: readonly Interval[],
+  below: readonly Interval[],
+  line: readonly Interval[],
+  width: number,
+  gap = 6,
+): PlateSpot {
+  const inside = (i: Interval): boolean => i.x0 >= 0 && i.x1 <= width;
+  const onLine = (w: number): number | null => {
+    for (const c of [
+      { x0: nowX + 8, x1: nowX + 8 + w },
+      { x0: nowX - 8 - w, x1: nowX - 8 },
+    ]) {
+      if (inside(c) && !overlaps(c, line, 2)) return c.x0;
+    }
+    return null;
+  };
+  for (const [w, short] of [
+    [widths.full, false],
+    [widths.short, true],
+  ] as const) {
+    const spot = placeNowPlate(nowX, w, above, below, width, gap);
+    if (spot.row !== 'top') return { ...spot, short };
+    const x = onLine(w);
+    if (x !== null) return { row: 'line', x, short };
+  }
+  return { ...placeNowPlate(nowX, widths.full, above, below, width, gap), short: false };
+}
 
 /**
  * Where the now plate goes: beside the now line in the label row (right, then left), else in the time
@@ -193,10 +235,11 @@ function whenText(s: RailStation, timeText: (t: number) => string): string {
   return s.until !== undefined ? `${timeText(s.at)}–${timeText(s.until)}` : timeText(s.at);
 }
 
-export function TimeRail({ stations, now, timeText, variant = 'full', label, nowText, recorded = false, className }: TimeRailProps) {
+export function TimeRail({ stations, now, timeText, variant = 'full', label, nowText, nowShort, recorded = false, className }: TimeRailProps) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const fonts = useFontsReady();
   const plateText = nowText ?? `Now · ${timeText(now)}`;
+  const shortText = nowShort ?? timeText(now);
   const current = currentStation(stations, now);
   const sorted = stations;
 
@@ -210,10 +253,15 @@ export function TimeRail({ stations, now, timeText, variant = 'full', label, now
     const above = sorted.map((s, i) => ({ x0: geo.xs[i]! - 7, x1: geo.xs[i]! - 7 + textWidth(s.label, LABEL_STYLE) }));
     const below = sorted.map((s, i) => ({ x0: geo.xs[i]! - 7, x1: geo.xs[i]! - 7 + textWidth(whenText(s, timeText), TICK_STYLE) }));
     const plateW = textWidth(plateText, PLATE_STYLE) + 8;
-    const spot = placeNowPlate(geo.nowX, plateW, above, below, width);
+    // the compact rail stays 56 px: the plate may sit on the line, clear of the rings and breaks, or shorten
+    const rings = [...geo.xs.map((x) => ({ x0: x - 9, x1: x + 9 })), ...geo.breaks.map((b) => ({ x0: b.x - 9, x1: b.x + 9 }))];
+    const spot =
+      variant === 'compact'
+        ? placeCompactNowPlate(geo.nowX, { full: plateW, short: textWidth(shortText, PLATE_STYLE) + 8 }, above, below, rings, width)
+        : placeNowPlate(geo.nowX, plateW, above, below, width);
     return { geo, plateW, spot, above };
     // fonts: re-measure once the web fonts are in
-  }, [variant, width, sorted, now, timeText, plateText, fonts]);
+  }, [variant, width, sorted, now, timeText, plateText, shortText, fonts]);
 
   const vertical = variant === 'vertical' || (width > 0 && drawn === null);
   const srItem = (s: RailStation, i: number): string =>
@@ -290,7 +338,16 @@ export function TimeRail({ stations, now, timeText, variant = 'full', label, now
                 </g>
               );
             })}
-            <NowMark x={drawn.geo.nowX} lineY={L} top={L - (v === 'full' ? 34 : 28)} labels={drawn.above} spot={drawn.spot} text={plateText} rowY={{ above: L - (v === 'full' ? 22 : 16), below: L + (v === 'full' ? 28 : 22), top: 14 }} recorded={recorded} />
+            <NowMark
+              x={drawn.geo.nowX}
+              lineY={L}
+              top={L - (v === 'full' ? 34 : 28)}
+              labels={drawn.above}
+              spot={drawn.spot}
+              text={drawn.spot.short ? shortText : plateText}
+              rowY={{ above: L - (v === 'full' ? 22 : 16), below: L + (v === 'full' ? 28 : 22), top: 14, line: L + 4 }}
+              recorded={recorded}
+            />
           </svg>
         ) : null}
       </div>
@@ -353,17 +410,20 @@ function NowMark({
   labels: readonly Interval[];
   spot: PlateSpot;
   text: string;
-  rowY: { above: number; below: number; top: number };
+  rowY: { above: number; below: number; top: number; line: number };
   recorded: boolean;
 }) {
   // the now line stops short of a phase label it would cross
   const crosses = labels.some((l) => x > l.x0 - 3 && x < l.x1 + 3);
   const y0 = crosses ? lineY - 12 : spot.row === 'top' ? rowY.top + 6 : top;
-  const baseline = spot.row === 'above' ? rowY.above : spot.row === 'below' ? rowY.below : rowY.top;
+  const baseline = spot.row === 'above' ? rowY.above : spot.row === 'below' ? rowY.below : spot.row === 'line' ? rowY.line : rowY.top;
+  const textW = textWidth(text, PLATE_STYLE);
   return (
     <g>
       <line x1={x} x2={x} y1={y0} y2={lineY + 10} stroke={recorded ? 'var(--a-fg)' : 'var(--a-live-mark)'} strokeWidth={1.5} />
       <circle cx={x} cy={lineY} r={4.5} fill={recorded ? 'var(--a-fg)' : 'var(--a-live-mark)'} />
+      {/* on the line the text sits on a solid plate (DESIGN §6.4: never text on a line without a backing) */}
+      {spot.row === 'line' ? <rect x={spot.x} y={lineY - 9} width={textW + 8} height={18} rx={2} fill="var(--a-ground)" /> : null}
       <text x={spot.x + 4} y={baseline} className="font-sans" fontSize={12} fontWeight={600} fill={recorded ? 'var(--a-fg)' : 'var(--a-live)'}>
         {text}
       </text>

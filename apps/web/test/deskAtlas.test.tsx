@@ -10,13 +10,17 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { SaleMode, SliceState } from '@tne/sdk';
-import { CapFigure } from '../src/components/assurance/Fund.js';
+import { CapFigure, exitRailProps } from '../src/components/assurance/Fund.js';
 import { SheetHeader } from '../src/components/atlas/SheetHeader.js';
+import { TimeRail } from '../src/components/atlas/TimeRail.js';
 import { NBSP } from '../src/components/atlas/tokens.js';
+import { keepLast, unbroken } from '../src/components/desk/glue.js';
+import { TokenHead, Words } from '../src/components/desk/Words.js';
 import { corridorGeometry } from '../src/components/desk/Corridor.js';
 import { Kv } from '../src/components/desk/Kv.js';
 import { ProvenanceLine, provenanceParts } from '../src/components/desk/ProvenanceLine.js';
-import { sliceStatus } from '../src/components/desk/status.js';
+import { finalText, sliceStatus } from '../src/components/desk/status.js';
+import { SNAPSHOT_CHAIN_ID } from '../src/lib/snapshotReplay.js';
 import { exitStations, exitStatus, type ExitRules } from '../src/lib/assurance.js';
 import { chainsWithDesk, corridorView, deskRoute, parseSliceId, stageCounts } from '../src/lib/desk.js';
 import { DeskRoute } from '../src/components/desk/Route.js';
@@ -96,6 +100,40 @@ describe('slice states as a dot and a word', () => {
     assert.match(sliceStatus(SliceState.ConsentRequested).title, /consent authority/);
     assert.equal(sliceStatus(99).label, 'State 99');
   });
+
+  it('reads each meaning as a clause of its own: no colon to stack behind "Refused 6 Dec 03:02 UTC."', () => {
+    for (let s = 1; s <= 17; s++) assert.ok(!sliceStatus(s).title.includes(':'), `${s}: ${sliceStatus(s).title}`);
+    assert.equal(sliceStatus(SliceState.Refused).title, 'the consent authority refused; the buyer was refunded in full');
+  });
+
+  it('closes a slice in a final state with what happened, then that nothing is left to do', () => {
+    for (const s of [SliceState.Printed, SliceState.Rejected, SliceState.Withdrawn, SliceState.Expired, SliceState.Refused, SliceState.Refunded]) {
+      assert.match(finalText(s), /[Nn]othing is left to do\.$/, String(s));
+    }
+    assert.equal(finalText(SliceState.Refused), 'The consent authority refused and the buyer was refunded in full. Nothing is left to do.');
+    assert.equal(finalText(99), 'Nothing is left to do in this state.');
+  });
+});
+
+describe('glued text', () => {
+  it('keeps the last two words of a sentence together, and a short phrase whole', () => {
+    assert.equal(keepLast('its history stays on chain.'), `its history stays on${NBSP}chain.`);
+    assert.equal(keepLast('Times from the desk\'s records, in UTC'), `Times from the desk's records, in${NBSP}UTC`);
+    assert.equal(keepLast('alone'), 'alone');
+    assert.equal(unbroken('90 d'), `90${NBSP}d`);
+    assert.equal(unbroken('4 Feb 2027 03:02 UTC'), `4${NBSP}Feb${NBSP}2027${NBSP}03:02${NBSP}UTC`);
+  });
+
+  it("heads a column with its token in the token's casing, the separator glued to the label", () => {
+    assert.equal(renderToStaticMarkup(<TokenHead label="Face" symbol="tUSDC" />), `Face${NBSP}· <span class="normal-case">tUSDC</span>`);
+  });
+
+  it('breaks a name only between its words, never at the hyphen inside one', () => {
+    const out = renderToStaticMarkup(<Words text="Ostrava GPU Co-op" />);
+    assert.equal(out, '<span class="whitespace-nowrap">Ostrava</span> <span class="whitespace-nowrap">GPU</span> <span class="whitespace-nowrap">Co-op</span>');
+    assert.equal(text(out), 'Ostrava GPU Co-op');
+    assert.equal(renderToStaticMarkup(<Words text="Kestrel" />), '<span class="whitespace-nowrap">Kestrel</span>');
+  });
 });
 
 describe('fund exit stations', () => {
@@ -132,6 +170,20 @@ describe('fund exit stations', () => {
 
   it('has no stations on a fund without two-step exits', () => {
     assert.equal(exitStations(null, exitStatus({ exitRules: null }, lp(null), T), T), null);
+  });
+
+  it('draws the rail at the recorded time in ink on the Demo snapshot, and the now in the live colour only on a live chain', () => {
+    const status = exitStatus({ exitRules: RULES }, lp(null), T);
+    const recorded = exitRailProps({ exitRules: RULES }, status, T, SNAPSHOT_CHAIN_ID)!;
+    assert.equal(recorded.recorded, true);
+    assert.match(recorded.nowText ?? '', /^Recorded · /);
+    const still = renderToStaticMarkup(<TimeRail variant="vertical" {...recorded} />);
+    assert.doesNotMatch(still, /live/, 'no live mark, live text or live wash anywhere on the snapshot rail');
+    const live = exitRailProps({ exitRules: RULES }, status, T, 31337)!;
+    assert.equal(live.recorded, false);
+    assert.match(live.nowText ?? '', /^Now · /);
+    assert.match(renderToStaticMarkup(<TimeRail variant="vertical" {...live} />), /live/);
+    assert.equal(exitRailProps({ exitRules: null }, exitStatus({ exitRules: null }, lp(null), T), T, 31337), null);
   });
 });
 

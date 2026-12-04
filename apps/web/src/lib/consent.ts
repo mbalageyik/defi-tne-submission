@@ -20,25 +20,39 @@ import { demoAccountOf } from './demoAccounts.js';
 import { isSnapshotChain } from './snapshotReplay.js';
 
 export type AuthorityMode =
-  /** The connected wallet is the instrument's consent authority. */
-  | { readonly kind: 'wallet' }
+  /**
+   * The connected wallet is the instrument's consent authority. `simulated` (with the demo account's
+   * name) when that wallet is the seed's demo authority on the local devnet or its recording: the
+   * wallet signs, and the key is still a stand-in for the provider's consent desk.
+   */
+  | { readonly kind: 'wallet'; readonly simulated?: true; readonly name?: string }
   /** Local devnet: the seed's consent authority, signed by the local node (simulated). */
   | { readonly kind: 'simulated'; readonly name: string; readonly index: number }
   /** Someone else holds the key: they sign, anyone relays. */
   | { readonly kind: 'external'; readonly reason: string };
 
+/** The seed's demo consent authority on the local devnet or the Demo snapshot (which records one). */
+function demoAuthority(chainId: number, authority: Address) {
+  const demo = demoAccountOf(authority);
+  return (isLocalChain(chainId) || isSnapshotChain(chainId)) && demo?.role === 'consentAuthority' ? demo : undefined;
+}
+
 /**
  * Who can sign for `authority` in this session. On the Demo snapshot, a recording of a local devnet, the
  * seed's authority reads as simulated too, so the recording labels it as the devnet does (nothing is
- * signed there: every action is read-only).
+ * signed there: every action is read-only). Acting as that demo authority signs with the wallet, and
+ * the authority stays labelled simulated.
  */
 export function authorityMode(chainId: number, authority: Address | null, account: Address | undefined): AuthorityMode {
   if (authority === null) return { kind: 'external', reason: 'No consent authority is set for this instrument' };
-  if (account && account.toLowerCase() === authority.toLowerCase()) return { kind: 'wallet' };
-  const demo = demoAccountOf(authority);
-  if ((isLocalChain(chainId) || isSnapshotChain(chainId)) && demo?.role === 'consentAuthority') return { kind: 'simulated', name: demo.name, index: demo.index };
+  const demo = demoAuthority(chainId, authority);
+  if (account && account.toLowerCase() === authority.toLowerCase()) return demo ? { kind: 'wallet', simulated: true, name: demo.name } : { kind: 'wallet' };
+  if (demo) return { kind: 'simulated', name: demo.name, index: demo.index };
   return { kind: 'external', reason: `Only the consent authority ${authority} signs; anyone can relay its signature` };
 }
+
+/** True wherever the authority is the seed's demo key: signed by the local node, or by the wallet acting as it. */
+export const isSimulatedAuthority = (mode: AuthorityMode): boolean => mode.kind === 'simulated' || (mode.kind === 'wallet' && mode.simulated === true);
 
 /** Signs EIP-712 typed data (the connected wallet, or the local node for a simulated authority). */
 export type TypedDataSigner = (typedData: TypedDataDefinition) => Promise<Hex>;

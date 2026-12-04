@@ -25,8 +25,10 @@ import {
   previewDepositShares,
   previewRedeemAssets,
   previewWithdrawShares,
+  spanText,
 } from '../src/lib/assurance.js';
 import { parseKeeperStatus, parseKeeperTime } from '../src/lib/devtools.js';
+import { timeText } from '../src/lib/format.js';
 import { resetLogCache } from '../src/lib/logs.js';
 import { addChainParams, addChainToWallet, CONTRACT_ROLES, contractRows, feedRows, injectedWallet, L1_FACTS, loadNetworkLive, MODE_TEXT, PRECOMPILES } from '../src/lib/networkInfo.js';
 import type { TxPlan } from '../src/lib/tx.js';
@@ -119,13 +121,23 @@ describe('fund exits (two steps)', () => {
     assert.deepEqual([more.covered, more.uncovered], [SHARES, SHARES * 2n]);
   });
 
+  it('writes the spans of the exit rules in one form, the number and its unit kept together', () => {
+    assert.deepEqual(
+      [86_400n, 172_800n, 3_600n, 21_600n, 90n, 120n].map(spanText),
+      ['1\u00a0day', '2\u00a0days', '1\u00a0hour', '6\u00a0hours', '90\u00a0seconds', '2\u00a0minutes'],
+    );
+  });
+
   it('says each phase with its times and the next step', () => {
     const view = { exitRules: RULES };
-    assert.match(exitText(exitStatus(view, lp(null), T), RULES, T), /^No exit requested\. Request one: after a cooldown of 1 d, a window of 2 d opens in which you can withdraw\.$/);
+    // one form for the rules' spans of time, the number and its unit kept together (U+00A0)
+    assert.equal(exitText(exitStatus(view, lp(null), T), RULES, T), 'No exit requested. Request one: a cooldown of 1\u00a0day, then a window of 2\u00a0days in which you can withdraw.');
     const cooling = exitText(exitStatus(view, lp(requested), T), RULES, T);
-    assert.match(cooling, /^Exit requested: your window opens .+ \(in 1 d\) and closes .+ \(in 3 d\)\. Until then your shares keep bearing cover/);
-    assert.match(exitText(exitStatus(view, lp(requested), requested.opensAt + 3_600n), RULES, requested.opensAt + 3_600n), /^Your exit window is open until .+ \(in 1 d 23 h\): withdraw or redeem/);
-    assert.match(exitText(exitStatus(view, lp(requested), requested.closesAt + 60n), RULES, requested.closesAt + 60n), /^Your exit window closed .+ \(1 min ago\)\. Request a new exit to withdraw/);
+    // dates and countdowns never break inside: the spaces in them are no-break spaces ([^ ]+), the ones around them plain
+    assert.match(cooling, /^Exit requested: your window opens [^ ]+ \(in\u00a01\u00a0d\) and closes [^ ]+ \(in\u00a03\u00a0d\)\. Until then your shares keep bearing cover/);
+    assert.ok(cooling.includes(timeText(requested.opensAt).replace(/ /g, '\u00a0')), cooling);
+    assert.match(exitText(exitStatus(view, lp(requested), requested.opensAt + 3_600n), RULES, requested.opensAt + 3_600n), /^Your exit window is open until [^ ]+ \(in\u00a01\u00a0d\u00a023\u00a0h\): withdraw or redeem/);
+    assert.match(exitText(exitStatus(view, lp(requested), requested.closesAt + 60n), RULES, requested.closesAt + 60n), /^Your exit window closed [^ ]+ \(1\u00a0min\u00a0ago\)\. Request a new exit to withdraw/);
     const spent = exitStatus(view, lp({ ...requested, shares: 0n }), requested.opensAt);
     assert.match(exitText(spent, RULES, requested.opensAt), /the shares it covered have left\. Request a new exit/);
   });
@@ -168,7 +180,7 @@ describe('loadVault', () => {
   const TS = 1_000_000_000_000_000n;
   const claim = claimIdOf(1n, ADDR.brightwater);
   const levy = (block: bigint, source: Hex, amount: bigint) => eventLog(VAULT, 'LevyReceived', block, { source, amount });
-  const script = (exits: Readonly<Record<string, unknown>> = {}) =>
+  const script = (exits: Readonly<Record<string, unknown>> = { exitCooldown: 86_400n, exitWindow: 172_800n }) =>
     scriptedClient({
       head: { number: 50n, timestamp: 1_796_516_515n },
       reads: {
@@ -254,12 +266,14 @@ describe('loadVault', () => {
     assert.equal(none.account?.exit, null, 'no request');
   });
 
-  it('reads a fund without two-step exits (an older deployment) as one that lets shares out at any time', async () => {
-    const { client } = script();
-    const v = await loadVault(client, P, ADDR.atlas);
-    assert.equal(v.exitRules, null);
-    assert.equal(v.account?.exit, null);
-    assert.equal(exitStatus(v, v.account!, v.now).phase, 'free');
+  it('fails the read when the exit rules or an exit request cannot be read, never showing a fund that lets shares out at any time', async () => {
+    // every deployed fund has two-step exits: a failed read (an RPC error, a read the Demo snapshot lacks) is an error with Retry
+    await assert.rejects(loadVault(script({}).client, P, undefined), /exitCooldown is not scripted/);
+    await assert.rejects(loadVault(script({ exitWindow: 172_800n }).client, P, undefined), /exitCooldown is not scripted/);
+    // nor does a failed read of the account's request say "no exit requested"
+    await assert.rejects(loadVault(script({ exitCooldown: 86_400n, exitWindow: 172_800n, exitSharesOf: 0n }).client, P, ADDR.atlas), /exitWindowOf is not scripted/);
+    const v = await loadVault(script().client, P, undefined);
+    assert.deepEqual(v.exitRules, { cooldown: 86_400n, window: 172_800n });
   });
 });
 

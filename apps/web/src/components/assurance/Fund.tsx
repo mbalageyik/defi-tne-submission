@@ -19,13 +19,14 @@ import {
   planVaultWithdraw,
   previewDepositShares,
   previewWithdrawShares,
+  spanText,
   type CoverEntry,
   type ExitStatus,
   type LevySource,
   type VaultView,
 } from '../../lib/assurance.js';
 import { useChainNow } from '../../lib/clock.js';
-import { allowanceText, countText, durationText, moneyText, noun, timeCell, timeText } from '../../lib/format.js';
+import { allowanceText, countText, moneyText, noun, timeCell, timeText } from '../../lib/format.js';
 import { parseDecimalInput } from '../../lib/input.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { isSnapshotChain } from '../../lib/snapshot.js';
@@ -33,7 +34,7 @@ import { cx, LABEL, PANEL } from '../atlas/classes.js';
 import { ExternalMark } from '../atlas/icons.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot } from '../atlas/StatusDot.js';
-import { TimeRail } from '../atlas/TimeRail.js';
+import { TimeRail, type TimeRailProps } from '../atlas/TimeRail.js';
 import { useMinWidth } from '../atlas/useMediaQuery.js';
 import { AmountInput } from '../AmountInput.js';
 import { CopyButton } from '../CopyButton.js';
@@ -41,9 +42,11 @@ import { DataTable, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
 import { TxButton } from '../TxButton.js';
 import { Missing } from '../Value.js';
+import { keepLast } from '../desk/glue.js';
 import { Kv } from '../desk/Kv.js';
 import { ProvenanceLine } from '../desk/ProvenanceLine.js';
-import { INK_LINK, Who } from '../desk/SliceTable.js';
+import { INK_LINK, TAP_LINK, Who } from '../desk/SliceTable.js';
+import { TokenHead } from '../desk/Words.js';
 
 /** Shares in whole units with 2 decimals: "50,000.00 tneDAF". */
 export const sharesText = (shares: bigint, decimals: number, symbol: string): string => `${formatDecimal(shares, { decimals, dp: 2 })} ${symbol}`;
@@ -69,28 +72,29 @@ export function exitSummary(status: ExitStatus): string {
   }
 }
 
-/** "2 days", or as an adjective "2-day"; hours when not whole days. */
-const timeSpan = (seconds: bigint, adjective = false): string => {
-  const [n, unit] = seconds % 86_400n === 0n ? [seconds / 86_400n, 'day'] : seconds % 3_600n === 0n ? [seconds / 3_600n, 'hour'] : [seconds, 'second'];
-  return adjective ? `${n}-${unit}` : `${n} ${unit}${n === 1n ? '' : 's'}`;
-};
-
-/** The exit as a route through chain time: requested, window opens, window closes; now marked. Stacked on phones. */
-function ExitRail({ view, status, now, chainId }: { readonly view: VaultView; readonly status: ExitStatus; readonly now: bigint; readonly chainId: number }) {
-  const wide = useMinWidth('md', true);
+/**
+ * The exit rail's props: requested, window opens, window closes, on chain time, now marked. On the Demo
+ * snapshot nothing is live (DESIGN §2.2.1): the rail is `recorded` (its marker in ink) and says so.
+ */
+export function exitRailProps(view: Pick<VaultView, 'exitRules'>, status: ExitStatus, now: bigint, chainId: number): Omit<TimeRailProps, 'variant'> | null {
   const stations = exitStations(view.exitRules, status, now);
   if (!stations) return null;
   const recorded = isSnapshotChain(chainId);
-  return (
-    <TimeRail
-      variant={wide ? 'compact' : 'vertical'}
-      label={status.phase === 'none' ? 'An exit requested now' : 'Your exit'}
-      now={Number(now)}
-      timeText={(t) => timeCell(BigInt(Math.round(t)))}
-      nowText={`${recorded ? 'Recorded' : 'Now'} · ${timeCell(now)}`}
-      stations={stations.map((s) => ({ key: s.key, label: s.label, at: Number(s.at), caution: s.caution }))}
-    />
-  );
+  return {
+    label: status.phase === 'none' ? 'An exit requested now' : 'Your exit',
+    now: Number(now),
+    timeText: (t) => timeCell(BigInt(Math.round(t))),
+    nowText: `${recorded ? 'Recorded' : 'Now'} · ${timeCell(now)}`,
+    recorded,
+    stations: stations.map((s) => ({ key: s.key, label: s.label, at: Number(s.at), caution: s.caution })),
+  };
+}
+
+/** The exit as a route through chain time, stacked on phones. */
+function ExitRail({ view, status, now, chainId }: { readonly view: Pick<VaultView, 'exitRules'>; readonly status: ExitStatus; readonly now: bigint; readonly chainId: number }) {
+  const wide = useMinWidth('md', true);
+  const props = exitRailProps(view, status, now, chainId);
+  return props ? <TimeRail variant={wide ? 'compact' : 'vertical'} {...props} /> : null;
 }
 
 /**
@@ -110,13 +114,13 @@ export function ExitPreview({ view, chainId }: { readonly view: VaultView; reado
           How an exit runs
         </h3>
         <span className="text-caption text-fg-3">
-          cooldown {durationText(rules.cooldown)} · window {durationText(rules.window)}
+          cooldown {spanText(rules.cooldown)} · window {spanText(rules.window)}
         </span>
       </div>
       <ExitRail view={view} status={status} now={now} chainId={chainId} />
       <p className="max-w-prose text-caption text-fg-2">
-        A depositor requests an exit, waits out the {timeSpan(rules.cooldown, true)} cooldown, then withdraws inside a {timeSpan(rules.window, true)} window. The
-        rail shows a request made now; a window that passes unused needs a new request.
+        A depositor requests an exit, waits out a cooldown of {spanText(rules.cooldown)}, then withdraws inside a window of {spanText(rules.window)}. The rail
+        shows a request made now; a window that passes unused needs a new{'\u00a0'}request.
       </p>
     </section>
   );
@@ -192,7 +196,15 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
               onMax={a && a.balance > 0n ? () => setDepositText(plain(a.balance)) : undefined}
               hint={mintPreview !== null ? `mints about ${sharesText(mintPreview, view.decimals, view.symbol)}` : 'mints shares at the current share price'}
             />
-            <TxButton protocol={protocol} label={depPlan.plan && depPlan.plan.steps.length > 1 ? 'Approve and deposit' : 'Deposit'} plan={depPlan.plan} reason={dep.error ?? depPlan.reason} />
+            <TxButton
+              protocol={protocol}
+              label={depPlan.plan && depPlan.plan.steps.length > 1 ? 'Approve and deposit' : 'Deposit'}
+              plan={depPlan.plan}
+              reason={dep.error ?? depPlan.reason}
+              onDone={(ok) => {
+                if (ok) setDepositText('');
+              }}
+            />
             {pending ? <p className="text-caption text-fg-2">Shares you deposit now are not covered by your pending exit: they need a request of their own.</p> : null}
           </div>
         </div>
@@ -201,7 +213,7 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
             <Empty label="Nothing deposited yet">
               A deposit mints shares at the current share price. They bear the cover the fund pays and leave in two steps
               {view.exitRules
-                ? `: request an exit, then withdraw in a ${timeSpan(view.exitRules.window, true)} window that opens ${timeSpan(view.exitRules.cooldown)} later.`
+                ? keepLast(`: request an exit, then withdraw in a window of ${spanText(view.exitRules.window)} that opens ${spanText(view.exitRules.cooldown)} later.`)
                 : '.'}
             </Empty>
           ) : (
@@ -212,7 +224,7 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
                 </h3>
                 {view.exitRules ? (
                   <span className="text-caption text-fg-3">
-                    cooldown {durationText(view.exitRules.cooldown)} · window {durationText(view.exitRules.window)}
+                    cooldown {spanText(view.exitRules.cooldown)} · window {spanText(view.exitRules.window)}
                   </span>
                 ) : null}
               </div>
@@ -244,7 +256,16 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
                   hint={burnPreview !== null ? `burns about ${sharesText(burnPreview, view.decimals, view.symbol)}` : twoStep ? 'inside your exit window, up to the shares it covers' : 'burns shares at the current share price'}
                 />
                 <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-3">
-                  <TxButton protocol={protocol} variant="secondary" label="Withdraw" plan={wdPlan.plan} reason={wd.error ?? wdPlan.reason} />
+                  <TxButton
+                    protocol={protocol}
+                    variant="secondary"
+                    label="Withdraw"
+                    plan={wdPlan.plan}
+                    reason={wd.error ?? wdPlan.reason}
+                    onDone={(ok) => {
+                      if (ok) setWithdrawText('');
+                    }}
+                  />
                   {redeemable ? (
                     <TxButton
                       protocol={protocol}
@@ -265,7 +286,9 @@ export function YourShare({ protocol, view, symbol }: { readonly protocol: Deplo
         Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it. Withdrawals are limited to assets the
         fund holds idle
         {view.exitRules
-          ? `, and take two steps: request an exit, then withdraw in a ${timeSpan(view.exitRules.window, true)} window that opens ${timeSpan(view.exitRules.cooldown)} later. Shares keep bearing cover in the meantime, so nobody can leave between a delivery report and the settlement that draws on the fund.`
+          ? keepLast(
+              `, and take two steps: request an exit, then withdraw in a window of ${spanText(view.exitRules.window)} that opens ${spanText(view.exitRules.cooldown)} later. Shares keep bearing cover in the meantime, so nobody can leave between a delivery report and the settlement that draws on the fund.`,
+            )
           : '.'}
       </p>
     </div>
@@ -319,7 +342,7 @@ export function LevyTable({ protocol, view, symbol }: { readonly protocol: Deplo
   const columns: Column<LevySource>[] = [
     { key: 'source', header: 'Source', primary: true, render: (l) => <span title={l.tag}>{l.label}</span> },
     { key: 'count', header: 'Levies', align: 'right', render: (l) => countText(l.count) },
-    { key: 'amount', header: `Amount · ${symbol}`, label: 'Amount', align: 'right', render: (l) => moneyText(l.amount) },
+    { key: 'amount', header: <TokenHead label="Amount" symbol={symbol} />, label: 'Amount', align: 'right', render: (l) => moneyText(l.amount) },
   ];
   return (
     <DataTable
@@ -328,15 +351,49 @@ export function LevyTable({ protocol, view, symbol }: { readonly protocol: Deplo
       columns={columns}
       rows={view.levies}
       rowKey={(l) => l.tag}
-      empty={<Empty label="No levies yet">A share of every trade fee goes to the fund as a levy.</Empty>}
+      empty={<Empty label="No levies yet">{keepLast('A share of every trade fee goes to the fund as a levy.')}</Empty>}
       caption={<ProvenanceLine chainId={protocol.chainId} block={view.head.number} at={view.head.timestamp} n={[view.levyCount, noun(view.levyCount, 'levy', 'levies')]} />}
     />
   );
 }
 
+/** The transaction that paid a claim: a middle ellipsis with the whole hash as its title, and the explorer link or a copy button (DESIGN §6.6). */
+function PaidIn({ protocol, cover }: { readonly protocol: DeployedProtocol; readonly cover: CoverEntry }) {
+  const href = explorerUrl(protocol.chainId, 'tx', cover.transactionHash, protocol.explorer);
+  const short = `${cover.transactionHash.slice(0, 6)}…${cover.transactionHash.slice(-4)}`;
+  return href ? (
+    <a className={cx(INK_LINK, TAP_LINK, 'type-key whitespace-nowrap font-normal')} href={href} target="_blank" rel="noreferrer" title={cover.transactionHash}>
+      {short}
+      <ExternalMark className="ml-0.5 align-[-0.125em]" />
+    </a>
+  ) : (
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 font-normal">
+      <span className="type-key whitespace-nowrap text-fg-2" title={`${cover.transactionHash} (no block explorer on this network)`}>
+        {short}
+      </span>
+      <CopyButton text={cover.transactionHash} what={`transaction of the claim paid ${timeCell(cover.timestamp)}`} />
+    </span>
+  );
+}
+
+/**
+ * Every claim the fund paid, newest first. Five columns, so the log reads at 768 px without scrolling:
+ * the transaction sits under the time it was paid, the seller under the series it delivered.
+ */
 export function CoverLog({ protocol, view, symbol, names }: { readonly protocol: DeployedProtocol; readonly view: VaultView; readonly symbol: string; readonly names: ReadonlyMap<string, string> }) {
   const columns: Column<CoverEntry>[] = [
-    { key: 'time', header: 'Time (UTC)', label: 'Time', nowrap: true, primary: true, render: (c) => timeCell(c.timestamp) },
+    {
+      key: 'time',
+      header: <span className="whitespace-nowrap">Time (UTC)</span>,
+      label: 'Time',
+      primary: true,
+      render: (c) => (
+        <span className="flex min-w-0 flex-col items-start gap-1">
+          <span className="whitespace-nowrap">{timeCell(c.timestamp)}</span>
+          <PaidIn protocol={protocol} cover={c} />
+        </span>
+      ),
+    },
     {
       key: 'claim',
       header: 'Claim',
@@ -344,7 +401,7 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
       render: (c) =>
         c.seriesId !== undefined && c.seller ? (
           <span className="flex min-w-0 flex-col">
-            <Link className={INK_LINK} to={`/series/${c.seriesId}`}>
+            <Link className={cx(INK_LINK, TAP_LINK, 'self-start')} to={`/series/${c.seriesId}`}>
               {c.ticker ? <KeyText text={c.ticker} /> : `#${c.seriesId}`}
             </Link>
             <span className="text-caption text-fg-2">
@@ -352,16 +409,16 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
             </span>
           </span>
         ) : (
-          <span className="inline-flex items-center gap-2 whitespace-nowrap">
-            <span className="type-key" title={c.claimId}>
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="type-key whitespace-nowrap" title={c.claimId}>
               {`${c.claimId.slice(0, 6)}…${c.claimId.slice(-4)}`}
             </span>
             <CopyButton text={c.claimId} what="claim id" />
           </span>
         ),
     },
-    { key: 'requested', header: `Requested · ${symbol}`, label: 'Requested', align: 'right', render: (c) => moneyText(c.requested) },
-    { key: 'paid', header: `Paid · ${symbol}`, label: 'Paid', align: 'right', render: (c) => moneyText(c.paid) },
+    { key: 'requested', header: <TokenHead label="Requested" symbol={symbol} />, label: 'Requested', align: 'right', render: (c) => moneyText(c.requested) },
+    { key: 'paid', header: <TokenHead label="Paid" symbol={symbol} />, label: 'Paid', align: 'right', render: (c) => moneyText(c.paid) },
     {
       key: 'short',
       header: 'Not covered',
@@ -375,29 +432,6 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
           <Missing why="paid in full" />
         ),
     },
-    {
-      key: 'tx',
-      header: 'Transaction',
-      hidePhone: true,
-      render: (c) => {
-        // A middle ellipsis with the whole hash as its title and, in the same row, the explorer link or a copy button (DESIGN §6.6).
-        const href = explorerUrl(protocol.chainId, 'tx', c.transactionHash, protocol.explorer);
-        const short = `${c.transactionHash.slice(0, 6)}…${c.transactionHash.slice(-4)}`;
-        return href ? (
-          <a className={cx(INK_LINK, 'type-key whitespace-nowrap')} href={href} target="_blank" rel="noreferrer" title={c.transactionHash}>
-            {short}
-            <ExternalMark className="ml-0.5 align-[-0.125em]" />
-          </a>
-        ) : (
-          <span className="inline-flex items-center gap-2 whitespace-nowrap">
-            <span className="type-key" title={`${c.transactionHash} (no block explorer on this network)`}>
-              {short}
-            </span>
-            <CopyButton text={c.transactionHash} what={`transaction of the claim paid ${timeCell(c.timestamp)}`} />
-          </span>
-        );
-      },
-    },
   ];
   return (
     <DataTable
@@ -405,7 +439,7 @@ export function CoverLog({ protocol, view, symbol, names }: { readonly protocol:
       columns={columns}
       rows={view.covers}
       rowKey={(c) => `${c.transactionHash}-${c.claimId}`}
-      empty={<Empty label="No cover paid yet">Cover is paid when a seller delivers short and its collateral does not cover the imbalance.</Empty>}
+      empty={<Empty label="No cover paid yet">{keepLast('Cover is paid when a seller delivers short and its collateral does not cover the imbalance.')}</Empty>}
       caption={<ProvenanceLine chainId={protocol.chainId} block={view.head.number} at={view.head.timestamp} n={[view.covers.length, `${noun(view.covers.length, 'claim')} covered`]} />}
     />
   );

@@ -15,7 +15,7 @@ import { instrumentId, Roles, SaleMode, sliceIndexKey, SliceState } from '@tne/s
 import { roleLabel } from '../src/components/desk/Actions.js';
 import { askTone, isOpenSlice } from '../src/components/desk/SliceTable.js';
 import { bytes32Text } from '../src/lib/bytes.js';
-import { authorityMode, nodeSigner, signConsentDecision, signExecutionConfirmation, WrongSignerError, type TypedDataSigner } from '../src/lib/consent.js';
+import { authorityMode, isSimulatedAuthority, nodeSigner, signConsentDecision, signExecutionConfirmation, WrongSignerError, type TypedDataSigner } from '../src/lib/consent.js';
 import { SNAPSHOT_CHAIN_ID } from '../src/lib/snapshotReplay.js';
 import {
   authorityChanged,
@@ -513,8 +513,17 @@ describe('consent signatures', () => {
       key.signTypedData(typedData as Parameters<typeof key.signTypedData>[0]);
 
   it('says who can sign: the wallet, the local node for the seed authority (simulated), or someone else', () => {
-    assert.deepEqual(authorityMode(31337, AUTHORITY, AUTHORITY.toLowerCase() as Address), { kind: 'wallet' });
+    // acting as the seed's demo authority: the wallet signs, and the authority is still labelled simulated
+    const actingAs = authorityMode(31337, AUTHORITY, AUTHORITY.toLowerCase() as Address);
+    assert.deepEqual(actingAs, { kind: 'wallet', simulated: true, name: 'Provider consent desk (simulated)' });
+    assert.equal(isSimulatedAuthority(actingAs), true);
+    assert.equal(roleLabel('authority', actingAs), 'Consent authority · simulated');
+    // a real authority's own wallet (on Fuji, or any account that is not the seed's demo key) is not simulated
+    assert.deepEqual(authorityMode(43113, AUTHORITY, AUTHORITY), { kind: 'wallet' });
+    assert.deepEqual(authorityMode(31337, ADDR.atlas, ADDR.atlas), { kind: 'wallet' });
+    assert.equal(isSimulatedAuthority({ kind: 'wallet' }), false);
     assert.deepEqual(authorityMode(31337, AUTHORITY, BUYER), { kind: 'simulated', name: 'Provider consent desk (simulated)', index: 2 });
+    assert.equal(isSimulatedAuthority(authorityMode(31337, AUTHORITY, BUYER)), true);
     assert.deepEqual(authorityMode(31337, AUTHORITY, undefined), { kind: 'simulated', name: 'Provider consent desk (simulated)', index: 2 });
     assert.deepEqual(authorityMode(43113, AUTHORITY, BUYER), { kind: 'external', reason: `Only the consent authority ${AUTHORITY} signs; anyone can relay its signature` });
     // the Demo snapshot records a local devnet: its authority is labelled simulated there too

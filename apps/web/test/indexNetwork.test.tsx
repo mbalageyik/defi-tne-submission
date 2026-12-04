@@ -8,10 +8,20 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { WagmiProvider } from 'wagmi';
 import type { Address, Hex } from 'viem';
 import { indexKey, IndexFlag, parseDeployment, TNE_L1_CHAIN_ID, type Deployment } from '@tne/sdk';
-import { clampedCentre } from '../src/components/atlas/StepLine.js';
+import { clampedCentre, StepLine } from '../src/components/atlas/StepLine.js';
+import { KeyLink } from '../src/components/cpi/KeyLink.js';
+import { ToastProvider } from '../src/components/Toast.js';
+import { IndexKeyPage, keyLede } from '../src/pages/IndexPage.js';
+import { getSelectedChainId, setSelectedChainId } from '../src/lib/network.js';
+import { createQueryClient } from '../src/lib/queryClient.js';
+import { wagmiConfig } from '../src/lib/wagmi.js';
 import { flagDots, FLAG_LOOK } from '../src/components/cpi/Flags.js';
 import { keyStatus } from '../src/components/cpi/KeysTable.js';
 import { DeploymentMap, deploymentMapSummary } from '../src/components/network/DeploymentMap.js';
@@ -323,5 +333,80 @@ describe('the L1 read from a public network', () => {
     // The genesis facts stay, with the precompiles as a ruled list named for screen readers.
     assert.match(t, /Chain id 202612/);
     assert.ok(out.includes('aria-label="Precompiles"'));
+  });
+});
+
+/** A route rendered with the app's providers, no data seeded (the gate's notices and loading states). */
+function routed(path: string, pattern: string, element: ReactNode): string {
+  return renderToStaticMarkup(
+    <WagmiProvider config={wagmiConfig} reconnectOnMount={false}>
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter initialEntries={[path]}>
+          <ToastProvider>
+            <Routes>
+              <Route path={pattern} element={element} />
+            </Routes>
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </WagmiProvider>,
+  );
+}
+
+describe('the key page under its title', () => {
+  it('says what a key is from its label and the deployment period alone', () => {
+    assert.equal(keyLede('DGT.G2.EUW.D2', 3_600), 'G2 Workhorse · EU West · D2 ZDR: one value per 1 h period, in $/M dTok, from the primary trades of every series under this key.');
+    assert.equal(keyLede('SLICE.PTU.AZURE-OPENAI', undefined), 'Commitment slices: one value per period, per $1 of face, from the settled desk slices of its instrument.');
+    assert.equal(keyLede('NOT-A-KEY', 3_600), undefined);
+  });
+
+  it('keeps the key as the one h1, with the way back, when the network has no deployment', () => {
+    const before = getSelectedChainId();
+    setSelectedChainId(43113);
+    try {
+      const out = routed('/index/DGT.G1.USE.D2', '/index/:label', <IndexKeyPage />);
+      assert.match(out, /<nav aria-label="Breadcrumb">.*?href="\/index"/s);
+      assert.equal(out.match(/<h1[\s>]/g)?.length, 1, 'one h1');
+      assert.match(text(out), /DGT\.G1\.USE\.D2 .*Not deployed on Avalanche Fuji \(43113\)/);
+      // the notice under the title is a level-2 heading, and no sheet renders without a deployment
+      assert.match(out, /<h2[^>]*>Not deployed on Avalanche Fuji/);
+      assert.ok(!out.includes('aria-labelledby="hist-head"'));
+    } finally {
+      setSelectedChainId(before);
+    }
+  });
+
+  it('links a key by its name, 44 px tall on phones and touch screens, and whole in a table from 640 px', () => {
+    const link = (whole?: boolean) => renderToStaticMarkup(<MemoryRouter><KeyLink label="SLICE.PTU.AZURE-OPENAI" whole={whole} /></MemoryRouter>);
+    const out = link(true);
+    assert.match(out, /^<a class="[^"]*max-md:min-h-11[^"]*pointer-coarse:min-h-11[^"]*sm:min-w-max" href="\/index\/SLICE\.PTU\.AZURE-OPENAI"/);
+    assert.equal(text(out).replace(/ \. /g, '.').replace(/ /g, ''), 'SLICE.PTU.AZURE-OPENAI');
+    assert.ok(!link().includes('min-w-max'), 'outside tables the key may wrap at its dots');
+  });
+});
+
+describe('the board step line and the running period', () => {
+  const points = [
+    { t: 0, value: 2.4 },
+    { t: 3_600, value: 2.46 },
+  ];
+  const draw = (extra: Partial<Parameters<typeof StepLine>[0]>) =>
+    renderToStaticMarkup(<StepLine spark points={points} unit="/M dTok" valueText={(v) => v.toFixed(3)} timeText={(t) => String(t)} label="K" {...extra} />);
+
+  it('draws the period in progress as a live mark of its own after the line, the latest published point in ink', () => {
+    const out = draw({ running: { value: 2.455 } });
+    assert.match(out, /aria-label="K: 2 periods from 0, latest 2\.460 \/M dTok at 3600; this period so far 2\.455 \/M dTok\."/);
+    const ink = /<circle cx="([\d.]+)" cy="[\d.]+" r="2\.25" fill="var\(--a-fg\)"><\/circle>/.exec(out);
+    const live = /<circle data-running="" cx="([\d.]+)" cy="[\d.]+" r="2\.25" fill="var\(--a-live-mark\)"/.exec(out);
+    assert.ok(ink && live, out);
+    // apart from the line's last dot: two radii and a gap between their centres
+    assert.ok(Number(live[1]) - Number(ink[1]) >= 2 * 2.25 + 2, `${ink[1]} ${live[1]}`);
+    assert.ok(Number(live[1]) + 2.25 <= 96, 'inside the spark');
+  });
+
+  it('draws no live mark when nothing is running, and keeps the latest-point mark for callers that say it is live', () => {
+    const still = draw({});
+    assert.ok(!still.includes('data-running') && !still.includes('live-mark'));
+    assert.match(draw({ live: true }), /fill="var\(--a-live-mark\)"/);
   });
 });

@@ -10,12 +10,13 @@ import { useId } from 'react';
 import { capacityExchangeAbi, Side, Source } from '@tne/sdk';
 import type { Address } from 'viem';
 import { asksForDisplay, type Book, type BookOrder } from '../../lib/book.js';
-import { countText, priceText } from '../../lib/format.js';
+import { countText, lotsText, priceText } from '../../lib/format.js';
 import { nameOf } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { DepthBar, SidePrice } from '../atlas/BookParts.js';
 import { buttonClass, cx, NIGHT_PANEL } from '../atlas/classes.js';
 import { TxButton } from '../TxButton.js';
+import { captionText } from './caption.js';
 import { Account } from '../Value.js';
 
 export interface OrderBookProps {
@@ -184,9 +185,7 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
         {table('ask', asksForDisplay(book))}
         <div aria-label="Spread" role="group" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-y border-edge py-2 text-caption">
           <span className="font-mono text-fg">{spreadText(book)}</span>
-          <span className="text-fg-3">
-            {countText(book.askLots)} lots offered · {countText(book.bidLots)} lots bid · $/M dTok
-          </span>
+          <span className="text-fg-3">{captionText(`${lotsText(book.askLots)} offered · ${lotsText(book.bidLots)} bid · $/M dTok`)}</span>
         </div>
         {table('bid', book.bids)}
       </div>

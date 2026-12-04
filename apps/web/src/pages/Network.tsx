@@ -5,21 +5,21 @@
  * there; Sheet 3 the index feeds; Sheet 4 the T&E Compute L1 as its genesis defines it; Sheet 5 the ICM
  * link; Sheet 6 on the local devnet, the chain-time controls. Works on networks without a market deployment.
  */
-import { Link } from 'react-router-dom';
 import { explorerUrl, isLocalChain, listDeployments, TNE_L1_CHAIN_ID } from '@tne/sdk';
+import { cx } from '../components/atlas/classes.js';
 import { Provenance } from '../components/atlas/Figure.js';
-import { KeyText } from '../components/atlas/KeyDecoder.js';
 import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { StatusDot } from '../components/atlas/StatusDot.js';
+import { KeyLink } from '../components/cpi/KeyLink.js';
 import { DeploymentMap } from '../components/network/DeploymentMap.js';
-import { AddressValue, Code, EditionText, Kv } from '../components/network/Kv.js';
+import { AddressValue, Code, EditionText, Kv, TAP_LINK } from '../components/network/Kv.js';
 import { AddNetworkButton, ContractsTable, DevnetPanel, IcmPanel, L1Panel } from '../components/network/Panels.js';
 import { DataTable, type Column } from '../components/DataTable.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { Empty, ErrorState } from '../components/States.js';
 import { Missing } from '../components/Value.js';
 import { CHAINS, networkInfo, rpcUrlOf } from '../lib/chains.js';
-import { countText, provenanceText, timeText } from '../lib/format.js';
+import { countText, noun, provenanceText, timeText } from '../lib/format.js';
 import { avalancheIds, deploymentMap, feedRows, MODE_TEXT, networkLede, type ContractRow } from '../lib/networkInfo.js';
 import { useNetworkLive } from '../lib/pageQueries.js';
 import { useProtocol } from '../lib/protocol.js';
@@ -82,11 +82,7 @@ function NetworkView() {
       header: 'Key',
       nowrap: true,
       primary: true,
-      render: (r) => (
-        <Link to={`/index/${encodeURIComponent(r.name)}`} className="whitespace-nowrap text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
-          <KeyText text={r.name} />
-        </Link>
-      ),
+      render: (r) => <KeyLink label={r.name} whole />,
     },
     { key: 'address', header: 'IndexFeed', block: true, render: (r) => <AddressValue value={r.address} what={`${r.name} feed address`} href={r.href} /> },
   ];
@@ -120,11 +116,21 @@ function NetworkView() {
                   term: id.label,
                   value: <AddressValue value={id.id} what={`${protocol.network.name} ${id.label}`} href={id.href} hrefLabel="P-Chain" noExplorer="no P-Chain explorer known" />,
                 })),
-                { term: 'RPC', value: <Code>{rpcUrlOf(chainId) ?? '—'}</Code> },
+                {
+                  term: 'RPC',
+                  value: snapshot ? (
+                    // the recording answers every read: there is no RPC to point a wallet or a script at
+                    <span>
+                      none: replayed from the recording (<Code>{rpcUrlOf(chainId) ?? 'snapshot/rpc.json.gz'}</Code>)
+                    </span>
+                  ) : (
+                    <Code>{rpcUrlOf(chainId) ?? '—'}</Code>
+                  ),
+                },
                 {
                   term: 'Explorer',
                   value: explorer ? (
-                    <a href={explorer} target="_blank" rel="noreferrer" className="type-key break-code text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+                    <a href={explorer} target="_blank" rel="noreferrer" className={cx('type-key break-code text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg', TAP_LINK)}>
                       {explorer}
                     </a>
                   ) : (
@@ -188,7 +194,7 @@ function NetworkView() {
             dek="One IndexFeed per key, for other contracts: AggregatorV3Interface, 6 decimals, roundId = period. Open a key for its history."
           />
           <div className="mt-8">
-            <DataTable label="Index feeds" columns={feedColumns} rows={feeds} rowKey={(r) => r.name} caption={`chain ${chainId} · n = ${feeds.length} feeds`} />
+            <DataTable label="Index feeds" columns={feedColumns} rows={feeds} rowKey={(r) => r.name} caption={`chain ${chainId} · n = ${feeds.length} ${noun(feeds.length, 'feed')}`} />
           </div>
         </section>
       ) : null}

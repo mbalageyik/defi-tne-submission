@@ -21,7 +21,11 @@ export function SeriesCrumbs({ seriesId }: { readonly seriesId: bigint | undefin
     <nav aria-label="Breadcrumb">
       <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 type-label text-fg-3">
         <li className="flex items-center gap-x-2">
-          <Link to="/markets" className="text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg hover:decoration-fg">
+          {/* 44 px tall to the touch on phones and touch screens (DESIGN §6.9), without moving the line */}
+          <Link
+            to="/markets"
+            className="text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg hover:decoration-fg max-md:-my-3.5 max-md:py-3.5 pointer-coarse:-my-3.5 pointer-coarse:py-3.5"
+          >
             Markets
           </Link>
           <span aria-hidden="true">/</span>
@@ -112,6 +116,7 @@ export function SeriesRail({
         now={nowN}
         timeText={(t) => railTime(t, nowN)}
         nowText={`Now · ${clockText(now)}`}
+        nowShort={clockText(now)}
         variant={wide ? 'compact' : 'vertical'}
         recorded={recorded}
         label={`Phases of series #${detail.id}`}
@@ -120,7 +125,8 @@ export function SeriesRail({
         <span className="whitespace-nowrap">
           lot {countText(series.lotDTPM)} dTPM = {countText(series.lotDTok)} dTok ·
         </span>{' '}
-        <span className="whitespace-nowrap">tick {priceText(series.tick)} ·</span> <span className="whitespace-nowrap">min order {lotsText(series.minLots)}</span>
+        <span className="whitespace-nowrap">tick {priceText(series.tick)} ·</span> <span className="whitespace-nowrap">min order {lotsText(series.minLots)} ·</span>{' '}
+        <span className="whitespace-nowrap">prices in $/M dTok</span>
       </p>
     </div>
   );

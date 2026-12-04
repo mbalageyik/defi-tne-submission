@@ -12,6 +12,7 @@ import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { StatStrip } from '../components/atlas/StatStrip.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
 import { CopyButton } from '../components/CopyButton.js';
+import { unbroken } from '../components/desk/glue.js';
 import { INK_LINK } from '../components/desk/SliceTable.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
@@ -54,28 +55,32 @@ function AddressText({ address }: { readonly address: string }) {
 /** Seed accounts offered on the local devnet: the liquidity provider. */
 export const ASSURANCE_DEMO_ACCOUNTS = [16] as const;
 
-/** The fund's figures; every value the em dash while the chain is read. The lead carries the time of the read. */
+/**
+ * The fund's figures; every value the em dash while the chain is read. The lead carries the time of the
+ * read. Money figures carry the token as their unit (DESIGN §6.8), so the label never splits from it.
+ */
 function Figures({ v, symbol }: { readonly v: VaultView | undefined; readonly symbol: string }) {
   const reading = 'reading the chain';
   return (
     <StatStrip lead label="Fund figures">
-      <Stat label={`Fund assets · ${symbol}`} size="xl" value={v ? moneyText(v.totalAssets) : null} missing={reading} at={v?.head.timestamp} />
+      <Stat label="Fund assets" size="xl" value={v ? moneyText(v.totalAssets) : null} unit={symbol} missing={reading} at={v?.head.timestamp} />
       <Stat
         label="Shares"
         size="m"
         value={v ? formatDecimal(v.totalSupply, { decimals: v.decimals, dp: 2 }) : null}
         unit={v?.symbol}
         missing={reading}
-        note={v ? `1 ${v.symbol} = ${formatDecimal(v.sharePrice, { decimals: 6, dp: 6 })} ${symbol}` : undefined}
+        note={v ? `${unbroken(`1 ${v.symbol}`)} = ${unbroken(`${formatDecimal(v.sharePrice, { decimals: 6, dp: 6 })} ${symbol}`)}` : undefined}
       />
-      <Stat label={`Levies received · ${symbol}`} size="m" value={v ? moneyText(v.totalLevies) : null} missing={reading} n={v ? [v.levyCount, noun(v.levyCount, 'levy', 'levies')] : undefined} />
-      <Stat label={`Cover paid · ${symbol}`} size="m" value={v ? moneyText(v.totalCovered) : null} missing={reading} n={v ? [v.covers.length, noun(v.covers.length, 'claim')] : undefined} />
+      <Stat label="Levies received" size="m" value={v ? moneyText(v.totalLevies) : null} unit={symbol} missing={reading} n={v ? [v.levyCount, noun(v.levyCount, 'levy', 'levies')] : undefined} />
+      <Stat label="Cover paid" size="m" value={v ? moneyText(v.totalCovered) : null} unit={symbol} missing={reading} n={v ? [v.covers.length, noun(v.covers.length, 'claim')] : undefined} />
       <Stat
-        label={`Cap per claim · ${symbol}`}
+        label="Cap per claim"
         size="m"
         value={v ? moneyText(v.coverCap) : null}
+        unit={symbol}
         missing={reading}
-        note={v ? `${bpsText(v.capBps)} of assets, at most ${moneyText(v.capAbsolute)}` : undefined}
+        note={v ? `${unbroken(`${bpsText(v.capBps)} of assets`)}, ${unbroken(`at most ${moneyText(v.capAbsolute)}`)}` : undefined}
       />
     </StatStrip>
   );

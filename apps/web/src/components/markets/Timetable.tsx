@@ -43,7 +43,11 @@ function columns(symbol: string, recorded: boolean): Col[] {
       header: 'Ticker',
       label: 'Series',
       render: (r) => (
-        <Link to={`/series/${r.id}`} className="text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
+        <Link
+          to={`/series/${r.id}`}
+          // 44 px tall to the touch on phones and touch screens (DESIGN §6.9); the ticker still wraps at its dots
+          className="text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg max-md:inline-flex max-md:min-h-11 max-md:items-center pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
+        >
           <KeyText text={r.ticker} dots="muted" />
         </Link>
       ),
@@ -112,7 +116,12 @@ function PhaseDot({ row, recorded }: { readonly row: SeriesRow; readonly recorde
   return <StatusDot tone={recorded && info.dot.tone === 'live' ? 'ink' : info.dot.tone} hollow={info.dot.hollow} label={info.label} title={info.description} />;
 }
 
-const HEAD = 'type-label py-2 pr-4 text-left font-medium text-fg-3 last:pr-0';
+/**
+ * Column heads: from 1024 px they stick under the sticky filter bar (whose height the page passes in
+ * --markets-filter), on the ground, their hairline drawn on the cell so it travels with it.
+ */
+const HEAD =
+  'type-label py-2 pr-4 text-left font-medium text-fg-3 last:pr-0 bg-ground shadow-[inset_0_-1px_0_var(--a-rule)] lg:sticky lg:top-[calc(var(--a-header)+var(--markets-filter,0px))] lg:z-[5]';
 const CELL = 'py-2.5 pr-4 align-baseline last:pr-0 max-md:min-w-0 max-md:py-1 max-md:pr-0';
 /** A cell on phones: a block, its column's label above its value. */
 const PHONE_CELL =
@@ -132,7 +141,7 @@ export function Timetable({ groups, symbol, recorded = false, state }: Timetable
   return (
     <table aria-label="Series" className="w-full min-w-0 border-collapse text-ui text-fg">
       <thead className="max-md:hidden">
-        <tr className="border-b border-rule">
+        <tr>
           {cols.map((c) => (
             <th key={c.key} scope="col" className={cx(HEAD, c.align === 'right' && 'text-right', c.show)}>
               {c.header}
@@ -149,10 +158,10 @@ export function Timetable({ groups, symbol, recorded = false, state }: Timetable
           </tr>
         </tbody>
       ) : (
-        groups.map((g) => (
+        groups.map((g, gi) => (
           <tbody key={g.key}>
             <tr>
-              <th colSpan={cols.length} scope="colgroup" className="pt-6 pb-2 text-left font-normal">
+              <th colSpan={cols.length} scope="colgroup" className={cx('pb-2 text-left font-normal', gi === 0 ? 'pt-3' : 'pt-6')}>
                 <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-fg pb-2">
                   {g.kind === 'delivering' ? <StatusDot tone={recorded ? 'ink' : 'live'} label={<span className="text-ui font-semibold text-fg">{g.label}</span>} /> : <span className="text-ui font-semibold text-fg">{g.label}</span>}
                   {g.note ? <span className="text-caption text-fg-3">{g.note}</span> : null}

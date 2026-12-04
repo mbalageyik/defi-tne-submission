@@ -33,9 +33,9 @@ import { CodeBlock } from '../src/components/CodeBlock.js';
 import { ConnectPrompt } from '../src/components/ConnectPrompt.js';
 import { KeysTable, ProvisionalTable } from '../src/components/cpi/KeysTable.js';
 import { FeedSnippet, FeedsTable, Methodology } from '../src/components/cpi/Methodology.js';
-import { SliceActions } from '../src/components/desk/Actions.js';
+import { SliceActions, sliceActionsFor } from '../src/components/desk/Actions.js';
 import { CorridorBar } from '../src/components/desk/Corridor.js';
-import { DeskParams, IntakePanel, KybPanel } from '../src/components/desk/Intake.js';
+import { DeskParams, EMPTY_INTAKE, IntakePanel, intakeReason, KybPanel } from '../src/components/desk/Intake.js';
 import { SliceTable } from '../src/components/desk/SliceTable.js';
 import { SliceTimelineView } from '../src/components/desk/Timeline.js';
 import { ContractsTable, DevnetPanel, IcmPanel, L1Panel } from '../src/components/network/Panels.js';
@@ -53,7 +53,7 @@ import { nextTab, Quickstart, UsagePanel } from '../src/components/use/Usage.js'
 import type { CoverEntry, VaultView } from '../src/lib/assurance.js';
 import { CHAINS } from '../src/lib/chains.js';
 import { demoAccountAt, demoAccountOf, shortDemoName } from '../src/lib/demoAccounts.js';
-import { consentDeadline, corridorView, sliceTimeline, toSliceRecord, type DeskAccount, type DeskSnapshot, type SliceDetail, type SliceRecord, type SliceTransitionEvent } from '../src/lib/desk.js';
+import { checkIntake, consentDeadline, corridorView, sliceTimeline, toSliceRecord, type DeskAccount, type DeskSnapshot, type SliceDetail, type SliceRecord, type SliceTransitionEvent } from '../src/lib/desk.js';
 import { durationText, lotsText, timeCell, timeText } from '../src/lib/format.js';
 import { parsePlace } from '../src/lib/geo.js';
 import { keyOfLabel, SDK_THRESHOLDS, type IndexKeyRow, type IndexKeysView } from '../src/lib/indexData.js';
@@ -62,6 +62,7 @@ import { L1_FACTS, PRECOMPILES, type IcmView, type NetworkLive } from '../src/li
 import { resolveProtocol } from '../src/lib/protocol.js';
 import { registrationMetadataURI, toRegistryRecord, type ProviderConsole, type ProviderPosition, type RegistrationForm, type RegistryEvent, type RegistryRecord } from '../src/lib/provide.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
+import { SNAPSHOT_CHAIN_ID } from '../src/lib/snapshot.js';
 import { keyBinding, keyStore, maskKey, signApiKey, type Holding, type HoldingsView } from '../src/lib/use.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
 import { ADDR, CONTRACTS, deployment, END, HOUR, protocol, SERIES, START } from './fixtures.js';
@@ -198,7 +199,7 @@ describe('Index keys and the provisional period', () => {
     assert.equal(keyed(out.slice(out.indexOf('href="/index/DGT.G2.EUW.D2"'), out.indexOf('</a>', out.indexOf('href="/index/DGT.G2.EUW.D2"')))).replace(/^[^>]*>\s*/, ''), 'DGT.G2.EUW.D2');
     assert.match(out, /aria-label="Index keys"/);
     const row = rowOf(out, 'DGT.G2.EUW.D2');
-    for (const part of ['G2 Workhorse · EU West · D2 ZDR', '$2.460 /M dTok', span(PERIOD - 1n), '30 min ago', 'n 12', 'Pairs 4', 'Volume 600k dTok', 'the official period Sufficient', 'Published 5']) {
+    for (const part of ['G2 Workhorse · EU West · D2 ZDR', '$2.460 /M dTok', span(PERIOD - 1n), '30 min ago', 'n 12', 'Pairs 4', 'Volume 600k dTok', 'the official period Sufficient', '5 published']) {
       assert.ok(row.includes(part), `${part} in ${row}`);
     }
     // The flag is a dot and its word, the description as the tooltip.
@@ -211,7 +212,7 @@ describe('Index keys and the provisional period', () => {
   it('keeps the official value, its period and its sample when the latest period had no trades', () => {
     const row = rowOf(inApp(<KeysTable protocol={LOCAL} view={VIEW} />), 'DGT.G4.EUW.D0');
     // n and pairs are the official period's (9 and 5), never the empty period's zeros.
-    for (const part of ['$0.620 /M dTok', span(PERIOD - 49n), '2 d ago', 'n 9', 'Pairs 5', '5.4M dTok', span(PERIOD - 1n), 'Carried No trades', 'Published 49']) {
+    for (const part of ['$0.620 /M dTok', span(PERIOD - 49n), '2 d ago', 'n 9', 'Pairs 5', '5.4M dTok', span(PERIOD - 1n), 'Carried No trades', '49 published']) {
       assert.ok(row.includes(part), `${part} in ${row}`);
     }
   });
@@ -233,7 +234,14 @@ describe('Index keys and the provisional period', () => {
     const out = inApp(<KeysTable protocol={LOCAL} view={VIEW} histories={recent} />);
     const row = rowOf(out, 'DGT.G2.EUW.D2');
     assert.ok(row.includes('up 2.50%'), row);
-    assert.match(out, /role="img" aria-label="DGT\.G2\.EUW\.D2, last 3 periods: 3 periods from [^"]*, latest \$2\.460 \/M dTok at [^"]*, 1 carried\."/);
+    // The running period has prints: its value so far is a live mark of its own after the line, whose
+    // last published point stays ink; the accessible name says both.
+    assert.match(out, /role="img" aria-label="DGT\.G2\.EUW\.D2, last 3 periods: 3 periods from [^"]*, latest \$2\.460 \/M dTok at [^"]*, 1 carried; this period so far \$2\.455 \/M dTok\."/);
+    const at = out.indexOf('aria-label="DGT.G2.EUW.D2, last 3 periods');
+    const spark = out.slice(at, out.indexOf('</svg>', at));
+    assert.match(spark, /<circle cx="[\d.]+" cy="[\d.]+" r="2\.25" fill="var\(--a-fg\)"><\/circle><circle data-running="" [^>]*fill="var\(--a-live-mark\)"/);
+    // On the Demo snapshot nothing is live: no running mark.
+    assert.ok(!inApp(<KeysTable protocol={{ ...LOCAL, chainId: SNAPSHOT_CHAIN_ID }} view={VIEW} histories={recent} />).includes('data-running'));
     // A key whose recent points are not in yet says so instead of drawing nothing.
     assert.ok(out.includes(missing('reading the chain')));
     const failed = inApp(<KeysTable protocol={LOCAL} view={VIEW} historyError={new Error('down')} />);
@@ -390,7 +398,7 @@ describe('slice list', () => {
     const t = keyText(out);
     assert.ok(t.includes(`#3 PTU.AZURE-OPENAI 50 PTU · 4 months left · prepaid · US East Listed since ${timeCell(LISTED.updatedAt)} $100,000.00 $60,000.00 Desk mode ${shortDemoName(fjord)}`), t);
     // The state is a dot and its word, what it means in the tooltip; the seller's short name keeps the full name and address in its own.
-    assert.ok(out.includes('title="listed: a KYB-cleared buyer can match it"'));
+    assert.ok(out.includes('title="a KYB-cleared buyer can match it"'));
     assert.ok(out.includes(`title="${attr(fjord)} · ${ADDR.fjord}"`));
     assert.match(t, /Printed/);
     // Prices are ink: whether the ask is posted or printed is said by the state and the caption.
@@ -462,8 +470,9 @@ describe('slice lifecycle timeline', () => {
   it('marks the states an exit skipped as not reached and lists the exit taken with the state it left', () => {
     const timeline = sliceTimeline(SliceState.Refused, [...TRANSITIONS, { ...ev(15, 8, ADDR.ops), from: 7 }]);
     const out = inApp(<SliceTimelineView timeline={timeline} chainId={31337} names={NO_NAMES} />);
-    // the four stations after the exit: hollow and faint, their segments dashed and faint
-    assert.equal(count(route(out), 'border-dashed border-rule-2 bg-ground'), 4);
+    // the four stations after the exit: hollow rings with a dotted edge (3:1), told apart from the stations ahead (a solid edge) by the pattern and the words
+    assert.equal(count(route(out), 'border-2 border-dotted border-edge bg-ground'), 4);
+    assert.ok(!out.includes('border-rule-2'), 'no mark drawn in the decorative rule colour');
     assert.match(out, /aria-label="Exits taken"/);
     const exits = out.slice(out.indexOf('aria-label="Exits taken"'));
     assert.match(exits, /<li aria-current="step"/);
@@ -575,6 +584,10 @@ describe('slice actions by role', () => {
     assert.match(executed, /Anyone Settle and print Pays the seller \$54,000\.00 plus the bond, fees \$6,000\.00 to the treasury, the title NFT to the buyer, and records the print in the slice index\./);
     const printed = text(inApp(<SliceActions protocol={LOCAL} detail={sliceDetail(slice(3n, { state: SliceState.Printed }))} symbol={SYM} account={undefined} />));
     assert.match(printed, /No actions open This slice is in a final state; its history stays on chain\./);
+    // what the page needs to know: nothing open in a final state (no wallet prompt, no reordering), unless a payment is held
+    assert.equal(sliceActionsFor(31337, sliceDetail(slice(3n, { state: SliceState.Printed })), undefined).open, false);
+    assert.equal(sliceActionsFor(31337, sliceDetail(slice(3n, { state: SliceState.Printed }), { account: deskAccount({ claimable: 1n }) }), undefined).open, true);
+    assert.equal(sliceActionsFor(31337, sliceDetail(slice(3n, { ...MATCHED, state: SliceState.Executed })), undefined).open, true);
   });
 });
 
@@ -583,7 +596,10 @@ describe('desk intake, KYB and rules', () => {
     const out = inApp(<IntakePanel protocol={LOCAL} />);
     assert.match(out, /value="PTU\.AZURE-OPENAI"/);
     for (const hub of ['USE · US East', 'EUW · EU West', 'TRC · T']) assert.ok(out.includes(`>${hub}`), hub);
-    assert.match(out, /disabled="">Open slice<\/button><span[^>]*>Enter a whole number of units<\/span>/);
+    // a visitor is asked to connect first; once connected, the first missing field is the reason
+    assert.match(out, /disabled="">Open slice<\/button><span[^>]*>Connect a wallet<\/span>/);
+    assert.equal(intakeReason(false, checkIntake(EMPTY_INTAKE).errors), 'Connect a wallet');
+    assert.equal(intakeReason(true, checkIntake(EMPTY_INTAKE).errors), 'Enter a whole number of units');
     // Nothing typed yet: no inline errors.
     assert.ok(!out.includes('aria-invalid="true"'));
     assert.match(out, /name="intake-billing" checked=""/);
@@ -1222,7 +1238,7 @@ describe('assurance fund', () => {
     assert.match(t, /mints shares at the current share price/);
     assert.match(t, /Deposit Enter an amount/);
     assert.match(t, /Redeem covered shares/);
-    assert.match(t, /Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it\. Withdrawals are limited to assets the fund holds idle, and take two steps: request an exit, then withdraw in a 2-day window that opens 1 day later\./);
+    assert.match(t, /Deposits carry the risk of cover payments: cover paid to buyers lowers the share price, levies raise it\. Withdrawals are limited to assets the fund holds idle, and take two steps: request an exit, then withdraw in a window of 2 days that opens 1 day later\./);
     const anon = text(inApp(<YourShare protocol={LOCAL} view={{ ...VAULT, account: undefined }} symbol={SYM} />));
     assert.ok(!anon.includes('Worth now'));
   });
@@ -1238,7 +1254,7 @@ describe('assurance fund', () => {
     assert.match(out, /class="text-caution"/);
     // nothing deposited and no exit pending: what a deposit does and how shares leave
     const empty = text(inApp(<YourShare protocol={LOCAL} view={{ ...VAULT, account: { ...VAULT.account!, shares: 0n, assets: 0n, maxWithdraw: 0n, maxRedeem: 0n, exit: null } }} symbol={SYM} />));
-    assert.match(empty, /Nothing deposited yet A deposit mints shares at the current share price\. They bear the cover the fund pays and leave in two steps: request an exit, then withdraw in a 2-day window that opens 1 day later\./);
+    assert.match(empty, /Nothing deposited yet A deposit mints shares at the current share price\. They bear the cover the fund pays and leave in two steps: request an exit, then withdraw in a window of 2 days that opens 1 day later\./);
     assert.ok(!empty.includes('Request exit'), 'no exit to request without shares');
   });
 
@@ -1247,7 +1263,7 @@ describe('assurance fund', () => {
     const out = inApp(<YourShare protocol={LOCAL} view={none} symbol={SYM} />);
     const t = text(out);
     assert.match(t, /Exit not requested/);
-    assert.match(t, /No exit requested\. Request one: after a cooldown of 1 d, a window of 2 d opens in which you can withdraw\. Request exit/);
+    assert.match(t, /No exit requested\. Request one: a cooldown of 1 day, then a window of 2 days in which you can withdraw\. Request exit/);
     assert.match(t, /Withdraw Request an exit first: withdrawals open in its window after the cooldown/);
     assert.ok(!t.includes('Redeem'), 'no redeem button outside a window');
     const opens = HEAD.timestamp + 3_600n;
@@ -1275,7 +1291,11 @@ describe('assurance fund', () => {
     const out = inApp(<CoverLog protocol={FUJI} view={VAULT} symbol={SYM} names={NAMES} />);
     assert.match(out, /<a class="[^"]*" href="\/series\/7"[^>]*>/);
     const t = text(out).replace(/ \. /g, '.');
-    assert.ok(t.includes(`${timeCell(START + 2n * HOUR)} ${TICKER} Kestrel DC $20.00 $20.00`), t);
+    // five columns: the transaction that paid the claim sits under its time
+    assert.ok(t.includes(`${timeCell(START + 2n * HOUR)} ${tx(30).slice(0, 6)}…${tx(30).slice(-4)} ${TICKER} Kestrel DC $20.00 $20.00`), t);
+    assert.ok(t.startsWith('Time (UTC) Claim Requested · tUSDC Paid · tUSDC Not covered '), t);
+    // the token keeps its casing in the label face's caps
+    assert.match(out, /Requested\u00a0· <span class="normal-case">tUSDC<\/span>/);
     assert.ok(out.includes(dash('paid in full')));
     // what the cap or the idle assets left uncovered is a shortfall: caution, with its word
     assert.match(out, /<span class="text-caution" title="above the cap or the idle assets">\$150\.00 short<\/span>/);
@@ -1362,7 +1382,7 @@ describe('network panels', () => {
   });
 
   it('explains a single-chain deployment, and a deployment without a messenger', () => {
-    assert.match(text(inApp(<IcmPanel icm={null} mode="single" />)), /Single chain: no ICM This deployment runs every contract on one chain\. In l1 mode/);
+    assert.match(text(inApp(<IcmPanel icm={null} mode="single" />)), /Single chain: no ICM This deployment runs every contract on one chain\. When the market runs on the T&E Compute L1 \(the l1 deployment mode\)/);
     assert.match(text(inApp(<IcmPanel icm={null} mode={undefined} />)), /The deployment for this network lists no ICM messenger\./);
   });
 
@@ -1376,9 +1396,11 @@ describe('network panels', () => {
     assert.ok(!down.includes('critical'));
     const up = inApp(<DevnetPanel chainId={31337} />, localStack());
     assert.match(text(up), /^\+10 min \+1 h \+1 d \+7 d mines a block at the new time/);
-    // The group keeps its name; each button names how far it moves chain time.
-    assert.ok(up.includes('role="group" aria-label="Fast-forward chain time"'));
-    assert.ok(up.includes('aria-label="Move chain time 1 h forward"'));
+    // The group is named apart from the chain strip's /Fast-forward/ group (one per page for the e2e
+    // journeys); each button's name starts with its visible label, then says how far it moves chain time.
+    assert.ok(up.includes('role="group" aria-label="Chain time controls"'));
+    assert.ok(!/aria-label="[^"]*Fast-forward/.test(up));
+    assert.ok(up.includes('aria-label="+1 h: move chain time 1 h forward"'));
   });
 });
 

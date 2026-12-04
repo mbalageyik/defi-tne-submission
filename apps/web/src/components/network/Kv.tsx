@@ -9,6 +9,12 @@ import { cx } from '../atlas/classes.js';
 import { ExternalMark } from '../atlas/icons.js';
 import { CopyButton } from '../CopyButton.js';
 
+/**
+ * A text link's tap height: 44 px on phones and touch screens (docs/DESIGN.md §6.9, the rule buttonClass
+ * and FIELD follow), its usual line elsewhere. For links that are not already flex containers.
+ */
+export const TAP_LINK = 'max-md:inline-flex max-md:min-h-11 max-md:items-center pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center';
+
 export interface KvRow {
   readonly term: ReactNode;
   readonly value: ReactNode;
@@ -89,7 +95,12 @@ export function AddressValue({
       <span className="inline-flex shrink-0 items-center gap-3">
         <CopyButton text={value} what={what} />
         {href ? (
-          <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 whitespace-nowrap text-caption text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg hover:decoration-fg">
+          <a
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 whitespace-nowrap text-caption text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg hover:decoration-fg max-md:min-h-11 pointer-coarse:min-h-11"
+          >
             {hrefLabel}
             <ExternalMark />
             <span className="sr-only">: {what}, opens a new tab</span>

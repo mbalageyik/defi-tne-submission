@@ -160,7 +160,7 @@ describe('pages before their data arrives, with no wallet', () => {
     assert.match(text(s), /No such slice "abc" is not a slice id\. All slices/);
     assert.match(s, /href="\/desk"/);
     const km = page('/index/%E0%A4%A', '/index/:label', <IndexKeyPage />);
-    assert.match(text(km), /No such key All keys/);
+    assert.match(text(km), /No such key This address does not name an index key: a key reads like DGT\.G1\.USE\.D2\. All keys/);
     assert.match(km, /href="\/index"/);
   });
 });
@@ -245,7 +245,10 @@ describe('Desk pages with the chain read', () => {
     );
     assert.ok(t.includes(`Seller ${shortDemoName(demoAccountAt(15).name)} Buyer ${shortDemoName(demoAccountAt(13).name)} Hub US East`), t);
     // Escrow and bond with what they are for; the ask is posted until printed.
-    assert.ok(t.includes(`Face value · ${SYM} $100,000.00 the commitment's remaining value Ask · ${SYM} $60,000.00 posted Escrow · ${SYM} $60,000.00 ask + buyer fee $0.00 Bond · ${SYM} $250.00 returned at settlement`), t);
+    assert.ok(t.includes(`Face value $100,000.00 ${SYM} the commitment's remaining value Ask $60,000.00 ${SYM} posted Escrow $60,000.00 ${SYM} ask + buyer fee $0.00 Bond $250.00 ${SYM} returned at settlement`), t);
+    // the lifecycle's dek: the state, since when, and what it means, as sentences; the aside says where the times come from
+    assert.ok(t.includes(`Lifecycle Consent requested since ${timeCell(START + 6n * HOUR)} UTC. Waiting for the instrument's consent authority to sign.`), t);
+    assert.match(t, /Times from the desk's records, in UTC/);
     assert.ok(out.includes(dash('no official value yet')));
     assert.match(out, /<ol aria-label="Lifecycle"/);
     assert.match(out, /<li aria-current="step"[^>]*>(?:(?!<\/li>).)*Consent requested/);
@@ -268,6 +271,46 @@ describe('Desk pages with the chain read', () => {
     );
     assert.match(t, /Sign as the authority \(simulated\) Connect a wallet/);
     assert.match(t, /n = 7 transitions/);
+  });
+
+  it('closes the actions of a slice in a final state: what happened, no wallet prompt, and its history first on phones', () => {
+    const TRANSITIONS: SliceTransitionEvent[] = [1, 2, 3, 4, 5, 6, 7, 15].map((to, i) => ({
+      from: to === 15 ? 7 : to - 1,
+      to,
+      actor: ADDR.ops,
+      note: zeroHash,
+      blockNumber: BigInt(10 + i),
+      timestamp: START + BigInt(i) * HOUR,
+      transactionHash: tx(i + 1),
+    }));
+    const detail: SliceDetail = {
+      head: HEAD,
+      now: START + DAY,
+      slice: slice(3n, { state: SliceState.Refused, buyer: ADDR.indie, matchedAt: START + 5n * HOUR, escrowed: 0n }),
+      transitions: TRANSITIONS,
+      executionDeadline: 0n,
+      consentAuthority: AUTHORITY,
+      sliceAuthority: AUTHORITY,
+      sellerKybCleared: true,
+      indexValue: 0n,
+      floor: { bps: 4_000n, maxReferenceAge: 90n * DAY, reference: 0n, why: 'no-value' },
+      maxTransferWindow: 180n * DAY,
+      listingBond: 250_000_000n,
+      executionWindow: 7n * DAY,
+      paused: false,
+      account: undefined,
+    };
+    const out = page('/desk/3', '/desk/:id', <SlicePage />, (qc) => qc.setQueryData([31337, 'slice', A.desk, 3n, undefined], detail));
+    const t = text(out);
+    // one account-independent sentence: what happened, and that nothing is left; no wallet prompt for steps that do not exist
+    assert.ok(t.includes('Actions The consent authority refused and the buyer was refunded in full. Nothing is left to do.'), t);
+    assert.ok(!t.includes("Connect a wallet to take this slice's next step"), t);
+    assert.match(t, /No actions open This slice is in a final state; its history stays on chain\./);
+    // nothing to do here, so on phones the page keeps its order and numbering: the lifecycle comes first
+    assert.doesNotMatch(out, /max-md:order-first/);
+    assert.doesNotMatch(out, /<span class="md:hidden">/);
+    // a closed state reads with its time, without "since", then what it means
+    assert.ok(t.includes(`Lifecycle Refused ${timeCell(START + 7n * HOUR)} UTC. The consent authority refused; the buyer was refunded in full.`), t);
   });
 
   it('says a slice id the desk does not have is not on the desk', () => {
@@ -327,7 +370,8 @@ describe('Index pages with the chain read', () => {
     const t = keyed(out);
     assert.match(t, /^Index Compute Price Index A reference price for graded AI compute/);
     // Four sheets, each opened by its label and a title that says what it shows.
-    assert.match(t, /Sheet 1 · Keys Official values of 1 key A key's official value is the VWAP of its last period that passed every sufficiency test/);
+    // The board says what an official value is in its own header (no dek above it: its rows reach the first screen).
+    assert.match(t, /Sheet 1 · Keys Official values of 1 key Compute Price Index Official value: the VWAP of a key's last sufficient period, carried until the next · one per 1 h period · 1 key/);
     assert.match(t, /Sheet 2 · Current period 1 print so far this period/);
     assert.ok(t.includes(`${timeCell(START)}–${timeCell(START + HOUR).split(' ').pop()} UTC, period ${PERIOD}: what each key would publish if the period ended now`), t);
     assert.match(t, /Sheet 3 · Methodology 9 rules the contract enforces IOSCO Principle 7/);
@@ -365,7 +409,7 @@ describe('Index pages with the chain read', () => {
     // The breadcrumb, then the key as the h1 (its text is the plain key), decoded for screen readers.
     assert.match(t, new RegExp(`^Index / ${LABEL.replace(/\./g, '\\.')} ${LABEL.replace(/\./g, '\\.')} Graded throughput, G2 Workhorse, EU West hub, zero data retention, index key`));
     assert.match(out, /<h1[^>]*>/);
-    assert.ok(t.includes('G2 Workhorse · EU West · D2 ZDR: one value per 1 h period, in $/M dTok, from the primary trades of every series under this key. 3 published points so far.'), t);
+    assert.ok(t.includes('G2 Workhorse · EU West · D2 ZDR: one value per 1 h period, in $/M dTok, from the primary trades of every series under this key.'), t);
     // The key id is whole, with its copy button, first in the Feed list (never cut short outside a dense table).
     assert.ok(t.includes(`Index key (bytes32) ${KEY} Copy Address ${FEED} Copy`), t);
     assert.ok(out.includes(`aria-label="Copy ${LABEL} key id"`));
@@ -469,11 +513,14 @@ describe('Assurance page with the chain read', () => {
   it('shows totals with the share price and cap, explains the cap, and asks for a wallet to deposit', () => {
     const out = page('/assurance', '/assurance', <AssurancePage />, (qc) => qc.setQueryData([31337, 'vault', A.vault, undefined], VAULT));
     const t = text(out);
-    assert.ok(t.includes(`Fund assets · ${SYM} $100,000.00 ${timeText(HEAD.timestamp)}`), t);
+    // money figures carry the token as their unit, so a label never splits from its token (DESIGN 6.8)
+    assert.ok(t.includes(`Fund assets $100,000.00 ${SYM} ${timeText(HEAD.timestamp)}`), t);
     assert.ok(t.includes(`Shares 100,000.00 tneDAF 1 tneDAF = 1.000000 ${SYM}`), t);
-    assert.ok(t.includes(`Levies received · ${SYM} $12.00 n = 7 levies`), t);
-    assert.ok(t.includes(`Cover paid · ${SYM} $20.00 n = 1 claim`), t);
-    assert.ok(t.includes(`Cap per claim · ${SYM} $15,000.00 15.00% of assets, at most $250,000.00`), t);
+    assert.ok(t.includes(`Levies received $12.00 ${SYM} n = 7 levies`), t);
+    assert.ok(t.includes(`Cover paid $20.00 ${SYM} n = 1 claim`), t);
+    assert.ok(t.includes(`Cap per claim $15,000.00 ${SYM} 15.00% of assets, at most $250,000.00`), t);
+    // a visitor sees how an exit runs on this fund, from its own rules
+    assert.match(t, /How an exit runs cooldown 1 day · window 2 days/);
     assert.ok(t.includes(`ERC-4626 shares of T&E Delivery Assurance Fund ${A.vault.slice(0, 21)}`), t);
     // the fund's address, whole in its tooltip and copyable (it breaks only in its middle)
     assert.ok(out.includes(`title="${A.vault}"`));

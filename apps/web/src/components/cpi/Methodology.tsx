@@ -3,20 +3,19 @@
  * list of figures read from the contract, the rules in words, the flag legend as StatusDots, and the
  * IndexFeed adapters (Chainlink AggregatorV3Interface) with a Solidity reader of one.
  */
-import { Link } from 'react-router-dom';
 import type { Address } from 'viem';
 import { explorerUrl, INDEX_FLAG_INFO } from '@tne/sdk';
 import { DRIFT_HOLD_CHIP } from '../../lib/chips.js';
+import { noun } from '../../lib/format.js';
 import { aggregatorSnippet, keyKindOf, methodologyRules, thresholdRows, type IndexThresholds } from '../../lib/indexData.js';
-import { keyHref } from '../../lib/routes.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
-import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot } from '../atlas/StatusDot.js';
 import { CodeBlock } from '../CodeBlock.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { AddressValue } from '../network/Kv.js';
 import { Empty } from '../States.js';
 import { FLAG_LOOK, plainText } from './Flags.js';
+import { KeyLink } from './KeyLink.js';
 
 /** Every flag with its look and description, the drift hold beside the outlier hold (the legend). */
 const LEGEND = INDEX_FLAG_INFO.flatMap((f) => {
@@ -82,11 +81,7 @@ export function FeedsTable({ protocol }: { readonly protocol: DeployedProtocol }
       header: 'Key',
       nowrap: true,
       primary: true,
-      render: (r) => (
-        <Link to={keyHref(r.label)} className="whitespace-nowrap text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
-          <KeyText text={r.label} />
-        </Link>
-      ),
+      render: (r) => <KeyLink label={r.label} whole />,
     },
     { key: 'unit', header: 'Answer', render: (r) => (keyKindOf(r.label) === 'slice' ? 'per $1 face, 6 decimals' : '$/M dTok, 6 decimals') },
     {
@@ -103,7 +98,7 @@ export function FeedsTable({ protocol }: { readonly protocol: DeployedProtocol }
       rows={rows}
       rowKey={(r) => r.label}
       empty={<Empty label="No feeds in this deployment">The deployment file lists no IndexFeed adapter.</Empty>}
-      caption={`chain ${protocol.chainId} · n = ${rows.length} feeds · roundId = index period · latestRoundData reverts NoData() until a key has an official value`}
+      caption={`chain ${protocol.chainId} · n = ${rows.length} ${noun(rows.length, 'feed')} · roundId = index period · latestRoundData reverts NoData() until a key has an official value`}
     />
   );
 }
