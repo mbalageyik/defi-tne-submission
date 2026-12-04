@@ -34,7 +34,7 @@ export const wagmiConfig = createConfig({
     const local = isLocalChain(chain.id);
     return createClient({
       chain,
-      transport: http(chain.rpcUrls.default.http[0], { batch: local ? { batchSize: 100, wait: 4 } : false, retryCount: local ? 1 : 3 }),
+      transport: http(chain.rpcUrls.default.http[0], { batch: local ? { batchSize: 100, wait: 4 } : false, retryCount: local ? 1 : 6, retryDelay: local ? 150 : 600 }),
       batch: usesMulticall(chain) ? { multicall: { wait: 8 } } : undefined,
       pollingInterval: local ? 1_000 : 4_000,
       cacheTime: local ? 500 : 2_000,

@@ -166,7 +166,7 @@ export function readLogs(client: LogClient, params: ReadLogsParams): Promise<rea
         (await client.getLogs({ address: params.address, events, fromBlock: from, toBlock: to, strict: true })) as readonly EventLog[],
       start,
       params.toBlock,
-      { chunk: params.chunk ?? chunkSizeFor(params.chainId) },
+      { chunk: params.chunk ?? chunkSizeFor(params.chainId), concurrency: isDemoChain(params.chainId) ? 4 : 2 },
     );
     const end = await client.getBlock({ blockNumber: params.toBlock });
     const logs = [...(state?.logs ?? []), ...fresh].sort(order);
