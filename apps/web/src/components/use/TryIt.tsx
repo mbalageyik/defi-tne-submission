@@ -27,9 +27,20 @@ type Run =
   | { readonly kind: 'done'; readonly text: string; readonly result: ChatResult }
   | { readonly kind: 'failed'; readonly text: string; readonly error: string };
 
+/** Why the Demo snapshot's console cannot send: it replays a recorded gateway, and no key can be signed there. */
+export const RECORDED_CONSOLE = 'The Demo snapshot is a recording: no key can be signed and no request sent. Run the stack locally with pnpm dev to try one';
+
 /** Why the try-it box cannot send, or undefined when it can. */
-export function tryItBlocker(i: { readonly base: string | null; readonly apiKey: string | undefined; readonly drawable: number; readonly prompt: string }): string | undefined {
+export function tryItBlocker(i: {
+  readonly base: string | null;
+  readonly apiKey: string | undefined;
+  readonly drawable: number;
+  readonly prompt: string;
+  /** The Demo snapshot: a recording, nothing to send to. */
+  readonly recorded?: boolean | undefined;
+}): string | undefined {
   if (i.base === null) return 'No gateway is configured for this network';
+  if (i.recorded) return RECORDED_CONSOLE;
   if (i.apiKey === undefined) return 'Sign an API key first';
   if (i.drawable === 0) return 'Hold units of a series in its delivery window to draw throughput';
   if (i.prompt.trim() === '') return 'Write a prompt';
@@ -63,9 +74,9 @@ export function TryIt({
     return <ServiceNotice service="gateway" status={gateway} what="Try it sends one chat request through the metering gateway and draws on the units you hold." />;
   }
 
-  const blocker = tryItBlocker({ base, apiKey, drawable: drawable.length, prompt });
-  const streaming = run.kind === 'streaming';
   const recorded = isSnapshotChain(protocol.chainId);
+  const blocker = tryItBlocker({ base, apiKey, drawable: drawable.length, prompt, recorded });
+  const streaming = run.kind === 'streaming';
 
   const send = async (): Promise<void> => {
     if (apiKey === undefined) return;
@@ -106,6 +117,8 @@ export function TryIt({
     <StatusDot tone="ink" label="Done" />
   ) : run.kind === 'failed' ? (
     <StatusDot tone="down" label={run.error === 'Stopped' ? 'Stopped' : 'Failed'} />
+  ) : recorded ? (
+    <StatusDot tone="ink" label="Recorded" title="The Demo snapshot replays a recorded gateway: nothing can be sent" />
   ) : (
     <StatusDot tone="muted" hollow label="Ready" />
   );

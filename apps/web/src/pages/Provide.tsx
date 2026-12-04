@@ -71,9 +71,9 @@ export function nodeForm(form: RegistrationForm, data: ProviderConsole | undefin
   };
 }
 
-/** The Registry sheet's dek: who the account is on the registry, in a sentence. */
-export function registryDek(data: ProviderConsole | undefined, connected: boolean): string {
-  if (!connected) return 'Self-registration on ProviderRegistry; an attestor probes the node, then qualifies its grade and data class.';
+/** The Registry sheet's dek: who the account is on the registry, in a sentence (`failed`: the read failed). */
+export function registryDek(data: ProviderConsole | undefined, connected: boolean, failed = false): string {
+  if (!connected || (failed && !data)) return 'Self-registration on ProviderRegistry; an attestor probes the node, then qualifies its grade and data class.';
   if (!data) return 'Reading your registry record.';
   const p = data.provider;
   if (!p) return 'Not registered yet. The form calls ProviderRegistry.register; an attestor then probes the node and qualifies its grade and data class.';
@@ -127,7 +127,11 @@ function ProvideView() {
     setForm((f) => ({ ...f, backend: backendName(b) }));
   };
   const data = query.data && address && query.data.account.toLowerCase() === address.toLowerCase() ? query.data : undefined;
-  const reading = address !== undefined && data === undefined && !query.isError;
+  // A failed read with nothing to show; a failed refresh keeps the last record on the page.
+  const failed = address !== undefined && query.isError && data === undefined;
+  // The account's sheets render while they are read, so nothing jumps and the sheet numbers hold when the
+  // data arrives; they leave only when the read failed (the registry sheet says why, with Retry).
+  const accountSheets = address !== undefined && !failed;
   const source = (contract: string): ReactNode =>
     data ? <SourceLine source={contract} chainId={protocol.chainId} block={data.head.number} at={data.now} /> : undefined;
   const record = data?.provider ?? null;
@@ -135,13 +139,13 @@ function ProvideView() {
   return (
     <>
       <section aria-labelledby="registry-head" className="min-w-0">
-        <SheetHeader sheet={1} label="Record" title="Registry" id="registry-head" dek={registryDek(data, address !== undefined)} aside={source('ProviderRegistry')} />
+        <SheetHeader sheet={1} label="Record" title="Registry" id="registry-head" dek={registryDek(data, address !== undefined, failed)} aside={source('ProviderRegistry')} />
         <div className="mt-8 min-w-0">
           {!address ? (
             <ConnectPrompt chainId={protocol.chainId} purpose="register a node and sell capacity" accounts={PROVIDE_DEMO_ACCOUNTS} />
-          ) : query.isError ? (
+          ) : failed ? (
             <ErrorState label="Could not read your provider record" error={query.error} onRetry={() => void query.refetch()} />
-          ) : reading || !data ? (
+          ) : !data ? (
             <Loading chainId={protocol.chainId} />
           ) : (
             <div className="grid min-w-0 gap-x-6 gap-y-10 lg:grid-cols-12">
@@ -152,7 +156,8 @@ function ProvideView() {
                   <RegisterForm protocol={protocol} params={data.params} form={form} onChange={setForm} backend={backend} onBackend={onBackend} />
                 )}
               </div>
-              <div className="min-w-0 lg:col-span-5">
+              {/* Beside a long form the map stays in view (under the sticky header) as the fields fill in. */}
+              <div className="min-w-0 lg:sticky lg:top-[calc(var(--a-header)+16px)] lg:col-span-5 lg:self-start">
                 {record ? (
                   <NodeMap name={record.metadata?.name ?? ''} hardware={record.metadata?.hardware} region={record.region} kind={record.kind} source="record" />
                 ) : (
@@ -164,34 +169,44 @@ function ProvideView() {
         </div>
       </section>
 
-      {data ? (
+      {accountSheets ? (
         <>
           <section aria-labelledby="collateral-head" className="min-w-0">
-            <SheetHeader sheet={2} label="Backing" title="Collateral" id="collateral-head" dek={collateralDek(data)} aside={source('CapacityExchange')} />
+            <SheetHeader
+              sheet={2}
+              label="Backing"
+              title="Collateral"
+              id="collateral-head"
+              dek={data ? collateralDek(data) : 'Reading your collateral: what is deposited, what your open sales require and what is free.'}
+              aside={source('CapacityExchange')}
+            />
             <div className="mt-8 min-w-0">
-              <CollateralPanel protocol={protocol} data={data} symbol={symbol} primary={record !== null} />
+              {data ? <CollateralPanel protocol={protocol} data={data} symbol={symbol} primary={record !== null} /> : <Loading chainId={protocol.chainId} />}
             </div>
           </section>
 
           <section aria-labelledby="asks-head" className="min-w-0">
-            <SheetHeader sheet={3} label="Orders" title="Your asks" id="asks-head" dek={asksDek(data)} aside={source('CapacityExchange')} />
-            <div className="mt-8 min-w-0">
-              <AsksTable protocol={protocol} data={data} />
-            </div>
+            <SheetHeader sheet={3} label="Orders" title="Your asks" id="asks-head" dek={data ? asksDek(data) : 'Reading your resting asks.'} aside={source('CapacityExchange')} />
+            <div className="mt-8 min-w-0">{data ? <AsksTable protocol={protocol} data={data} /> : <Loading chainId={protocol.chainId} />}</div>
           </section>
 
           <section aria-labelledby="positions-head" className="min-w-0">
-            <SheetHeader sheet={4} label="Outcomes" title="Positions" id="positions-head" dek={positionsDek(data)} aside={source('CapacityExchange')} />
-            <div className="mt-8 min-w-0">
-              <PositionsTable protocol={protocol} data={data} />
-            </div>
+            <SheetHeader
+              sheet={4}
+              label="Outcomes"
+              title="Positions"
+              id="positions-head"
+              dek={data ? positionsDek(data) : 'Reading your positions and how each settled.'}
+              aside={source('CapacityExchange')}
+            />
+            <div className="mt-8 min-w-0">{data ? <PositionsTable protocol={protocol} data={data} /> : <Loading chainId={protocol.chainId} />}</div>
           </section>
         </>
       ) : null}
 
       <section aria-labelledby="node-head" className="min-w-0">
         <SheetHeader
-          sheet={data ? 5 : 2}
+          sheet={accountSheets ? 5 : 2}
           label="Setup"
           title="Node"
           id="node-head"
@@ -212,7 +227,7 @@ function ProvideView() {
       {address ? (
         <section aria-labelledby="measure-head" className="min-w-0">
           <SheetHeader
-            sheet={data ? 6 : 3}
+            sheet={accountSheets ? 6 : 3}
             label="Live"
             title="Gateway measurement"
             id="measure-head"

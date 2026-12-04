@@ -18,12 +18,13 @@ import { GATEWAY_PLACEHOLDER, sampleGateway } from '../../lib/use.js';
 import { cx, FIELD_LABEL, LABEL, NIGHT_PANEL, SEGMENT, SEGMENT_ITEM } from '../atlas/classes.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot } from '../atlas/StatusDot.js';
+import { NBSP } from '../atlas/tokens.js';
 import { CodeBlock } from '../CodeBlock.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { ServiceNotice } from '../ServiceNotice.js';
 import { Empty, ErrorState } from '../States.js';
 import { Missing } from '../Value.js';
-import { CautionText, PanelHead } from '../use/parts.js';
+import { CautionText, Head2, PanelHead } from '../use/parts.js';
 
 export interface NodeSetupProps {
   readonly protocol: DeployedProtocol;
@@ -121,10 +122,10 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
       block: true,
       render: (n) => (n.models.length ? <span className="break-code">{n.models.map((mo) => mo.id).join(', ')}</span> : <Missing why="the node announced no model" />),
     },
-    { key: 'since', header: 'Connected (UTC)', label: 'Connected', align: 'right', nowrap: true, hidePhone: true, render: (n) => timeCell(isoSeconds(n.connectedAt)) },
-    { key: 'jobs', header: 'Jobs ok / failed', label: 'Jobs', align: 'right', render: (n) => `${countText(n.jobsCompleted)} / ${countText(n.jobsFailed)}` },
-    { key: 'inflight', header: 'In flight', align: 'right', hidePhone: true, render: (n) => countText(n.inflight) },
-    { key: 'speed', header: 'Last speed', align: 'right', nowrap: true, render: (n) => (n.tokPerSec === null ? <Missing why="no job or probe yet" /> : tokText(n.tokPerSec)) },
+    { key: 'since', header: <Head2 first="Connected" second="(UTC)" />, label: 'Connected', align: 'right', nowrap: true, hidePhone: true, render: (n) => timeCell(isoSeconds(n.connectedAt)) },
+    { key: 'jobs', header: <Head2 first="Jobs ok" second="/ failed" />, label: `Jobs ok${NBSP}/${NBSP}failed`, align: 'right', render: (n) => `${countText(n.jobsCompleted)} / ${countText(n.jobsFailed)}` },
+    { key: 'inflight', header: <Head2 first="In" second="flight" />, label: 'In flight', align: 'right', hidePhone: true, render: (n) => countText(n.inflight) },
+    { key: 'speed', header: <Head2 first="Last" second="speed" />, label: 'Last speed', align: 'right', nowrap: true, render: (n) => (n.tokPerSec === null ? <Missing why="no job or probe yet" /> : tokText(n.tokPerSec)) },
   ];
 
   type Seat = { readonly series: GatewaySeries; readonly seller: GatewaySeller };
@@ -137,7 +138,7 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
       render: (s) =>
         s.seller.connected ? <StatusDot tone="ink" label="Connected" /> : <StatusDot tone="down" hollow label="Offline" title="no node of this provider is connected" />,
     },
-    { key: 'probes', header: 'Probes passed', label: 'Probes', align: 'right', render: (s) => `${countText(s.seller.probesPassed)} / ${countText(s.seller.probes)}` },
+    { key: 'probes', header: <Head2 first="Probes" second="passed" />, label: 'Probes passed', align: 'right', render: (s) => `${countText(s.seller.probesPassed)} / ${countText(s.seller.probes)}` },
     {
       key: 'availability',
       header: 'Availability',

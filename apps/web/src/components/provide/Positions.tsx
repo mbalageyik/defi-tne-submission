@@ -4,22 +4,34 @@
  * from collateral, then the fund), or settled without a report (counted as delivered in full). A
  * shortfall reads in caution, with its numbers in words (docs/DESIGN.md §2.2).
  */
+import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Source } from '@tne/sdk';
 import { sourceChip } from '../../lib/chips.js';
-import { bpsText, countText, lotsText, moneyText, provenanceText, timeCell } from '../../lib/format.js';
+import { bpsText, countText, lotsText, moneyText, plural, provenanceText, timeCell } from '../../lib/format.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
-import { askFillOf, planCancel, planSettle, positionOutcome, type OutcomeKind, type ProviderAsk, type ProviderConsole, type ProviderPosition } from '../../lib/provide.js';
+import {
+  askFillOf,
+  foldPositions,
+  planCancel,
+  planSettle,
+  positionOutcome,
+  type OutcomeKind,
+  type ProviderAsk,
+  type ProviderConsole,
+  type ProviderPosition,
+} from '../../lib/provide.js';
 import { isSnapshotChain } from '../../lib/snapshot.js';
+import { buttonClass } from '../atlas/classes.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { LinkArrow } from '../atlas/icons.js';
 import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
-import { DataTable, type Column } from '../DataTable.js';
+import { DataTable, TableRow, type Column } from '../DataTable.js';
 import { Empty } from '../States.js';
 import { StatusChip } from '../StatusChip.js';
 import { TxButton } from '../TxButton.js';
 import { Missing, Price } from '../Value.js';
-import { CautionText, LINK, PhaseDot } from '../use/parts.js';
+import { CautionText, Head2, LINK, PhaseDot } from '../use/parts.js';
 
 /** A series ticker as a link to its page: mono, wrapping only at its dots. */
 export function SeriesLink({ seriesId, ticker }: { readonly seriesId: bigint; readonly ticker: string }) {
@@ -35,11 +47,12 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
     { key: 'series', header: 'Series', primary: true, render: (a) => <SeriesLink seriesId={a.seriesId} ticker={a.ticker} /> },
     { key: 'id', header: 'Order', mono: true, nowrap: true, render: (a) => `#${a.id}` },
     { key: 'source', header: 'Source', render: (a) => <StatusChip chip={sourceChip(a.source)} /> },
-    { key: 'price', header: 'Price · $/M dTok', label: 'Price', align: 'right', render: (a) => <Price value={a.price} kind="posted" /> },
-    { key: 'left', header: 'Lots left', align: 'right', render: (a) => `${countText(a.remaining)} of ${countText(a.lots)}` },
+    { key: 'price', header: <Head2 first="Price ·" second="$/M dTok" />, label: 'Price', align: 'right', render: (a) => <Price value={a.price} kind="posted" /> },
+    { key: 'left', header: <Head2 first="Lots" second="left" />, label: 'Lots left', align: 'right', render: (a) => `${countText(a.remaining)} of ${countText(a.lots)}` },
     {
       key: 'fills',
-      header: 'Fills now',
+      header: <Head2 first="Fills" second="now" />,
+      label: 'Fills now',
       align: 'right',
       hidePhone: true,
       render: (a) => {
@@ -57,7 +70,7 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
         );
       },
     },
-    { key: 'placed', header: 'Placed (UTC)', label: 'Placed', align: 'right', nowrap: true, hidePhone: true, render: (a) => timeCell(a.createdAt) },
+    { key: 'placed', header: <Head2 first="Placed" second="(UTC)" />, label: 'Placed', align: 'right', nowrap: true, hidePhone: true, render: (a) => timeCell(a.createdAt) },
     {
       key: 'action',
       header: <span className="sr-only">Action</span>,
@@ -117,13 +130,31 @@ export function DeliveredCell({ bps, title }: { readonly bps: number; readonly t
   );
 }
 
+/** The summary of the folded positions: "16 series settled, delivered in full · 64 lots · $87.43 paid". */
+export function positionsFoldText(n: number, lots: bigint, paid: bigint): string {
+  return `${plural(n, 'series', 'series')} settled, delivered in full · ${lotsText(lots)} · ${moneyText(paid)} paid`;
+}
+
 export function PositionsTable({ protocol, data }: { readonly protocol: DeployedProtocol; readonly data: ProviderConsole }) {
   const recorded = isSnapshotChain(protocol.chainId);
+  const [open, setOpen] = useState(false);
+  const foldId = useId();
+  const { active, done, doneLots, donePaid } = foldPositions(data.positions);
   const columns: Column<ProviderPosition>[] = [
-    { key: 'series', header: 'Series', primary: true, render: (p) => <SeriesLink seriesId={p.seriesId} ticker={p.ticker} /> },
+    {
+      // The series' state reads under its ticker: one column fewer, so the table fits a tablet's column.
+      key: 'series',
+      header: <Head2 first="Series ·" second="state" />,
+      primary: true,
+      render: (p) => (
+        <span className="flex flex-col items-start gap-1 py-1">
+          <SeriesLink seriesId={p.seriesId} ticker={p.ticker} />
+          <PhaseDot phase={p.phase} recorded={recorded} />
+        </span>
+      ),
+    },
     { key: 'lots', header: 'Lots', align: 'right', render: (p) => countText(p.lots) },
     { key: 'notional', header: 'Notional', align: 'right', render: (p) => moneyText(p.notional) },
-    { key: 'phase', header: 'Series state', label: 'State', render: (p) => <PhaseDot phase={p.phase} recorded={recorded} /> },
     {
       key: 'delivered',
       header: 'Delivered',
@@ -146,7 +177,8 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
     { key: 'payout', header: 'Payout', align: 'right', render: (p) => (p.settled ? moneyText(p.sellerPayout) : <Missing why="known after settlement" />) },
     {
       key: 'collateral',
-      header: 'From collateral',
+      header: <Head2 first="From" second="collateral" />,
+      label: 'From collateral',
       align: 'right',
       hidePhone: true,
       render: (p) => (p.settled ? moneyText(p.collateralSlashed) : <Missing why="known after settlement" />),
@@ -181,18 +213,46 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
       },
     },
   ];
+  // The folded rows stay in the DOM (hidden until opened), so the table holds every position.
+  const fold =
+    done.length > 0 ? (
+      <>
+        <tbody>
+          <tr>
+            <td colSpan={columns.length} data-primary="">
+              <span className="flex flex-wrap items-center gap-x-4 gap-y-2 py-1">
+                <span className="text-ui text-fg-2">{positionsFoldText(done.length, doneLots, donePaid)}</span>
+                <button type="button" className={buttonClass('secondary', 'sm')} aria-expanded={open} aria-controls={foldId} onClick={() => setOpen((o) => !o)}>
+                  {open ? 'Hide them' : 'Show them'}
+                </button>
+              </span>
+            </td>
+          </tr>
+        </tbody>
+        <tbody id={foldId} hidden={!open}>
+          {done.map((p, i) => (
+            <TableRow key={String(p.seriesId)} columns={columns} row={p} index={i} />
+          ))}
+        </tbody>
+      </>
+    ) : null;
   return (
     <DataTable
       label="Your positions"
       mobile="stack2"
       columns={columns}
-      rows={data.positions}
+      rows={active}
       rowKey={(p) => String(p.seriesId)}
+      after={fold}
       empty={
-        <Empty label="No positions yet">
-          A position opens when a buyer fills one of your primary asks; it settles after the delivery window from the attested
-          delivery report.
-        </Empty>
+        done.length > 0 ? (
+          <span className="text-caption text-fg-2">Nothing open: every position is settled and delivered in full.</span>
+        ) : (
+          <Empty label="No positions yet">
+            A position opens when a buyer fills one of your primary asks; it settles after the delivery window from the attested
+            delivery report.
+          </Empty>
+        )
       }
       caption={provenanceText({
         chainId: protocol.chainId,

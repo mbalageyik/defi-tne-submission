@@ -52,17 +52,33 @@ export function collateralBar(c: { readonly deposited: bigint; readonly required
 
 const HATCH = { backgroundImage: 'repeating-linear-gradient(135deg, var(--a-caution-mark) 0 1.5px, transparent 1.5px 5px)' } as const;
 
-/** The deposit as a bar: locked (ink), free (light, outlined), short (caution hatch), and the asks' need as a dashed caution tick. */
-function Bar({ bar, label }: { readonly bar: CollateralBar; readonly label: string }) {
+/**
+ * The deposit as a bar: locked (ink), free (light, outlined), short (caution hatch), and the asks' need as
+ * a dashed caution tick. Under it a scale like a map's: end ticks, $0 on the left and the bar's full
+ * length on the right. With nothing deposited or required the bar is an empty track and has no scale.
+ */
+function Bar({ bar, label, full }: { readonly bar: CollateralBar; readonly label: string; readonly full: bigint }) {
   const pct = (v: number): string => `${(v * 100).toFixed(3)}%`;
+  const empty = full === 0n;
   return (
-    <div role="img" aria-label={label} className="relative h-4 w-full">
-      <div className="flex h-full w-full">
-        {bar.locked > 0 ? <div className="h-full bg-fg" style={{ width: pct(bar.locked) }} /> : null}
-        {bar.free > 0 ? <div className="h-full border border-edge bg-inset" style={{ width: pct(bar.free) }} /> : null}
-        {bar.short > 0 ? <div className="h-full border border-caution-mark bg-caution-wash" style={{ width: pct(bar.short), ...HATCH }} /> : null}
+    <div className="min-w-0">
+      <div role="img" aria-label={label} className={cx('relative h-4 w-full', empty && 'border border-rule-2')}>
+        <div className="flex h-full w-full">
+          {bar.locked > 0 ? <div className="h-full bg-fg" style={{ width: pct(bar.locked) }} /> : null}
+          {bar.free > 0 ? <div className="h-full border border-edge bg-inset" style={{ width: pct(bar.free) }} /> : null}
+          {bar.short > 0 ? <div className="h-full border border-caution-mark bg-caution-wash" style={{ width: pct(bar.short), ...HATCH }} /> : null}
+        </div>
+        {bar.needed !== null ? <div className="absolute -top-1.5 -bottom-1.5 border-l-2 border-dashed border-caution-mark" style={{ left: `calc(${pct(bar.needed)} - 1px)` }} /> : null}
       </div>
-      {bar.needed !== null ? <div className="absolute -top-1.5 -bottom-1.5 border-l-2 border-dashed border-caution-mark" style={{ left: `calc(${pct(bar.needed)} - 1px)` }} /> : null}
+      {empty ? null : (
+        <div aria-hidden="true" className="mt-1.5">
+          <div className="h-1.5 border-x border-b border-edge" />
+          <div className="mt-1 flex justify-between gap-4 font-mono text-label text-fg-3">
+            <span>$0</span>
+            <span>{moneyText(full)}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -92,6 +108,7 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
   const toFill = collateralToFill(data);
   const exposed = collateral.exposureKnown;
   const bar = collateralBar(collateral, toFill?.needed);
+  const full = [collateral.deposited, collateral.required, toFill?.needed ?? 0n].reduce((m, v) => (v > m ? v : m), 0n);
   const shortBy = collateral.required > collateral.deposited ? collateral.required - collateral.deposited : 0n;
   const unlimited = allowanceText(data.allowance) === 'unlimited';
   return (
@@ -113,19 +130,30 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
       <div className="min-w-0">
         <Bar
           bar={bar}
-          label={`Collateral: ${moneyText(collateral.deposited)} deposited, ${moneyText(collateral.required)} required, ${moneyText(collateral.free)} free${
-            shortBy > 0n ? `, ${moneyText(shortBy)} short` : ''
-          }${toFill && toFill.needed > collateral.required ? `; the resting asks need ${moneyText(toFill.needed)} to fill` : ''}.`}
+          full={full}
+          label={
+            full === 0n
+              ? 'Collateral: nothing deposited and nothing required yet.'
+              : `Collateral: ${moneyText(collateral.deposited)} deposited, ${moneyText(collateral.required)} required, ${moneyText(collateral.free)} free${
+                  shortBy > 0n ? `, ${moneyText(shortBy)} short` : ''
+                }${toFill && toFill.needed > collateral.required ? `; the resting asks need ${moneyText(toFill.needed)} to fill` : ''}.`
+          }
         />
         <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1.5 text-caption text-fg-2">
-          <li className="inline-flex items-center gap-2">
-            <Swatch kind="locked" />
-            backs open sales {moneyText(collateral.required < collateral.deposited ? collateral.required : collateral.deposited)}
-          </li>
-          <li className="inline-flex items-center gap-2">
-            <Swatch kind="free" />
-            free {moneyText(collateral.free)}
-          </li>
+          {full === 0n ? (
+            <li>Nothing deposited and nothing required yet: a deposit fills the bar.</li>
+          ) : (
+            <>
+              <li className="inline-flex items-center gap-2">
+                <Swatch kind="locked" />
+                backs open sales {moneyText(collateral.required < collateral.deposited ? collateral.required : collateral.deposited)}
+              </li>
+              <li className="inline-flex items-center gap-2">
+                <Swatch kind="free" />
+                free {moneyText(collateral.free)}
+              </li>
+            </>
+          )}
           {shortBy > 0n ? (
             <li className="inline-flex items-center gap-2 text-caution">
               <Swatch kind="short" />

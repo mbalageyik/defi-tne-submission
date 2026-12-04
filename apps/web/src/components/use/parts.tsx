@@ -84,6 +84,20 @@ export function KeyValues({ items, columns = 2, className }: { readonly items: r
 }
 
 /**
+ * A table column head on two lines ("Price ·" over "$/M dTok"), so a dense table fits its column instead
+ * of scrolling: below 1024 px only (a tablet), or always for tables that sit side by side. Its text, and so
+ * the column's accessible name, is the same at every width. Give the column a plain `label` for the
+ * stacked phone layout.
+ */
+export function Head2({ first, second, always = false }: { readonly first: string; readonly second: string; readonly always?: boolean }) {
+  return (
+    <>
+      {first} <span className={always ? 'block' : 'max-lg:block'}>{second}</span>
+    </>
+  );
+}
+
+/**
  * The head row of a night instrument panel (docs/DESIGN.md §3.4): its label and caption on the left,
  * a status or controls on the right.
  */

@@ -111,7 +111,7 @@ function UseView() {
       <section aria-labelledby="holdings-head" className="min-w-0">
         <SheetHeader sheet={1} label="Units" title="Holdings" id="holdings-head" dek={holdingsDek(view, symbol)} aside={view ? <SourceLine source="CapacityToken" chainId={protocol.chainId} block={view.head.number} at={view.now} /> : undefined} />
         <div className="mt-8 flex min-w-0 flex-col gap-8">
-          {query.isError ? (
+          {query.isError && !view ? (
             <ErrorState label="Could not read your holdings" error={query.error} onRetry={() => void query.refetch()} />
           ) : view ? (
             <>
@@ -130,7 +130,8 @@ function UseView() {
           <div className="min-w-0 lg:col-span-5">
             <ApiKeyPanel account={address} protocol={protocol} />
           </div>
-          <div className="min-w-0 lg:col-span-7">
+          {/* The key panel runs taller than the code card: the card stays in view beside it (under the sticky header). */}
+          <div className="min-w-0 lg:sticky lg:top-[calc(var(--a-header)+16px)] lg:col-span-7 lg:self-start">
             <Quickstart chainId={protocol.chainId} seriesId={pin} />
           </div>
         </div>

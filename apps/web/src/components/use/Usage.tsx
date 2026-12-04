@@ -23,7 +23,7 @@ import { DataTable, type Column } from '../DataTable.js';
 import { ServiceNotice } from '../ServiceNotice.js';
 import { Empty, ErrorState } from '../States.js';
 import { Account, Missing } from '../Value.js';
-import { PanelHead } from './parts.js';
+import { Head2, PanelHead } from './parts.js';
 
 type Lang = 'curl' | 'javascript' | 'python';
 const LANGS: readonly { readonly id: Lang; readonly label: string; readonly title: string }[] = [
@@ -127,7 +127,11 @@ export function UsagePanel({
     return <ServiceNotice service="gateway" status={gateway} what="Usage (requests, metered dTok and receipts per series) is counted by the metering gateway." />;
   }
   if (apiKey === undefined) {
-    return <Empty label="No key yet">Sign an API key above: the gateway answers usage questions for the key's wallet only.</Empty>;
+    return isSnapshotChain(protocol.chainId) ? (
+      <Empty label="No key in the recording">The gateway answers usage questions for a signed key's wallet only, and nothing can be signed on the Demo snapshot.</Empty>
+    ) : (
+      <Empty label="No key yet">Sign an API key above: the gateway answers usage questions for the key's wallet only.</Empty>
+    );
   }
   const shown = liveGatewayBase(protocol.chainId);
   if (q.error) return <ErrorState label={shown ? `The gateway at ${shown} did not answer` : 'The recorded gateway did not answer'} error={q.error} onRetry={() => void q.refetch()} />;
@@ -140,18 +144,18 @@ export function UsagePanel({
   const entitlementColumns: Column<Entitlement>[] = [
     { key: 'series', header: 'Series', primary: true, render: (e) => <KeyText text={e.ticker} /> },
     { key: 'lots', header: 'Units', align: 'right', render: (e) => countText(e.lots) },
-    { key: 'rate', header: 'Rate dTok/min', label: 'Rate', align: 'right', render: (e) => dTokText(e.ratePerMinuteDTok) },
+    { key: 'rate', header: <Head2 first="Rate" second="dTok/min" always />, label: 'Rate dTok/min', align: 'right', render: (e) => dTokText(e.ratePerMinuteDTok) },
     {
       key: 'bucket',
-      header: 'Available now dTok',
-      label: 'Available now',
+      header: <Head2 first="Available" second="now dTok" always />,
+      label: 'Available now dTok',
       align: 'right',
       render: (e) => {
         const b = u?.buckets.find((k) => k.seriesId === e.seriesId);
         return b ? dTokText(b.levelDTok) : <Missing why="no request drawn on this series yet: the bucket is full" />;
       },
     },
-    { key: 'end', header: 'Window ends (UTC)', label: 'Ends', align: 'right', nowrap: true, render: (e) => timeCell(e.end) },
+    { key: 'end', header: <Head2 first="Window ends" second="(UTC)" always />, label: 'Window ends', align: 'right', nowrap: true, render: (e) => timeCell(e.end) },
   ];
 
   type SeriesUsage = GatewayUsage['series'][number];
@@ -159,7 +163,7 @@ export function UsagePanel({
     { key: 'series', header: 'Series', primary: true, render: (s) => <KeyText text={ticker(s.seriesId)} /> },
     { key: 'requests', header: 'Requests', align: 'right', render: (s) => countText(s.requests) },
     { key: 'failed', header: 'Failed', align: 'right', render: (s) => <span className={s.failed > 0 ? 'text-down' : undefined}>{countText(s.failed)}</span> },
-    { key: 'dtok', header: 'Metered dTok', label: 'Metered', align: 'right', render: (s) => dTokText(s.dTok) },
+    { key: 'dtok', header: <Head2 first="Metered" second="dTok" always />, label: 'Metered dTok', align: 'right', render: (s) => dTokText(s.dTok) },
   ];
 
   const receiptColumns: Column<GatewayReceipt>[] = [

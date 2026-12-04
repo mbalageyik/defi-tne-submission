@@ -286,6 +286,27 @@ export function positionOutcome(p: Pick<ProviderPosition, 'settled' | 'defaulted
   return { kind: 'delivered', label: 'Delivered', detail: 'Delivered in full: paid the notional less the seller fee' };
 }
 
+/**
+ * The positions table puts what still needs the provider (open, settleable, short, settled without a
+ * report) first and folds the positions that need nothing more, settled and delivered in full, under one
+ * summary row (docs/DESIGN.md §4.6), with the lots they sold and what they paid.
+ */
+export function foldPositions(positions: readonly ProviderPosition[]): {
+  readonly active: readonly ProviderPosition[];
+  readonly done: readonly ProviderPosition[];
+  readonly doneLots: bigint;
+  readonly donePaid: bigint;
+} {
+  const isDone = (p: ProviderPosition): boolean => positionOutcome(p).kind === 'delivered';
+  const done = positions.filter(isDone);
+  return {
+    active: positions.filter((p) => !isDone(p)),
+    done,
+    doneLots: done.reduce((t, p) => t + p.lots, 0n),
+    donePaid: done.reduce((t, p) => t + p.sellerPayout, 0n),
+  };
+}
+
 // ── The console loader ────────────────────────────────────────────────────────────────────
 
 export interface ProviderConsole {
@@ -653,10 +674,10 @@ export function planSettle(protocol: DeployedProtocol, seriesId: bigint, seller:
 export type NodeBackend = 'ollama' | 'vllm' | 'llamacpp' | 'mock';
 
 export const NODE_BACKENDS: readonly { readonly id: NodeBackend; readonly label: string; readonly note: string }[] = [
-  { id: 'ollama', label: 'Ollama', note: 'open weights on a Mac or a GPU box; the weights digest comes from Ollama' },
-  { id: 'vllm', label: 'vLLM', note: 'OpenAI-compatible server for GPU clusters' },
-  { id: 'llamacpp', label: 'llama.cpp', note: 'llama-server with a GGUF file, OpenAI-compatible' },
-  { id: 'mock', label: 'Mock', note: 'deterministic text at a fixed speed, for demos and tests' },
+  { id: 'ollama', label: 'Ollama', note: 'Open weights on a Mac or a GPU box; the weights digest comes from Ollama' },
+  { id: 'vllm', label: 'vLLM', note: 'An OpenAI-compatible server for GPU clusters' },
+  { id: 'llamacpp', label: 'llama.cpp', note: 'The llama-server binary with a GGUF file, OpenAI-compatible' },
+  { id: 'mock', label: 'Mock', note: 'Deterministic text at a fixed speed, for demos and tests' },
 ];
 
 export interface NodeCommandInput {

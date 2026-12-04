@@ -21,7 +21,7 @@ import { Stat } from '../Stat.js';
 import { Empty } from '../States.js';
 import { TxButton } from '../TxButton.js';
 import { Missing } from '../Value.js';
-import { LINK, PhaseDot } from './parts.js';
+import { Head2, LINK, PhaseDot } from './parts.js';
 
 /** What the holder can do with a holding now, for the action cell. */
 export function holdingAction(h: Pick<Holding, 'phase' | 'payout'>): { readonly redeem: boolean; readonly text: string } {
@@ -96,11 +96,11 @@ export function HoldingsTable({ protocol, view, symbol }: { readonly protocol: D
     { key: 'units', header: 'Units', align: 'right', render: (h) => countText(h.units) },
     { key: 'window', header: 'Delivery window (UTC)', label: 'Window', block: true, render: (h) => windowText(h.series.start, h.series.end) },
     { key: 'state', header: 'State', render: (h) => <PhaseDot phase={h.phase} recorded={recorded} /> },
-    { key: 'rate', header: 'Rate dTok/min', label: 'Rate', align: 'right', render: (h) => countText(h.ratePerMinute) },
+    { key: 'rate', header: <Head2 first="Rate" second="dTok/min" />, label: 'Rate dTok/min', align: 'right', render: (h) => countText(h.ratePerMinute) },
     {
       key: 'payout',
-      header: `Redemption · ${symbol}`,
-      label: 'Redemption',
+      header: <Head2 first="Redemption ·" second={symbol} />,
+      label: `Redemption · ${symbol}`,
       align: 'right',
       render: (h) => (h.payout === null ? <Missing why="known once every seller is settled" /> : moneyText(h.payout)),
     },
@@ -113,7 +113,7 @@ export function HoldingsTable({ protocol, view, symbol }: { readonly protocol: D
         const a = holdingAction(h);
         return a.redeem ? (
           <span className="block max-md:[&_button]:w-full">
-            <TxButton protocol={protocol} small label="Redeem" plan={planRedeem(protocol, h)} />
+            <TxButton protocol={protocol} small variant="secondary" label="Redeem" plan={planRedeem(protocol, h)} />
           </span>
         ) : (
           <span className="text-caption text-fg-2">{a.text}</span>
@@ -127,7 +127,7 @@ export function HoldingsTable({ protocol, view, symbol }: { readonly protocol: D
         <tbody>
           <tr>
             <td colSpan={columns.length} data-primary="">
-              <span className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-1">
+              <span className="flex flex-wrap items-center gap-x-4 gap-y-2 py-1">
                 <span className="text-ui text-fg-2">{foldText(done, totals.doneUnits)}</span>
                 <button type="button" className={buttonClass('secondary', 'sm')} aria-expanded={open} aria-controls={foldId} onClick={() => setOpen((o) => !o)}>
                   {open ? 'Hide them' : 'Show them'}
