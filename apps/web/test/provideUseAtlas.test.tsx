@@ -13,21 +13,46 @@ import { WagmiProvider } from 'wagmi';
 import { zeroAddress, zeroHash } from 'viem';
 import { DEFAULT_EXCHANGE_PARAMS, ProviderKind, ProviderStatus, providerEntityId, seriesTicker, Source } from '@tne/sdk';
 import { CollateralPanel } from '../src/components/provide/Collateral.js';
+import { Eligibility } from '../src/components/provide/Registry.js';
 import { namedPlace, nodePlaceText } from '../src/components/provide/NodeMap.js';
 import { GatewayMeasurement, NodeSetup } from '../src/components/provide/NodeSetup.js';
 import { AsksTable, PositionsTable, positionsFoldText, settleNote } from '../src/components/provide/Positions.js';
 import { EMPTY_REGISTRATION } from '../src/components/provide/Registry.js';
 import { ToastProvider } from '../src/components/Toast.js';
-import { HoldingsStrip, HoldingsTable } from '../src/components/use/Holdings.js';
-import { gluedUtc, windowCellParts } from '../src/components/use/parts.js';
-import { RECORDED_CONSOLE, tryItBlocker } from '../src/components/use/TryIt.js';
-import { UsagePanel } from '../src/components/use/Usage.js';
-import { measureSheet, registryDek } from '../src/pages/Provide.js';
+import { ActionNote, holdingColumns, HoldingsStrip, HoldingsTable } from '../src/components/use/Holdings.js';
+import {
+  CaptionLine,
+  followsGateway,
+  GATEWAY_MAX_LEAD,
+  glueDek,
+  glueLast,
+  gluedUtc,
+  KeepTail,
+  PlaceholderNote,
+  windowCellParts,
+} from '../src/components/use/parts.js';
+import { RECORDED_CONSOLE, TryIt, tryItBlocker } from '../src/components/use/TryIt.js';
+import { Quickstart, SnippetNote, UsagePanel } from '../src/components/use/Usage.js';
+import { holdingsDek } from '../src/pages/Use.js';
+import { measureSheet, registerVia, registryDek } from '../src/pages/Provide.js';
+import { explainError } from '../src/lib/errors.js';
 import { timeCell, timeText } from '../src/lib/format.js';
 import { parseProviders, parseUsage } from '../src/lib/gateway.js';
 import { parsePlace } from '../src/lib/geo.js';
 import type { SeriesBookData } from '../src/lib/market.js';
-import { foldPositions, NODE_BACKENDS, registrationMetadataURI, toRegistryRecord, type ProviderConsole, type ProviderPosition, type RegistryRecord } from '../src/lib/provide.js';
+import {
+  eligibilityParts,
+  eligibilityText,
+  foldPositions,
+  NODE_BACKENDS,
+  nodeCommands,
+  REGISTER_NOTES,
+  registrationMetadataURI,
+  toRegistryRecord,
+  type ProviderConsole,
+  type ProviderPosition,
+  type RegistryRecord,
+} from '../src/lib/provide.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
 import type { Holding, HoldingsView } from '../src/lib/use.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
@@ -345,7 +370,7 @@ describe('times, separators and windows never break badly', () => {
       title: `The delivery window ends ${timeText(END)}; the position settles from then, from the attested delivery report.`,
     });
     const grace = END + 1_800n;
-    assert.equal(settleNote({ settle: { can: false, reason: 'Waiting for the delivery report', until: grace }, series: { end: END } }).text, `Settles once reported, or from ${gluedUtc(grace)}`);
+    assert.equal(settleNote({ settle: { can: false, reason: 'Waiting for the delivery report', until: grace }, series: { end: END } }).text, `Settles once reported, or from${NBSP}${gluedUtc(grace)}`);
     assert.match(settleNote({ settle: { can: false, reason: 'Waiting for the delivery report', until: grace }, series: { end: END } }).title, /as delivered in full from .* when the grace period ends\.$/);
     assert.equal(settleNote({ settle: { can: false, reason: 'No primary position' }, series: { end: END } }).text, 'No primary position');
   });
@@ -378,5 +403,152 @@ describe('the gateway sheet on the Demo snapshot, and the node map caption', () 
     assert.match(t, /The Demo snapshot replays a gateway it recorded; there is none to call\./);
     assert.doesNotMatch(t, /--dev-account|Hardhat test key|local devnet only|127\.0\.0\.1/);
     assert.match(t, /The node signs with its own key file; it never sees a wallet\./);
+  });
+});
+
+describe('captions, deks and code words wrap only where they may (round 2)', () => {
+  const html = (node: ReactNode): string => renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
+
+  it('glues the last two words of a note, and a count to its noun in a dek', () => {
+    assert.equal(glueLast('of filled positions, until they settle'), `of filled positions, until they${NBSP}settle`);
+    assert.equal(glueLast('alone'), 'alone');
+    assert.equal(glueDek('18 series, 81 lots sold: 2 open, 16 settled, none short.'), `18${NBSP}series, 81${NBSP}lots sold: 2${NBSP}open, 16${NBSP}settled, none${NBSP}short.`);
+  });
+
+  it('keeps each caption part whole, glues each dot to the part before it, and a short last word to the part before that', () => {
+    const out = html(<CaptionLine text="chain 31337 · block 1,119 · n = 4 asks · prices $/M dTok" />);
+    assert.equal(
+      out,
+      `<span class="whitespace-nowrap">chain 31337</span>${NBSP}· <span class="whitespace-nowrap">block 1,119</span>${NBSP}· <span class="whitespace-nowrap">n = 4 asks</span>${NBSP}· <span class="whitespace-nowrap">prices $/M dTok</span>`,
+    );
+    // never a line that starts with "·": no plain space before any dot
+    assert.ok(!/ ·/.test(out));
+    assert.ok(html(<CaptionLine text="from your registry metadata · Mercator" />).endsWith(`${NBSP}·${NBSP}<span class="whitespace-nowrap">Mercator</span>`), 'a one-word last part travels with the part before it');
+    assert.ok(html(<CaptionLine text="D3 ZDR + resident + certified" sep=" + " />).includes(`resident</span>${NBSP}+${NBSP}<span class="whitespace-nowrap">certified</span>`), 'a plus sign is a separator too');
+  });
+
+  it('keeps the tail of a rule whole with plain spaces, for the video recorder\'s "at least $"', () => {
+    const out = html(<KeepTail text="Collateral: 10% of open notional, at least $5,000.00" words={3} />);
+    assert.equal(out, 'Collateral: 10% of open notional, <span class="whitespace-nowrap">at least $5,000.00</span>');
+  });
+
+  it('sets the placeholder address, the command and the header name as code words that never break at their hyphens', () => {
+    const note = html(<PlaceholderNote snapshot />);
+    assert.ok(note.includes('<span class="whitespace-nowrap font-mono">https://&lt;your-gateway&gt;</span>'), note);
+    assert.ok(note.includes(`with${NBSP}<span class="whitespace-nowrap font-mono">pnpm dev</span>.`), 'the command ends the note with the word before it');
+    const snippet = html(<SnippetNote seriesId={36n} />);
+    assert.ok(snippet.includes(`<span class="whitespace-nowrap font-mono">X-TNE-Series</span> pins series${NBSP}#36`), snippet);
+    assert.ok(!/ ·/.test(snippet), 'every dot is glued to the words before it');
+    assert.ok(!html(<SnippetNote seriesId={undefined} />).includes('X-TNE-Series'));
+    // the note sits under the code card, in the card's own words
+    assert.match(text(inApp(<Quickstart chainId={31337} seriesId={7n} />)), /Set TNE_API_KEY to the key you signed · model auto serves/);
+  });
+
+  it('sets what a provider may sell so a line breaks only after the grades, never inside a range', () => {
+    const r = record();
+    assert.deepEqual(eligibilityParts(r), ['G2–G4', 'EU West (EUW)', 'D0–D2']);
+    assert.equal(eligibilityText(r), 'G2–G4 · EU West (EUW) · D0–D2', 'the words are unchanged');
+    assert.equal(html(<Eligibility record={r} />), `<span class="whitespace-nowrap">G2–G4</span>${NBSP}· <span class="whitespace-nowrap">EU West (EUW)${NBSP}· D0–D2</span>`);
+    assert.equal(html(<Eligibility record={{ ...r, status: ProviderStatus.Provisional }} />), 'None yet');
+  });
+
+  it('points the register step at the form only where there is one', () => {
+    assert.equal(registerVia(true, false, false), 'form');
+    assert.equal(registerVia(false, false, false), 'connect');
+    assert.equal(registerVia(true, true, false), 'none', 'no form after a failed read');
+    assert.equal(registerVia(true, false, true), 'none', 'nothing is signed on the Demo snapshot');
+    const input = { backend: 'mock' as const, kind: ProviderKind.Local, region: 1, name: 'n', entity: '', model: '', digest: '', gatewaySocket: 'ws://x', rpcUrl: 'http://127.0.0.1:8545', devAccount: 9, registered: false };
+    const note = (via: 'form' | 'connect' | 'none') => nodeCommands({ ...input, registerVia: via }).find((b) => b.title === 'Register')?.note;
+    assert.equal(note('form'), REGISTER_NOTES.form);
+    assert.match(note('connect') ?? '', /^Or connect a wallet and register with the form on this page/);
+    assert.equal(note('none'), '');
+    const visitor = text(inApp(<NodeSetup protocol={LOCAL} account={undefined} form={EMPTY_REGISTRATION} backend="mock" onBackend={() => undefined} registered={false} registerVia="connect" />));
+    assert.ok(!visitor.includes('the form above'), visitor);
+    const snapshot = text(inApp(<NodeSetup protocol={protocol(313370)} account={ADDR.kestrel} form={EMPTY_REGISTRATION} backend="mock" onBackend={() => undefined} registered={false} registerVia="none" />));
+    assert.ok(!/Or (use|connect)/.test(snapshot), snapshot);
+  });
+
+  it('pairs units with the state in the phone blocks and leaves the rate to the strip', () => {
+    assert.deepEqual(holdingColumns(true, false), ['series', 'units', 'state', 'window', 'payout', 'action']);
+    assert.deepEqual(holdingColumns(false, true), ['series', 'units', 'window', 'state', 'payout', 'action']);
+    assert.deepEqual(holdingColumns(false, false), ['series', 'units', 'window', 'state', 'rate', 'payout', 'action']);
+  });
+
+  it('balances an action note over its lines, and keeps "nothing to redeem" whole with plain spaces', () => {
+    assert.equal(html(<ActionNote text="drawing: use the API key" />), `<span class="block text-balance text-caption text-fg-2">drawing: use the API${NBSP}key</span>`);
+    assert.equal(html(<ActionNote text="nothing to redeem" />), '<span class="whitespace-nowrap text-caption text-fg-2">nothing to redeem</span>');
+  });
+
+  it('writes money in prose as "$4.22 in tUSDC"', () => {
+    const view: HoldingsView = {
+      head: { number: 420n, timestamp: START },
+      now: START + 600n,
+      seriesCount: 5,
+      holdings: [
+        { seriesId: 8n, ticker: TICKER, series: SERIES, book: BOOK, phase: 'finalized', units: 3n, ratePerMinute: 30_000n, payout: 4_220_000n },
+        { seriesId: 7n, ticker: TICKER, series: SERIES, book: BOOK, phase: 'delivering', units: 3n, ratePerMinute: 30_000n, payout: null },
+      ],
+    };
+    const dek = holdingsDek(view, 'tUSDC').replace(/\u00a0/g, ' ');
+    assert.equal(dek, 'Drawing 30,000 dTok a minute from 1 series now; $4.22 in tUSDC to redeem from 1 series.');
+  });
+
+  it('writes the exposure formula with the minus sign', () => {
+    const exposed = { deposited: 10_000_000_000n, required: 5_000_000_000n, openNotional: 2_940_000n, exposure: 750_000n, exposureKnown: true, free: 5_000_000_000n };
+    const t = text(inApp(<CollateralPanel protocol={LOCAL} data={consoleData({ collateral: exposed })} symbol="tUSDC" />));
+    assert.ok(t.includes('max(0, R \u2212 P)'), t);
+    assert.ok(!t.includes('R - P'));
+  });
+});
+
+describe('the page clock follows the gateway, the answer is announced once (round 2)', () => {
+  it('follows a gateway chain time a little ahead of the page, never one far ahead, behind, or on the Demo snapshot', () => {
+    const now = 1_000_000n;
+    assert.equal(followsGateway(now, now + 600n, false), true, 'an idle devnet: the gateway saw the head minutes earlier');
+    assert.equal(followsGateway(now, now + GATEWAY_MAX_LEAD, false), true);
+    assert.equal(followsGateway(now, now + GATEWAY_MAX_LEAD + 1n, false), false, 'a gateway far ahead is not following this chain');
+    assert.equal(followsGateway(now, now - 5n, false), false, 'the clock only moves forward');
+    assert.equal(followsGateway(now, now + 600n, true), false, 'the Demo snapshot stands still');
+    assert.equal(followsGateway(now, undefined, false), false);
+  });
+
+  it('dates the captions by the gateway when it is ahead, so a probe is never later than the caption', () => {
+    const ahead = BigInt(Math.floor(Date.now() / 1000)) + 3_600n;
+    const providers = parseProviders({
+      chainTime: String(ahead),
+      probeIntervalSeconds: 10,
+      nodes: [],
+      series: [
+        {
+          seriesId: '7',
+          ticker: TICKER,
+          start: String(START),
+          end: String(END),
+          sellers: [{ seller: ADDR.kestrel, lots: '3', connected: true, probes: 1, probesPassed: 1, availabilityBps: 10_000, lastProbe: { at: '2026-12-02T09:07:00.000Z', chainTime: String(ahead - 5n), passed: true, tokPerSec: 480, floorTokPerSec: 60, error: null } }],
+        },
+      ],
+    });
+    const out = inApp(<GatewayMeasurement protocol={LOCAL} account={ADDR.kestrel} />, gatewayUp((qc) => qc.setQueryData([31337, 'gateway-providers', GATEWAY], providers)));
+    const t = text(out);
+    assert.ok(t.includes(`chain 31337 · ${timeText(ahead)} · n = 1 seat`), t);
+    // the gateway's address is a line of its own under the counts, and the table captions leave it out
+    assert.ok(out.includes(`<span class="block"><span class="whitespace-nowrap font-mono">${GATEWAY}</span></span>`), out);
+    assert.ok(!t.includes(`gateway ${GATEWAY}`), 'no caption repeats the address');
+  });
+
+  it('ends a revert without its reason as a sentence, never on a colon (the Holdings error line)', () => {
+    const error = Object.assign(new Error('The contract function "balanceOfBatch" reverted with the following reason:\nsomething'), {
+      shortMessage: 'The contract function "balanceOfBatch" reverted with the following reason:\nsomething',
+    });
+    assert.equal(explainError(error).title, 'The contract function "balanceOfBatch" reverted.');
+  });
+
+  it('streams the answer into a box that is not a live region, and announces what was served once', () => {
+    const holding = { seriesId: 7n, ticker: TICKER, series: SERIES, book: BOOK, phase: 'delivering' as const, units: 3n, ratePerMinute: 30_000n, payout: null };
+    const out = inApp(<TryIt protocol={LOCAL} apiKey="tne_key" holdings={[holding]} names={new Map()} />, gatewayUp());
+    const answer = /<div[^>]*role="region"[^>]*aria-label="Answer"[^>]*>/.exec(out)?.[0];
+    assert.ok(answer, out);
+    assert.ok(!answer.includes('aria-live'), answer);
+    assert.match(out, /<div role="status" class="min-w-0">/);
   });
 });

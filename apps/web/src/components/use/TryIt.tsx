@@ -3,7 +3,7 @@
  * with the key in use, drawing on a series the wallet holds in delivery; the answer streams into a box
  * that scrolls on its own, then the line of what was served and metered.
  */
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { explainError } from '../../lib/errors.js';
 import { streamChat, type ChatResult } from '../../lib/gateway.js';
@@ -18,7 +18,8 @@ import { StatusDot } from '../atlas/StatusDot.js';
 import { useFocusWhenScrolling } from '../DataTable.js';
 import { ServiceNotice } from '../ServiceNotice.js';
 import { SelectField, TextField } from '../TextField.js';
-import { CautionText, PanelHead } from './parts.js';
+import { NBSP } from '../atlas/tokens.js';
+import { CaptionLine, CautionText, glueLast, PanelHead } from './parts.js';
 import { dTokText } from './Usage.js';
 
 type Run =
@@ -29,6 +30,35 @@ type Run =
 
 /** Why the Demo snapshot's console cannot send: it replays a recorded gateway, and no key can be signed there. */
 export const RECORDED_CONSOLE = 'The Demo snapshot is a recording: no key can be signed and no request sent. Run the stack locally with pnpm dev to try one';
+
+/**
+ * Parts of a line joined by " · ", each part kept whole and each dot glued to the part before it, so the
+ * line breaks only between parts (docs/DESIGN.md §6.5). The words inside a part keep their plain spaces
+ * ("served by …", "metered … dTok": the buyer journey and the video recorder match them).
+ */
+function PartsLine({ parts }: { readonly parts: readonly ReactNode[] }) {
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          <span className="whitespace-nowrap">{part}</span>
+          {i < parts.length - 1 ? `${NBSP}· ` : null}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/** "served by Halden Compute"; a seller without a name is its address, which may wrap anywhere. */
+function servedBy(name: string | undefined, address: string): ReactNode {
+  return name ? (
+    `served by ${name}`
+  ) : (
+    <>
+      served by <span className="whitespace-normal break-code font-mono">{address}</span>
+    </>
+  );
+}
 
 /** Why the try-it box cannot send, or undefined when it can. */
 export function tryItBlocker(i: {
@@ -125,7 +155,7 @@ export function TryIt({
 
   return (
     <div className={cx(NIGHT_PANEL, 'min-w-0 p-5 md:p-6')}>
-      <PanelHead label="Console" caption="POST /v1/chat/completions · streamed · metered against your units" aside={state} />
+      <PanelHead label="Console" caption={<CaptionLine text="POST /v1/chat/completions · streamed · metered against your units" />} aside={state} />
       <div className="mt-6 grid min-w-0 gap-x-8 gap-y-6 lg:grid-cols-12">
         <div className="flex min-w-0 flex-col gap-5 lg:col-span-5">
           <SelectField label="Model" value={model} options={modelOptions} onChange={setModel} hint={models.error ? 'the gateway did not list its models' : undefined} />
@@ -141,42 +171,50 @@ export function TryIt({
                 Send
               </button>
             )}
-            {blocker && !streaming ? <span className="text-caption text-fg-2">{blocker}</span> : null}
+            {blocker && !streaming ? <span className="min-w-0 text-pretty text-caption text-fg-2">{glueLast(blocker)}</span> : null}
           </div>
         </div>
         <div className="flex min-w-0 flex-col gap-3 lg:col-span-7">
           <p className={LABEL}>Answer</p>
+          {/* Not a live region: the answer streams in token by token. What was served and metered is announced once, below. */}
           <div
             ref={out}
             role="region"
-            aria-live="polite"
             aria-label="Answer"
+            aria-busy={streaming || undefined}
             className="min-h-40 max-h-80 overflow-y-auto rounded-sm border border-rule bg-inset p-4 font-mono text-code whitespace-pre-wrap break-code text-fg"
           >
             {run.kind === 'idle' ? <span className="text-fg-3">The streamed answer appears here, token by token.</span> : run.text || (streaming ? '…' : '')}
           </div>
           {run.kind === 'failed' && run.error !== 'Stopped' ? (
-            <p className="max-w-none text-caption">
+            <p role="alert" className="max-w-none text-caption">
               <CautionText>{run.error}</CautionText>
             </p>
           ) : null}
-          {meta ? (
-            <p className="max-w-none text-caption text-fg-2">
-              {meta.model ?? 'model not reported'}
-              {meta.tne ? (
-                <>
-                  {' '}
-                  · series #{String(meta.tne.seriesId)} · served by {nameOf(names, protocol.chainId, meta.tne.provider) ?? meta.tne.provider} · metered{' '}
-                  {dTokText(meta.tne.dTok)} dTok · receipt <span className="font-mono">{meta.tne.receiptId.slice(0, 8)}</span>
-                </>
-              ) : (
-                ' · no metering block in the stream'
-              )}
-              {meta.finishReason ? ` · finish ${meta.finishReason}` : ''}
-            </p>
-          ) : streaming ? (
-            <p className="max-w-none text-caption text-fg-3">streaming from the gateway…</p>
-          ) : null}
+          <div role="status" className="min-w-0">
+            {meta ? (
+              <p className="max-w-none text-caption text-fg-2">
+                <PartsLine
+                  parts={[
+                    meta.model ?? 'model not reported',
+                    ...(meta.tne
+                      ? [
+                          `series #${String(meta.tne.seriesId)}`,
+                          servedBy(nameOf(names, protocol.chainId, meta.tne.provider), meta.tne.provider),
+                          `metered ${dTokText(meta.tne.dTok)} dTok`,
+                          <>
+                            receipt <span className="font-mono">{meta.tne.receiptId.slice(0, 8)}</span>
+                          </>,
+                        ]
+                      : ['no metering block in the stream']),
+                    ...(meta.finishReason ? [`finish ${meta.finishReason}`] : []),
+                  ]}
+                />
+              </p>
+            ) : streaming ? (
+              <p className="max-w-none text-caption text-fg-3">streaming from the gateway…</p>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

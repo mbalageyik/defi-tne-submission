@@ -812,7 +812,7 @@ describe('collateral, asks and positions', () => {
   it('leads with what is free, then deposited, required and open notional, with the kind rule, the bar and both forms', () => {
     const out = inApp(<CollateralPanel protocol={LOCAL} data={consoleData()} symbol={SYM} />);
     const t = text(out);
-    assert.match(t, /^Free \$5,000\.00 tUSDC withdrawable now Deposited \$10,000\.00 tUSDC held by CapacityExchange/);
+    assert.match(t, /^Free \$5,000\.00 tUSDC withdrawable now Deposited \$10,000\.00 tUSDC CapacityExchange holds it/);
     assert.match(t, /Required \$5,000\.00 tUSDC max\(rate × open notional, minimum\)/);
     assert.match(t, /Open notional \$2\.94 tUSDC resting primary asks and unsettled positions/);
     assert.ok(!t.includes('Default exposure'), 'no exposure figure on a deployment without the rule');
@@ -879,7 +879,7 @@ describe('collateral, asks and positions', () => {
     assert.ok(t.includes(`Settles from ${timeCell(END)} UTC`), t);
     assert.ok(out.includes(`title="The delivery window ends ${timeText(END)}; the position settles from then, from the attested delivery report."`));
     // a shortfall reads in caution, with how much
-    assert.match(out, /<span class="text-caution" title="reported, not settled yet">.*?95\.00% · 5% short<\/span>/);
+    assert.match(out, /<span class="text-caution" title="reported, not settled yet">.*?95\.00%\u00a0· 5%\u00a0short<\/span>/);
     assert.match(out, /title="The delivery report is in: anyone may settle"><span aria-hidden="true"[^>]*>.*?<\/span><span>Settleable<\/span>/);
     assert.match(t, /Settle Connect a wallet/);
     assert.match(out, /<span title="settled">100\.00%<\/span>/);
@@ -908,7 +908,8 @@ describe('node setup and gateway measurement', () => {
     assert.match(t, /pnpm --filter @tne\/node start register \\ --dev-account 9 \\ --kind local \\ --region EUW \\ --name 'Lisbon Homelab'/);
     assert.match(t, /--gateway ws:\/\/127\.0\.0\.1:8787\/v1\/nodes\/connect/);
     assert.ok(t.includes(`--dev-account 9 signs with ${lisbon.name}'s public Hardhat test key (local devnet only).`));
-    assert.match(t, /Gateway http:\/\/127\.0\.0\.1:8787\./);
+    assert.match(t, /Gateway http:\/\/127\.0\.0\.1:8787 ?\./);
+    assert.ok(out.includes(`Gateway\u00a0<span class="whitespace-nowrap font-mono">http://127.0.0.1:8787</span>.`), 'the address never breaks inside');
     assert.equal(count(out, '<pre'), 2);
   });
 
@@ -917,7 +918,7 @@ describe('node setup and gateway measurement', () => {
     assert.match(local, /1 · Key .* 2 · Register .* 3 · Serve the mock backend/);
     assert.match(local, /The node signs with its own key file; it never sees a wallet\./);
     const fuji = text(inApp(<NodeSetup protocol={FUJI} account={undefined} form={FORM} backend="vllm" onBackend={() => undefined} registered />));
-    assert.match(fuji, /This build hosts no gateway for this network\. Put the address of a running gateway in place of https:\/\/<your-gateway>, or run the whole stack on your machine with pnpm dev\./);
+    assert.match(fuji, /This build hosts no gateway for this network\. Put the address of a running gateway in place of https:\/\/<your-gateway> ?, or run the whole stack on your machine with pnpm dev ?\./);
     assert.match(fuji, /--gateway 'wss:\/\/<your-gateway>\/v1\/nodes\/connect'/);
     assert.ok(!fuji.includes('127.0.0.1:8787'), fuji);
     assert.ok(!fuji.includes('· Register'));
@@ -979,7 +980,7 @@ describe('holdings', () => {
     assert.match(t, /drawing: use the API key/);
     assert.match(t, /\$2\.94 Redeem Connect a wallet/);
     assert.match(t, /redeem after every seller settles/);
-    assert.match(t, /n = 4 of 5 series held · 3 active · 1 finalized with nothing to redeem · redeemable now \$2\.94 tUSDC in 1 series · 1 unit = 10,000 dTok per minute/);
+    assert.match(t, /n = 4 of 5 series held · 1 unit = 10,000 dTok per minute$/);
   });
 
   it('lists what needs the holder first: drawing, redeemable, settling, then folds the finalized rest into one row', () => {
@@ -1000,7 +1001,7 @@ describe('holdings', () => {
     const t = flat(inApp(<HoldingsTable protocol={LOCAL} view={view} symbol={SYM} />));
     assert.match(t, /Nothing to draw, redeem or wait for: every series held is finalized with nothing left to redeem\. 2 finalized series · 7 units · nothing to redeem Show them/);
     assert.ok(!t.includes('No units held'));
-    assert.match(t, /n = 2 of 5 series held · 0 active · 2 finalized with nothing to redeem · redeemable now \$0\.00 tUSDC ·/);
+    assert.match(t, /n = 2 of 5 series held · 1 unit = 10,000 dTok per minute$/);
   });
 
   it('points to Markets when nothing is held', () => {
@@ -1115,7 +1116,8 @@ describe('quickstart, try it and usage', () => {
     assert.match(t, /curl -N http:\/\/127\.0\.0\.1:8787\/v1\/chat\/completions/);
     assert.match(t, /-H "Authorization: Bearer \$TNE_API_KEY"/);
     assert.match(t, /-H "X-TNE-Series: 7"/);
-    assert.match(t, /export TNE_API_KEY=<the key you signed> · model "auto" serves whatever your series' sellers run · X-TNE-Series pins series #7/);
+    assert.match(t, /Set TNE_API_KEY to the key you signed · model auto serves whatever your series' sellers run · X-TNE-Series pins series #7/);
+    assert.ok(out.includes('<span class="whitespace-nowrap font-mono">X-TNE-Series</span>'), 'the header name never breaks at its hyphens');
     assert.ok(!text(inApp(<Quickstart chainId={31337} seriesId={undefined} />)).includes('X-TNE-Series'));
     assert.ok(!t.includes('hosts no gateway'));
     // No gateway for Fuji in this build: the snippets show the API against a placeholder, never a local address.

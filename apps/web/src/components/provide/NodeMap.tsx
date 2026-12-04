@@ -9,6 +9,7 @@ import { hubOfRegion, parsePlace, placeText, type Place } from '../../lib/geo.js
 import { LABEL } from '../atlas/classes.js';
 import { Locator } from '../atlas/Locator.js';
 import { useMinWidth } from '../atlas/useMediaQuery.js';
+import { CaptionLine } from '../use/parts.js';
 
 export interface NodeMapProps {
   /** The name on the plate (the record's name, or the form's). */
@@ -55,8 +56,12 @@ export function NodeMap({ name, hardware, region, kind, source }: NodeMapProps) 
       <div className="mt-3 border border-fg">
         <Locator place={place} label={label} kind={kind === ProviderKind.DataCenter ? 'dc' : 'local'} height={height} />
       </div>
-      <figcaption className="mt-3 text-caption text-fg-2">{nodePlaceText(place, region, source, hardware)}</figcaption>
-      <p className="mt-1 font-mono text-label text-fg-3">{source === 'form' ? 'from the form, as you type · Mercator' : 'from your registry metadata · Mercator'}</p>
+      <figcaption className="mt-3 text-pretty text-caption text-fg-2">
+        <CaptionLine text={nodePlaceText(place, region, source, hardware)} />
+      </figcaption>
+      <p className="mt-1 font-mono text-label text-fg-3">
+        <CaptionLine text={source === 'form' ? 'from the form, as you type · Mercator' : 'from your registry metadata · Mercator'} />
+      </p>
     </figure>
   );
 }

@@ -24,7 +24,7 @@ import type { DeployedProtocol } from '../../lib/protocol.js';
 import {
   checkRegistration,
   collateralRuleText,
-  eligibilityText,
+  eligibilityParts,
   NODE_BACKENDS,
   planRegister,
   statusMeaning,
@@ -37,12 +37,13 @@ import {
 import { cx, FIELD_LABEL, PANEL } from '../atlas/classes.js';
 import { Symbol } from '../atlas/icons.js';
 import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
+import { NBSP } from '../atlas/tokens.js';
 import { useMinWidth } from '../atlas/useMediaQuery.js';
 import { CopyButton } from '../CopyButton.js';
 import { SelectField, TextField } from '../TextField.js';
 import { TxButton } from '../TxButton.js';
 import { Missing } from '../Value.js';
-import { KeyValues } from '../use/parts.js';
+import { CaptionLine, glueLast, KeepTail, KeyValues } from '../use/parts.js';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 
@@ -76,6 +77,24 @@ export function meaningAfter(label: string, meaning: string): string {
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
 
+/**
+ * What a provider may sell, "G2–G4 · EU West (EUW) · D0–D3", set so a line breaks only after "G2–G4 ·": each
+ * part whole (never after the en dash of a range), each dot glued to the part before it, and the data
+ * classes travel with the hub (docs/DESIGN.md §6.5). "None yet" before qualification.
+ */
+export function Eligibility({ record }: { readonly record: Pick<RegistryRecord, 'status' | 'grade' | 'region' | 'dataClass'> }) {
+  const parts = eligibilityParts(record);
+  if (!parts) return <>None yet</>;
+  const [grades, hub, classes] = parts;
+  return (
+    <>
+      <span className="whitespace-nowrap">{grades}</span>
+      {`${NBSP}· `}
+      <span className="whitespace-nowrap">{`${hub}${NBSP}· ${classes}`}</span>
+    </>
+  );
+}
+
 /** A hash shortened to its ends, the full value as the title and a copy button beside it. */
 function Hash({ value, what }: { readonly value: string; readonly what: string }) {
   return (
@@ -98,7 +117,7 @@ export function RegistryRecordView({ record, history }: { readonly record: Regis
     <div className="min-w-0">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
         <StatusDot tone={tone} hollow={hollow} size="md" label={chip.label} title={statusMeaning(record.status)} className="font-display text-fig-s" />
-        <p className="max-w-prose text-ui text-fg-2">{meaningAfter(chip.label, statusMeaning(record.status))}</p>
+        <p className="max-w-prose text-ui text-fg-2">{glueLast(meaningAfter(chip.label, statusMeaning(record.status)))}</p>
       </div>
       <KeyValues
         className="mt-5"
@@ -110,9 +129,11 @@ export function RegistryRecordView({ record, history }: { readonly record: Regis
           {
             label: 'Data class',
             value: qualified ? (
-              dataClassText(record.dataClass)
+              <CaptionLine text={dataClassText(record.dataClass)} sep=" + " />
             ) : record.requestedDataClass !== null ? (
-              <span title="the class applied for; the attestor qualifies the class after its probes">applied for {dataClassText(record.requestedDataClass)}</span>
+              <span title="the class applied for; the attestor qualifies the class after its probes">
+                applied for <CaptionLine text={dataClassText(record.requestedDataClass)} sep=" + " />
+              </span>
             ) : (
               <Missing why="set by the attestor at qualification" />
             ),
@@ -122,7 +143,7 @@ export function RegistryRecordView({ record, history }: { readonly record: Regis
             value: qualified ? VERIFICATION_TRACK_LABELS[record.track as keyof typeof VERIFICATION_TRACK_LABELS] ?? `track ${record.track}` : <Missing why="set at qualification" />,
             title: qualified ? VERIFICATION_TRACK_DESCRIPTIONS[record.track as keyof typeof VERIFICATION_TRACK_DESCRIPTIONS] : undefined,
           },
-          { label: 'May sell', value: eligibilityText(record) },
+          { label: 'May sell', value: <Eligibility record={record} /> },
         ]}
       />
       <KeyValues
@@ -136,9 +157,11 @@ export function RegistryRecordView({ record, history }: { readonly record: Regis
                 {
                   label: 'Entity',
                   title: ENTITY_NOTE,
-                  value: record.entityConfirmed
-                    ? 'confirmed by an attestor: the index counts your wallets as one entity'
-                    : 'declared, not confirmed yet: until an attestor confirms it (qualification does), the index counts this wallet as its own entity',
+                  value: glueLast(
+                    record.entityConfirmed
+                      ? 'confirmed by an attestor: the index counts your wallets as one entity'
+                      : 'declared, not confirmed yet: until an attestor confirms it (qualification does), the index counts this wallet as its own entity',
+                  ),
                 },
               ]
             : []),
@@ -154,7 +177,10 @@ export function RegistryRecordView({ record, history }: { readonly record: Regis
           <ol aria-label="Registry history" className="mt-3 ml-1 border-l border-fg">
             {[...history].reverse().map((e) => (
               <li key={`${e.transactionHash}-${e.kind}`} className="relative pb-3 pl-5 last:pb-0">
-                <span aria-hidden="true" className="absolute top-1.5 -left-[4.5px] size-2 rounded-full border border-fg bg-fg" />
+                {/* The dot centred on the 1 px rule: a 1 px box over the rule, the dot centred in it. */}
+                <span aria-hidden="true" className="absolute top-1.5 -left-px flex w-px justify-center">
+                  <span className="size-2 shrink-0 rounded-full border border-fg bg-fg" />
+                </span>
                 <time className="block font-mono text-label text-fg-3">{timeCell(e.timestamp)} UTC</time> <span className="text-ui text-fg">{e.text}</span>
               </li>
             ))}
@@ -208,8 +234,10 @@ export function RegisterForm({ protocol, params, form, onChange, backend, onBack
                   <Symbol kind={k === ProviderKind.DataCenter ? 'dc' : 'local'} />
                   {PROVIDER_KIND_LABELS[k]}
                 </span>{' '}
-                <span className="mt-1 block text-caption text-fg-2">{KIND_NOTES[k]}</span>{' '}
-                <span className="mt-1 block text-caption text-fg-3">Collateral: {collateralRuleText(k, params)}</span>
+                <span className="mt-1 block text-pretty text-caption text-fg-2">{glueLast(KIND_NOTES[k] ?? '')}</span>{' '}
+                <span className="mt-1 block text-pretty text-caption text-fg-3">
+                  <KeepTail text={`Collateral: ${collateralRuleText(k, params)}`} words={3} />
+                </span>
               </span>
             </label>
           ))}
@@ -221,14 +249,14 @@ export function RegisterForm({ protocol, params, form, onChange, backend, onBack
           value={form.region}
           options={Object.entries(REGION_INFO).map(([v, r]) => ({ value: Number(v), label: `${r.code} · ${r.name}` }))}
           onChange={(v) => set('region', v)}
-          hint={REGION_INFO[form.region as keyof typeof REGION_INFO]?.description}
+          hint={glueLast(REGION_INFO[form.region as keyof typeof REGION_INFO]?.description ?? '') || undefined}
         />
         <SelectField
           label="Data class applied for"
           value={form.dataClass}
           options={Object.entries(DATA_CLASS_INFO).map(([v, d]) => ({ value: Number(v), label: `${d.code} · ${d.name}` }))}
           onChange={(v) => set('dataClass', v)}
-          hint={DATA_CLASS_INFO[form.dataClass as keyof typeof DATA_CLASS_INFO]?.description}
+          hint={glueLast(DATA_CLASS_INFO[form.dataClass as keyof typeof DATA_CLASS_INFO]?.description ?? '') || undefined}
         />
         <TextField label="Name buyers see" value={form.name} onChange={(v) => set('name', v)} error={e.name} placeholder="Lisbon Homelab" />
         <TextField
@@ -237,11 +265,11 @@ export function RegisterForm({ protocol, params, form, onChange, backend, onBack
           onChange={(v) => set('entity', v)}
           error={e.entity}
           placeholder="Lisbon Homelab Lda"
-          hint={
+          hint={glueLast(
             entityId
               ? `entity id ${short(entityId)}: keccak256 of the lower-cased name; it counts for the index once an attestor confirms it (qualification does)`
-              : 'Wallets of one operator are one entity to the index, once an attestor confirms it'
-          }
+              : 'Wallets of one operator are one entity to the index, once an attestor confirms it',
+          )}
         />
         <TextField label="Model id" mono value={form.model} onChange={(v) => set('model', v)} error={e.model} placeholder="llama3.1:8b" />
         <TextField
@@ -251,16 +279,22 @@ export function RegisterForm({ protocol, params, form, onChange, backend, onBack
           onChange={(v) => set('digest', v)}
           error={e.digest}
           placeholder="sha256:…"
-          hint={digest ? `model digest ${short(digest)}${form.digest.trim() ? '' : ': derived from the model id until you give the weights digest'}` : 'Ollama shows it in /api/tags; leave empty to derive one from the model id'}
+          hint={glueLast(digest ? `model digest ${short(digest)}${form.digest.trim() ? '' : ': derived from the model id until you give the weights digest'}` : 'Ollama shows it in /api/tags; leave empty to derive one from the model id')}
         />
-        <SelectField label="Backend" value={backend} options={NODE_BACKENDS.map((b) => ({ value: b.id, label: b.label }))} onChange={onBackend} hint={NODE_BACKENDS.find((b) => b.id === backend)?.note} />
+        <SelectField
+          label="Backend"
+          value={backend}
+          options={NODE_BACKENDS.map((b) => ({ value: b.id, label: b.label }))}
+          onChange={onBackend}
+          hint={glueLast(NODE_BACKENDS.find((b) => b.id === backend)?.note ?? '') || undefined}
+        />
         <TextField
           label="Hardware (optional)"
           value={form.hardware}
           onChange={(v) => set('hardware', v)}
           error={e.hardware}
           placeholder="RTX 4090 24 GB, Lisbon"
-          hint={e.hardware ? undefined : 'End with the city ("…, Lisbon") to place the node on the map'}
+          hint={e.hardware ? undefined : glueLast('End with the city ("…, Lisbon") to place the node on the map')}
         />
       </div>
       <div className="mt-6 border-t border-rule pt-5">
@@ -269,7 +303,7 @@ export function RegisterForm({ protocol, params, form, onChange, backend, onBack
           label="Register"
           plan={check.args ? planRegister(protocol, check.args) : null}
           reason={firstError}
-          note="status becomes provisional until an attestor qualifies the node"
+          note={glueLast('status becomes provisional until an attestor qualifies the node')}
           block={phone}
         />
       </div>

@@ -212,5 +212,6 @@ export function explainError(error: unknown, context: ErrorContext = {}): Explai
   if (/fetch|network|failed to fetch|ECONNREFUSED|HTTP request failed/i.test(detail)) {
     return { title: 'Could not reach the network RPC', detail, errorName: undefined, rejected: false };
   }
-  return { title: detail, detail, errorName: undefined, rejected: false };
+  // viem's first line can end on "reverted with the following reason:" with the reason on a line it drops: end the sentence there.
+  return { title: detail.replace(/ with the following reason:\s*$/, '.'), detail, errorName: undefined, rejected: false };
 }

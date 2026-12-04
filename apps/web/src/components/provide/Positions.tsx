@@ -24,6 +24,7 @@ import {
 import { isSnapshotChain } from '../../lib/snapshot.js';
 import type { SettleAvailability } from '../../lib/seriesState.js';
 import { buttonClass } from '../atlas/classes.js';
+import { useMinWidth } from '../atlas/useMediaQuery.js';
 import { LinkArrow } from '../atlas/icons.js';
 import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
 import { NBSP } from '../atlas/tokens.js';
@@ -32,7 +33,7 @@ import { Empty } from '../States.js';
 import { StatusChip } from '../StatusChip.js';
 import { TxButton } from '../TxButton.js';
 import { Missing, Price } from '../Value.js';
-import { CautionText, gluedUtc, Head2, LINK, PhaseDot, TickerLink, useTabletTable } from '../use/parts.js';
+import { CaptionLine, CautionText, glueLast, gluedUtc, Head2, LINK, PhaseDot, TickerLink, useTabletTable } from '../use/parts.js';
 
 /** A series ticker as a link to its page: mono, wrapping only at its dots, two lines at most. */
 export function SeriesLink({ seriesId, ticker }: { readonly seriesId: bigint; readonly ticker: string }) {
@@ -53,12 +54,14 @@ export function settleNote(p: { readonly settle: SettleAvailability; readonly se
     return { text: `Settles from ${gluedUtc(s.until)}`, title: `The delivery window ends ${timeText(s.until)}; the position settles from then, from the attested delivery report.` };
   }
   return {
-    text: `Settles once reported, or from ${gluedUtc(s.until)}`,
+    text: `Settles once reported, or from${NBSP}${gluedUtc(s.until)}`,
     title: `Waiting for the delivery report; without one it settles as delivered in full from ${timeText(s.until)}, when the grace period ends.`,
   };
 }
 
 export function AsksTable({ protocol, data }: { readonly protocol: DeployedProtocol; readonly data: ProviderConsole }) {
+  // Phones stack the rows: the button names its action, so no "Action" label sits over it.
+  const stacked = !useMinWidth('sm', true);
   const columns: Column<ProviderAsk>[] = [
     { key: 'series', header: 'Series', primary: true, render: (a) => <SeriesLink seriesId={a.seriesId} ticker={a.ticker} /> },
     { key: 'id', header: 'Order', mono: true, nowrap: true, render: (a) => `#${a.id}` },
@@ -90,7 +93,7 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
     {
       key: 'action',
       header: <span className="sr-only">Action</span>,
-      label: 'Action',
+      label: stacked ? '' : 'Action',
       block: true,
       render: (a) => (
         <TxButton
@@ -100,7 +103,7 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
           label="Cancel"
           ariaLabel={`Cancel ask #${a.id} on ${a.ticker}`}
           plan={planCancel(protocol, a)}
-          note={a.source === Source.Primary && data.now >= a.start ? 'delivery started: no longer fillable, cancel to free its reserve' : undefined}
+          note={a.source === Source.Primary && data.now >= a.start ? glueLast('delivery started: no longer fillable, cancel to free its reserve') : undefined}
         />
       ),
     },
@@ -114,13 +117,17 @@ export function AsksTable({ protocol, data }: { readonly protocol: DeployedProto
       rowKey={(a) => String(a.id)}
       empty={
         <Empty label="No resting asks">
-          Place primary asks on a series in trading from its page on{' '}
+          {`Place primary asks on a series in trading from its page on${NBSP}`}
           <Link to="/markets" className={LINK}>
             <LinkArrow>Markets</LinkArrow>
           </Link>
         </Empty>
       }
-      caption={provenanceText({ chainId: protocol.chainId, block: data.head.number, at: data.now, n: [data.asks.length, data.asks.length === 1 ? 'ask' : 'asks'], extra: ['prices $/M dTok'] })}
+      caption={
+        <CaptionLine
+          text={provenanceText({ chainId: protocol.chainId, block: data.head.number, at: data.now, n: [data.asks.length, data.asks.length === 1 ? 'ask' : 'asks'], extra: ['prices $/M dTok'] })}
+        />
+      }
     />
   );
 }
@@ -141,9 +148,7 @@ export const OUTCOME_TONES: Readonly<Record<OutcomeKind, { readonly tone: Status
 export function DeliveredCell({ bps, title }: { readonly bps: number; readonly title: string }) {
   if (bps >= 10_000) return <span title={title}>{bpsText(bps)}</span>;
   return (
-    <CautionText title={title}>
-      {bpsText(bps)} · {bpsText(10_000 - bps).replace(/\.00%$/, '%')} short
-    </CautionText>
+    <CautionText title={title}>{`${bpsText(bps)}${NBSP}· ${bpsText(10_000 - bps).replace(/\.00%$/, '%')}${NBSP}short`}</CautionText>
   );
 }
 
@@ -158,6 +163,8 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
   const foldId = useId();
   // A tablet leaves out what is known only after settlement (payout, from collateral): the outcome says it.
   const tablet = useTabletTable();
+  // Phones stack the rows: the action cell (Settle, or when it settles) needs no "Action" label over it.
+  const stacked = !useMinWidth('sm', true);
   const { active, done, doneLots, donePaid } = foldPositions(data.positions);
   const settledColumns: Column<ProviderPosition>[] = tablet
     ? []
@@ -210,7 +217,7 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
     {
       key: 'action',
       header: <span className="sr-only">Action</span>,
-      label: 'Action',
+      label: stacked ? '' : 'Action',
       block: true,
       render: (p) => {
         const o = positionOutcome(p);
@@ -230,7 +237,7 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
         if (!p.settle.can && o.kind === 'pending') {
           const note = settleNote(p);
           return (
-            <span className="text-caption text-fg-2" title={note.title}>
+            <span className="block text-balance text-caption text-fg-2" title={note.title}>
               {note.text}
             </span>
           );
@@ -272,21 +279,24 @@ export function PositionsTable({ protocol, data }: { readonly protocol: Deployed
       after={fold}
       empty={
         done.length > 0 ? (
-          <span className="text-caption text-fg-2">Nothing open: every position is settled and delivered in full.</span>
+          <span className="block text-pretty text-caption text-fg-2">{glueLast('Nothing open: every position is settled and delivered in full.')}</span>
         ) : (
           <Empty label="No positions yet">
-            A position opens when a buyer fills one of your primary asks; it settles after the delivery window from the attested
-            delivery report.
+            {glueLast('A position opens when a buyer fills one of your primary asks; it settles after the delivery window from the attested delivery report.')}
           </Empty>
         )
       }
-      caption={provenanceText({
-        chainId: protocol.chainId,
-        block: data.head.number,
-        at: data.now,
-        n: [data.positions.length, 'series'],
-        extra: [lotsText(data.positions.reduce((t, p) => t + p.lots, 0n)) + ' sold'],
-      })}
+      caption={
+        <CaptionLine
+          text={provenanceText({
+            chainId: protocol.chainId,
+            block: data.head.number,
+            at: data.now,
+            n: [data.positions.length, 'series'],
+            extra: [lotsText(data.positions.reduce((t, p) => t + p.lots, 0n)) + ' sold'],
+          })}
+        />
+      }
     />
   );
 }

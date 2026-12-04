@@ -17,7 +17,8 @@ import { useMinWidth } from '../atlas/useMediaQuery.js';
 import { AmountInput } from '../AmountInput.js';
 import { Stat } from '../Stat.js';
 import { TxButton } from '../TxButton.js';
-import { CautionText } from '../use/parts.js';
+import { MINUS, NBSP } from '../atlas/tokens.js';
+import { CaptionLine, CautionText, glueLast, KeepTail } from '../use/parts.js';
 
 const plain = (amount: bigint): string => moneyText(amount).replace(/^\$/, '').replace(/,/g, '');
 
@@ -105,9 +106,10 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
   const { collateral, params, provider } = data;
   const dep = planDeposit(protocol, { amount: deposit.value, balance: data.balance, allowance: data.allowance, symbol });
   const wd = planWithdraw(protocol, { amount: withdraw.value, free: collateral.free });
-  const rule = provider
-    ? `${provider.kind === ProviderKind.DataCenter ? 'Data center' : 'Local'} rule: ${collateralRuleText(provider.kind, params)}`
-    : `Local: ${collateralRuleText(ProviderKind.Local, params)} · Data center: ${collateralRuleText(ProviderKind.DataCenter, params)}`;
+  // The rule for the provider's kind, or both kinds before registering: each ends on "at least $…" as one piece.
+  const rules = provider
+    ? [`${provider.kind === ProviderKind.DataCenter ? 'Data center' : 'Local'} rule: ${collateralRuleText(provider.kind, params)}`]
+    : [`Local: ${collateralRuleText(ProviderKind.Local, params)}`, `Data center: ${collateralRuleText(ProviderKind.DataCenter, params)}`];
   const toFill = collateralToFill(data);
   const exposed = collateral.exposureKnown;
   const bar = collateralBar(collateral, toFill?.needed);
@@ -117,17 +119,17 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <StatStrip lead label="Collateral figures">
-        <Stat size="xl" label="Free" value={moneyText(collateral.free)} unit={symbol} note="withdrawable now" />
-        <Stat size="m" label="Deposited" value={moneyText(collateral.deposited)} unit={symbol} note="held by CapacityExchange" />
+        <Stat size="xl" label="Free" value={moneyText(collateral.free)} unit={symbol} note={glueLast('withdrawable now')} />
+        <Stat size="m" label="Deposited" value={moneyText(collateral.deposited)} unit={symbol} note={glueLast('CapacityExchange holds it')} />
         <Stat
           size="m"
           label="Required"
           value={moneyText(collateral.required)}
           unit={symbol}
-          note={exposed ? 'max(minimum, rate × open notional, default exposure)' : 'max(rate × open notional, minimum)'}
+          note={glueLast(exposed ? 'max(minimum, rate × open notional, default exposure)' : 'max(rate × open notional, minimum)')}
         />
-        <Stat size="m" label="Open notional" value={moneyText(collateral.openNotional)} unit={symbol} note="resting primary asks and unsettled positions" />
-        {exposed ? <Stat size="m" label="Default exposure" value={moneyText(collateral.exposure)} unit={symbol} note="of filled positions, until they settle" /> : null}
+        <Stat size="m" label="Open notional" value={moneyText(collateral.openNotional)} unit={symbol} note={glueLast('resting primary asks and unsettled positions')} />
+        {exposed ? <Stat size="m" label="Default exposure" value={moneyText(collateral.exposure)} unit={symbol} note={glueLast('of filled positions, until they settle')} /> : null}
       </StatStrip>
 
       <div className="min-w-0">
@@ -171,7 +173,13 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
           ) : null}
         </ul>
         <p className="mt-3 max-w-none text-caption text-fg-3">
-          {rule} · {provenanceText({ chainId: protocol.chainId, block: data.head.number, at: data.now })}
+          {rules.map((r) => (
+            <span key={r}>
+              <KeepTail text={r} words={3} />
+              {`${NBSP}· `}
+            </span>
+          ))}
+          <CaptionLine text={provenanceText({ chainId: protocol.chainId, block: data.head.number, at: data.now })} />
         </p>
       </div>
 
@@ -197,9 +205,9 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
           <p className="mt-2 text-caption text-fg-2">
             Required is the largest of the minimum for your kind, a share of open notional, and the default exposure of your filled
             primary positions: what a total default would owe their buyers at the reference price of each key. A fill of n lots at
-            price P adds n × lot dTok × (max(0, R - P) + max({bpsText(params.adderAlphaBps).replace(/\.00%$/, '%')} × R, {priceText(params.adderFloor)}) +
+            price P adds n × lot dTok × (max(0, R {MINUS} P) + max({bpsText(params.adderAlphaBps).replace(/\.00%$/, '%')} × R, {priceText(params.adderFloor)}) +
             $0.000001) per M dTok, released when the position settles; buyers cannot fill an ask whose exposure your collateral does
-            not cover. Only the free part withdraws.
+            not cover. Only the free part{NBSP}withdraws.
           </p>
         </details>
       ) : null}
@@ -218,7 +226,7 @@ export function CollateralPanel({ protocol, data, symbol, primary = true }: { re
           />
           {unlimited ? (
             <p className="max-w-none text-caption">
-              <CautionText>unlimited approval to CapacityExchange · you can revoke it in your wallet</CautionText>
+              <CautionText>{`unlimited approval to CapacityExchange${NBSP}· you can revoke it in your${NBSP}wallet`}</CautionText>
             </p>
           ) : (
             <p className="max-w-none text-caption text-fg-3">allowance to CapacityExchange {allowanceText(data.allowance)}: a deposit above it approves first</p>

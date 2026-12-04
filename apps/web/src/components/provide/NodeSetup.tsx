@@ -6,7 +6,6 @@
  */
 import type { Address } from 'viem';
 import { rpcUrlOf } from '../../lib/chains.js';
-import { useChainNow } from '../../lib/clock.js';
 import { demoAccountOf } from '../../lib/demoAccounts.js';
 import { bpsText, countText, noun, provenanceText, timeCell } from '../../lib/format.js';
 import { measurementOf, nodeSocketUrl, type GatewayNode, type GatewaySeller, type GatewaySeries } from '../../lib/gateway.js';
@@ -14,8 +13,8 @@ import { gatewayBase, useGatewayProviders } from '../../lib/pageQueries.js';
 import { useGatewayStatus } from '../../lib/services.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { isDemoChain, isSnapshotChain, liveGatewayBase } from '../../lib/snapshot.js';
-import { NODE_BACKENDS, nodeCommands, type NodeBackend, type RegistrationForm } from '../../lib/provide.js';
-import { placeholderNote, sampleGateway } from '../../lib/use.js';
+import { NODE_BACKENDS, nodeCommands, type NodeBackend, type RegisterVia, type RegistrationForm } from '../../lib/provide.js';
+import { sampleGateway } from '../../lib/use.js';
 import { cx, FIELD_LABEL, LABEL, NIGHT_PANEL, SEGMENT, SEGMENT_ITEM } from '../atlas/classes.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot } from '../atlas/StatusDot.js';
@@ -25,7 +24,7 @@ import { DataTable, type Column } from '../DataTable.js';
 import { ServiceNotice } from '../ServiceNotice.js';
 import { Empty, ErrorState } from '../States.js';
 import { Missing } from '../Value.js';
-import { CautionText, glueTime, Head2, PanelHead } from '../use/parts.js';
+import { CaptionLine, CautionText, CodeWord, glueLast, glueTime, Head2, PanelHead, PlaceholderNote, useGatewayNow } from '../use/parts.js';
 
 export interface NodeSetupProps {
   readonly protocol: DeployedProtocol;
@@ -34,10 +33,12 @@ export interface NodeSetupProps {
   readonly backend: NodeBackend;
   readonly onBackend: (backend: NodeBackend) => void;
   readonly registered: boolean;
+  /** Where the register form is for someone who would rather not run the register command (lib/provide.ts RegisterVia; default 'form'). */
+  readonly registerVia?: RegisterVia | undefined;
 }
 
 /** The commands to run, in order, for the chosen backend. */
-export function NodeSetup({ protocol, account, form, backend, onBackend, registered }: NodeSetupProps) {
+export function NodeSetup({ protocol, account, form, backend, onBackend, registered, registerVia }: NodeSetupProps) {
   // The commands point at a gateway people can reach: the configured one (the local stack's on a local
   // devnet), else a placeholder; never a local address on a public network or the Demo snapshot.
   const live = liveGatewayBase(protocol.chainId);
@@ -58,6 +59,7 @@ export function NodeSetup({ protocol, account, form, backend, onBackend, registe
     rpcUrl: (recorded ? undefined : rpcUrlOf(protocol.chainId)) ?? 'http://127.0.0.1:8545',
     devAccount: demo?.index,
     registered,
+    registerVia,
   });
   const info = NODE_BACKENDS.find((b) => b.id === backend);
   return (
@@ -71,13 +73,25 @@ export function NodeSetup({ protocol, account, form, backend, onBackend, registe
             </button>
           ))}
         </div>
-        {info ? <p className="mt-3 text-ui text-fg-2">{info.note}.</p> : null}
+        {info ? <p className="mt-3 text-ui text-fg-2">{glueLast(`${info.note}.`)}</p> : null}
         <p className="mt-4 text-caption text-fg-3">
           Run from the repository root.{' '}
-          {demo
-            ? `--dev-account ${demo.index} signs with ${demo.name}'s public Hardhat test key (local devnet only).`
-            : 'The node signs with its own key file; it never sees a wallet.'}{' '}
-          {live === null ? placeholderNote(recorded) : `Gateway ${live}.`}
+          {demo ? (
+            <>
+              <CodeWord>{`--dev-account ${demo.index}`}</CodeWord>
+              {glueLast(` signs with ${demo.name}'s public Hardhat test key (local devnet only).`)}
+            </>
+          ) : (
+            glueLast('The node signs with its own key file; it never sees a wallet.')
+          )}{' '}
+          {live === null ? (
+            <PlaceholderNote snapshot={recorded} />
+          ) : (
+            <>
+              Gateway{NBSP}
+              <CodeWord>{live}</CodeWord>.
+            </>
+          )}
         </p>
       </div>
       <ol className="flex min-w-0 flex-col gap-4 lg:col-span-8" aria-label="Commands, in order">
@@ -99,8 +113,9 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
   const gateway = useGatewayStatus(protocol.chainId);
   const base = gatewayBase(protocol.chainId);
   const q = useGatewayProviders(protocol.chainId, gateway.state === 'up');
-  // The captions' "now" is the app's chain clock, like every other caption on the page (docs/DESIGN.md §6.2).
-  const now = useChainNow(protocol.chainId);
+  // The captions' "now" is the app's chain clock, like every other caption on the page (docs/DESIGN.md §6.2),
+  // kept level with the gateway's chain time so a probe is never later than it.
+  const now = useGatewayNow(protocol.chainId, q.data?.chainTime);
   if (base === null || gateway.state !== 'up') {
     return (
       <ServiceNotice
@@ -188,24 +203,27 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
     },
   ];
 
-  const caption = (n: number, what: string) =>
-    view
-      ? provenanceText({
-          chainId: protocol.chainId,
-          at: now,
-          n: [n, what],
-          extra: [...(shownBase ? [`gateway ${shownBase}`] : ['recorded gateway']), `probes every ${view.probeIntervalSeconds} s`],
-        })
-      : undefined;
+  // The panel's head names the gateway and how often it probes: the captions keep the chain, the time and the count.
+  const caption = (n: number, what: string) => (view ? <CaptionLine text={provenanceText({ chainId: protocol.chainId, at: now, n: [n, what] })} /> : undefined);
 
   return (
     <div className={cx(NIGHT_PANEL, 'min-w-0 p-5 md:p-6')}>
       <PanelHead
         label="Metering gateway"
         caption={
-          view
-            ? `${countText(view.nodes.length)} ${noun(view.nodes.length, 'node')} connected in all · probes every ${view.probeIntervalSeconds} s${shownBase ? ` · ${shownBase}` : ''}`
-            : 'Asking the gateway…'
+          view ? (
+            <>
+              <CaptionLine text={`${countText(view.nodes.length)} ${noun(view.nodes.length, 'node')} connected in all · probes every ${view.probeIntervalSeconds} s`} />
+              {/* The address on a line of its own: a long word never left alone after a dot. */}
+              {shownBase ? (
+                <span className="block">
+                  <CodeWord>{shownBase}</CodeWord>
+                </span>
+              ) : null}
+            </>
+          ) : (
+            'Asking the gateway…'
+          )
         }
         aside={recorded ? <StatusDot tone="ink" label="Recorded" /> : <StatusDot tone="live" label="Live" />}
       />
@@ -220,8 +238,7 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
           rowKey={(n) => n.connectionId}
           empty={
             <Empty label="No node connected">
-              None of the gateway's connected nodes signs as this account. Start one with the commands above; it shows here within
-              seconds.
+              {glueLast("None of the gateway's connected nodes signs as this account. Start one with the commands above; it shows here within seconds.")}
             </Empty>
           }
           caption={caption(m?.nodes.length ?? 0, noun(m?.nodes.length ?? 0, 'node'))}
@@ -238,8 +255,7 @@ export function GatewayMeasurement({ protocol, account }: { readonly protocol: D
           rowKey={(s) => `${s.series.seriesId}`}
           empty={
             <Empty label="No seat in delivery">
-              A seat appears while a series you sold is inside its delivery window: the gateway routes buyers' requests to your node
-              and probes it against the series' speed floor.
+              {glueLast("A seat appears while a series you sold is inside its delivery window: the gateway routes buyers' requests to your node and probes it against the series' speed floor.")}
             </Empty>
           }
           caption={caption(m?.seats.length ?? 0, noun(m?.seats.length ?? 0, 'seat'))}

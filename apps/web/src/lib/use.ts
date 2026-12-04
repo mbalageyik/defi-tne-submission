@@ -26,6 +26,7 @@ import { readHead, readParams, toBookData, toSeries, type ChainHead, type Series
 import type { DeployedProtocol } from './protocol.js';
 import { compareSeries, seriesPhase, type SeriesPhase } from './seriesState.js';
 import type { TxPlan } from './tx.js';
+import { NBSP } from '../components/atlas/basics.js';
 
 // ── Holdings ──────────────────────────────────────────────────────────────────────────────
 
@@ -386,9 +387,10 @@ export const sampleGateway = (live: string | null): string => live ?? GATEWAY_PL
 
 /** The line above code samples that use the placeholder: why, and what to put in its place. */
 export function placeholderNote(snapshot: boolean): string {
+  // "with pnpm dev." ends the note as one piece: the command never sits alone on the last line.
   return snapshot
-    ? `The Demo snapshot replays a gateway it recorded; there is none to call. Put the address of a running gateway in place of ${GATEWAY_PLACEHOLDER}, or run the whole stack on your machine with pnpm dev.`
-    : `This build hosts no gateway for this network. Put the address of a running gateway in place of ${GATEWAY_PLACEHOLDER}, or run the whole stack on your machine with pnpm dev.`;
+    ? `The Demo snapshot replays a gateway it recorded; there is none to call. Put the address of a running gateway in place of ${GATEWAY_PLACEHOLDER}, or run the whole stack on your machine with${NBSP}pnpm dev.`
+    : `This build hosts no gateway for this network. Put the address of a running gateway in place of ${GATEWAY_PLACEHOLDER}, or run the whole stack on your machine with${NBSP}pnpm dev.`;
 }
 
 export interface Quickstart {

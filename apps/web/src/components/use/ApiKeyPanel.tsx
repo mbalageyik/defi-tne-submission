@@ -32,9 +32,13 @@ import {
 import { buttonClass, cx, FIELD_LABEL, LABEL, PANEL, SEGMENT, SEGMENT_ITEM } from '../atlas/classes.js';
 import { CopyButton } from '../CopyButton.js';
 import { TextField } from '../TextField.js';
-import { CautionText, KeyValues } from './parts.js';
+import { NBSP } from '../atlas/tokens.js';
+import { CautionText, glueLast, KeyValues } from './parts.js';
 
 const wallSeconds = (): number => Math.floor(Date.now() / 1000);
+
+/** "http://127.0.0.1:7102 · chain 31337": the dot glued to the address, the chain id to its word. */
+const gatewayOnChain = (gateway: string, chainId: number | null): string => `${gateway}${NBSP}· chain${NBSP}${chainId ?? '—'}`;
 
 /** Why no key can be signed here when this build names no gateway for the network (and it is not the Demo snapshot). */
 export const NO_GATEWAY_FOR_KEYS = 'This build names no gateway for this network: a key is signed for one gateway and works only there';
@@ -112,7 +116,7 @@ export function ApiKeyPanel({ account, protocol }: { readonly account: Address; 
       {held && held.revealed ? (
         <div className="flex min-w-0 flex-col gap-3">
           <Note label="Copy this key now" tone="caution" role="status">
-            It is shown once. It is not stored anywhere: reloading the page forgets it.
+            {glueLast('It is shown once. It is not stored anywhere: reloading the page forgets it.')}
           </Note>
           <dl className="min-w-0">
             <dt className={LABEL}>New API key</dt>
@@ -135,7 +139,7 @@ export function ApiKeyPanel({ account, protocol }: { readonly account: Address; 
               { label: 'Signed by', value: held.buyer, code: true },
               {
                 label: 'For',
-                value: check?.ok && check.gateway !== null ? `${check.gateway} · chain ${check.chainId}` : check?.ok ? 'no gateway named (local devnets only)' : '—',
+                value: check?.ok && check.gateway !== null ? gatewayOnChain(check.gateway, check.chainId) : check?.ok ? glueLast('no gateway named (local devnets only)') : '—',
               },
               { label: 'Expires', value: timeText(BigInt(held.exp)) },
             ]}
@@ -154,7 +158,7 @@ export function ApiKeyPanel({ account, protocol }: { readonly account: Address; 
       ) : null}
 
       {binding ? (
-        <KeyValues columns={1} items={[{ label: 'Keys here are for', value: `${binding.gateway} · chain ${binding.chainId}`, code: true }]} />
+        <KeyValues columns={1} items={[{ label: 'Keys here are for', value: gatewayOnChain(binding.gateway, binding.chainId), code: true }]} />
       ) : null}
 
       <div className="flex min-w-0 flex-col gap-3">
@@ -180,11 +184,17 @@ export function ApiKeyPanel({ account, protocol }: { readonly account: Address; 
             {busy ? 'Confirm in wallet…' : held ? 'Sign a new key' : 'Sign an API key'}
           </button>
         </div>
-        {signBlocker ? <p className="max-w-none text-caption text-fg-2">{signBlocker}</p> : error ? <p className="max-w-none text-caption"><CautionText>{error}</CautionText></p> : null}
+        {signBlocker ? (
+          <p className="max-w-none text-caption text-fg-2">{glueLast(signBlocker)}</p>
+        ) : error ? (
+          <p className="max-w-none text-caption">
+            <CautionText>{error}</CautionText>
+          </p>
+        ) : null}
         <p className="max-w-prose text-caption text-fg-3">
           Signed by your wallet with personal_sign: the key names this gateway and chain and works nowhere else, for at most{' '}
           {MAX_KEY_DAYS} days. The gateway checks the signature, the gateway, the chain and the expiry, then that this wallet holds
-          units of a series in delivery. No transaction, no fee.
+          units of a series in delivery. No transaction, no{NBSP}fee.
         </p>
       </div>
 
@@ -193,7 +203,7 @@ export function ApiKeyPanel({ account, protocol }: { readonly account: Address; 
           <div role="group" aria-label="Revoke keys" className="flex flex-col gap-3 rounded-sm bg-inset p-4">
             <p className="max-w-none text-ui text-fg">
               Revoke every key this wallet signed for {binding.gateway} until now, the one in use included? Programs that call the gateway
-              with them get 401 from then on.
+              with them get 401 from then{NBSP}on.
             </p>
             <span className="flex flex-wrap gap-3">
               <button type="button" className={buttonClass('danger', 'sm')} onClick={() => void sendRevocation()}>
@@ -215,16 +225,15 @@ export function ApiKeyPanel({ account, protocol }: { readonly account: Address; 
             >
               {revoke.kind === 'signing' ? 'Confirm in wallet…' : revoke.kind === 'sending' ? 'Sending to the gateway…' : 'Revoke keys'}
             </button>
-            {revokeBlocker && revokeBlocker !== signBlocker ? <span className="text-caption text-fg-2">{revokeBlocker}</span> : null}
+            {revokeBlocker && revokeBlocker !== signBlocker ? <span className="text-caption text-fg-2">{glueLast(revokeBlocker)}</span> : null}
           </div>
         )}
         {mine ? (
           <Note label="Revoked" role="status">
-            The gateway refuses every key this wallet signed for it until {timeText(BigInt(mine.before))}. Sign a new key to keep calling
-            it.
+            The gateway refuses every key this wallet signed for it until {timeText(BigInt(mine.before))}. Sign a new key to keep calling{NBSP}it.
           </Note>
         ) : (
-          <p className="max-w-prose text-caption text-fg-3">A leaked key? Revoke: the gateway then refuses every key this wallet signed for it until now. Signing is free.</p>
+          <p className="max-w-prose text-caption text-fg-3">{glueLast('A leaked key? Revoke: the gateway then refuses every key this wallet signed for it until now. Signing is free.')}</p>
         )}
       </div>
 

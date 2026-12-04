@@ -3,10 +3,13 @@
  * dot and its word, caution text that keeps its diamond and may wrap (a StatusDot never wraps), a
  * key-value list ruled like a title block, and the head row of a night instrument panel.
  */
-import type { ReactNode } from 'react';
+import { Fragment, useEffect, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { chainClock, useChainNow } from '../../lib/clock.js';
 import { countText, timeCell, timeText } from '../../lib/format.js';
 import { PHASE_INFO, type SeriesPhase } from '../../lib/seriesState.js';
+import { isSnapshotChain } from '../../lib/snapshot.js';
+import { GATEWAY_PLACEHOLDER, placeholderNote } from '../../lib/use.js';
 import { cx, LABEL } from '../atlas/classes.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
@@ -15,6 +18,121 @@ import { useMediaQuery } from '../atlas/useMediaQuery.js';
 
 /** A time's words joined by no-break spaces ("5 Dec 14:00"), so a line never breaks inside it (docs/DESIGN.md §6.5). */
 export const glueTime = (text: string): string => text.replace(/ /g, NBSP);
+
+/**
+ * The last two words of a note joined by a no-break space, so a wrapped note never ends on one word alone
+ * (docs/DESIGN.md §6.5: "until they settle", not "until they" / "settle"). Not for words the e2e journeys
+ * or the video recorder match with a plain space ("nothing to redeem", "served by", "at least $").
+ */
+export const glueLast = (text: string): string => text.replace(/ (?=\S+$)/, NBSP);
+
+/**
+ * A sheet's dek as it wraps (docs/DESIGN.md §6.5): each count glued to the word after it ("16 settled",
+ * never "16" / "settled") and the last two words glued together.
+ */
+export const glueDek = (text: string): string => glueLast(text.replace(/(\d) (?=[A-Za-z])/g, `$1${NBSP}`));
+
+/**
+ * Text whose last `words` words never break apart: a nowrap span whose spaces stay plain, so the e2e
+ * journeys and the video recorder still match them ("Collateral: 10% of open notional, at least $5,000.00"
+ * ends on "at least $5,000.00" as one piece, never "$5,000.00" alone).
+ */
+export function KeepTail({ text, words = 2 }: { readonly text: string; readonly words?: number }) {
+  const all = text.split(' ');
+  if (all.length <= words) return <span className="whitespace-nowrap">{text}</span>;
+  return (
+    <>
+      {`${all.slice(0, -words).join(' ')} `}
+      <span className="whitespace-nowrap">{all.slice(-words).join(' ')}</span>
+    </>
+  );
+}
+
+/**
+ * A code word in a sentence (a URL, a header name, a command): mono and never broken inside, so
+ * "https://<your-gateway>" or "X-TNE-Series" never splits at a hyphen (docs/DESIGN.md §6.5, §6.7).
+ */
+export function CodeWord({ children }: { readonly children: string }) {
+  return <span className="whitespace-nowrap font-mono">{children}</span>;
+}
+
+/** Split `text` around each code word it contains, the code words set as CodeWord. */
+export function withCodeWords(text: string, words: readonly string[]): ReactNode {
+  const found = words.filter((w) => text.includes(w));
+  if (found.length === 0) return text;
+  const pattern = new RegExp(`(${found.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
+  return text.split(pattern).map((piece, i) => (found.includes(piece) ? <CodeWord key={i}>{piece}</CodeWord> : piece));
+}
+
+/**
+ * The note beside code samples that use the placeholder address (lib/use.ts placeholderNote), as it reads
+ * on the page: the placeholder and the command set as code words, so "https://<your-gateway>" never splits
+ * at its hyphen (docs/DESIGN.md §6.5, §6.7).
+ */
+export function PlaceholderNote({ snapshot }: { readonly snapshot: boolean }) {
+  return <>{withCodeWords(placeholderNote(snapshot), [GATEWAY_PLACEHOLDER, 'pnpm dev'])}</>;
+}
+
+/** The separator between the parts of a caption, by default. */
+const SEP = ' · ';
+/** Parts at most this long never break inside ("6 Dec 2026 13:56 UTC", "n = 27 of 60 series held"). */
+const WHOLE = 40;
+/** A last part at most this long, and of one word, travels with the part before it ("· D0–D3"). */
+const SHORT_LAST = 12;
+
+/**
+ * A caption of parts joined by " · " (a provenance line: "chain 31337 · block 1,119 · 6 Dec 2026 13:56 UTC
+ * · n = 4 asks") that breaks only between its parts (docs/DESIGN.md §6.5): each part of up to 40
+ * characters stays whole, each dot is glued to the part before it by a no-break space, and a short last
+ * part of one word travels with the part before it, so no line starts with a dot or holds a word alone.
+ * The words are those of `text`; only the space before each dot becomes a no-break space.
+ */
+export function CaptionLine({ text, sep = SEP }: { readonly text: string; readonly sep?: string }) {
+  const parts = text.split(sep).filter((p) => p !== '');
+  const mark = sep.trim();
+  return (
+    <>
+      {parts.map((part, i) => {
+        const next = parts[i + 1];
+        const gluedNext = i === parts.length - 2 && next !== undefined && next.length <= SHORT_LAST && !/\s/.test(next);
+        return (
+          <Fragment key={i}>
+            {part.length <= WHOLE ? <span className="whitespace-nowrap">{part}</span> : glueLast(part)}
+            {next === undefined ? null : `${NBSP}${mark}${gluedNext ? NBSP : ' '}`}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+/** How far ahead of the page's clock a gateway's chain time may be and still move it (one day). */
+export const GATEWAY_MAX_LEAD = 86_400n;
+
+/**
+ * Whether the page's chain clock follows a chain time the metering gateway reports: on a running stack,
+ * when it is ahead of the page's "now" by at most GATEWAY_MAX_LEAD (further ahead, the gateway is not
+ * following the chain this page reads, and its estimate is left out). Never on the Demo snapshot, whose
+ * clock stands still at the recording.
+ */
+export function followsGateway(now: bigint, gatewayChainTime: bigint | undefined, recorded: boolean): boolean {
+  return !recorded && gatewayChainTime !== undefined && gatewayChainTime > now && gatewayChainTime - now <= GATEWAY_MAX_LEAD;
+}
+
+/**
+ * The page's chain time beside what the metering gateway reports (docs/DESIGN.md §6.2): the gateway's
+ * chain-time estimate feeds the app's chain clock, so on an idle local devnet (where the clock otherwise
+ * dates the head block from when the page first saw it) a probe or a receipt is never later than the
+ * captions' "now", and every caption on the page catches up with it.
+ */
+export function useGatewayNow(chainId: number, gatewayChainTime: bigint | undefined): bigint {
+  const now = useChainNow(chainId);
+  const follow = followsGateway(now, gatewayChainTime, isSnapshotChain(chainId));
+  useEffect(() => {
+    if (follow && gatewayChainTime !== undefined) chainClock(chainId).observe(gatewayChainTime);
+  }, [chainId, follow, gatewayChainTime]);
+  return follow && gatewayChainTime !== undefined ? gatewayChainTime : now;
+}
 
 /** A chain time in a note or a sentence, glued with its zone: "5 Dec 14:00 UTC" moves to the next line as a whole. */
 export const gluedUtc = (ts: bigint): string => `${glueTime(timeCell(ts))}${NBSP}UTC`;
@@ -59,12 +177,13 @@ export const LINK = 'text-fg underline decoration-rule-2 underline-offset-4 tran
 
 /**
  * A series ticker as a link to its page, for tables: mono, wrapping only at its dots, never narrower than
- * its 16-character key part (so it takes two lines at most, docs/DESIGN.md §6.5); in the stacked phone
- * rows a 44 px tap target (§6.9). `id` lets a row's button name its object (aria-describedby).
+ * its 16-character key part (144 px holds "DGT.G3.EUW.D1.H." at 14 px, so it takes two lines at most,
+ * docs/DESIGN.md §6.5); in the stacked phone rows a 44 px tap target (§6.9). `id` lets a row's button name
+ * its object (aria-describedby).
  */
 export function TickerLink({ seriesId, ticker, id }: { readonly seriesId: bigint; readonly ticker: string; readonly id?: string | undefined }) {
   return (
-    <span className="type-key inline-block min-w-[16ch] max-w-full">
+    <span className="type-key inline-block min-w-36 max-w-full">
       <Link to={`/series/${seriesId}`} id={id} className={cx(LINK, 'max-sm:inline-flex max-sm:min-h-11 max-sm:items-center')}>
         <KeyText text={ticker} />
       </Link>
@@ -179,12 +298,21 @@ export function PanelHead({ label, caption, aside, className }: { readonly label
 export function SourceLine({ source, chainId, block, at }: { readonly source: string; readonly chainId: number; readonly block: bigint; readonly at: bigint }) {
   return (
     <span className="block">
-      <span className="block">
-        {source} · chain {chainId}
-      </span>
-      <span className="block">
-        block {countText(block)} · {timeText(at).replace(/ /g, NBSP)}
-      </span>
+      <span className="block">{`${source}${NBSP}· chain${NBSP}${chainId}`}</span>
+      <span className="block">{`block${NBSP}${countText(block)}${NBSP}· ${glueTime(timeText(at))}`}</span>
+    </span>
+  );
+}
+
+/**
+ * Where a sheet's gateway figures come from, as a sheet aside: the metering gateway and the address
+ * people can call, or the recorded gateway on the Demo snapshot. The address never breaks inside.
+ */
+export function GatewaySourceLine({ address }: { readonly address: string | null }) {
+  return (
+    <span className="block">
+      <span className="block">Metering gateway</span>
+      <span className="block">{address === null ? 'recorded on the Demo snapshot' : <CodeWord>{address}</CodeWord>}</span>
     </span>
   );
 }

@@ -12,18 +12,27 @@ import { CollateralPanel } from '../components/provide/Collateral.js';
 import { NodeMap } from '../components/provide/NodeMap.js';
 import { GatewayMeasurement, NodeSetup } from '../components/provide/NodeSetup.js';
 import { AsksTable, PositionsTable } from '../components/provide/Positions.js';
-import { EMPTY_REGISTRATION, RegisterForm, RegistryRecordView } from '../components/provide/Registry.js';
+import { Eligibility, EMPTY_REGISTRATION, RegisterForm, RegistryRecordView } from '../components/provide/Registry.js';
 import { Provenance } from '../components/atlas/Figure.js';
 import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { ConnectPrompt } from '../components/ConnectPrompt.js';
 import { Page, PageHeader } from '../components/Page.js';
 import { ProtocolGate } from '../components/ProtocolGate.js';
 import { ErrorState, Loading } from '../components/States.js';
-import { LINK, SourceLine } from '../components/use/parts.js';
+import { glueDek, glueLast, LINK, SourceLine } from '../components/use/parts.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { countText, lotsText, moneyText, plural } from '../lib/format.js';
 import { useProviderConsole } from '../lib/pageQueries.js';
-import { eligibilityText, positionOutcome, type NodeBackend, type ProviderConsole, type RegistrationForm } from '../lib/provide.js';
+import {
+  eligibilityParts,
+  eligibilityText,
+  positionOutcome,
+  type NodeBackend,
+  type ProviderConsole,
+  type RegisterVia,
+  type RegistrationForm,
+  type RegistryRecord,
+} from '../lib/provide.js';
 import { useTokenSymbol } from '../lib/queries.js';
 import { isSnapshotChain } from '../lib/snapshot.js';
 
@@ -44,7 +53,7 @@ export function ProvidePage() {
           </>
         }
         glossary={['grade', 'collateral', 'exposure', 'imbalance']}
-        aside={<Provenance>Read from ProviderRegistry, CapacityExchange and the metering gateway</Provenance>}
+        aside={<Provenance>{glueLast('Read from ProviderRegistry, CapacityExchange and the metering gateway')}</Provenance>}
       />
       <ProtocolGate inline>
         <ProvideView />
@@ -88,6 +97,34 @@ export function registryDek(data: ProviderConsole | undefined, connected: boolea
     default:
       return `${name} is provisional: an attestor probes the node, then qualifies its grade and data class, and selling starts.`;
   }
+}
+
+/**
+ * Where the Node sheet's register step points for the form (lib/provide.ts RegisterVia): above it once a
+ * wallet is connected, after connecting for a visitor, nowhere on the Demo snapshot (nothing is signed
+ * there) or when the account could not be read.
+ */
+export function registerVia(connected: boolean, failed: boolean, recorded: boolean): RegisterVia {
+  if (recorded) return 'none';
+  if (!connected) return 'connect';
+  return failed ? 'none' : 'form';
+}
+
+/**
+ * The Registry dek as it reads on the page: what the provider may sell set as one piece (Eligibility), so the
+ * line never breaks inside "G2–G4" or before a dot; any other dek ends on two words glued together.
+ */
+function RegistryDekText({ text, record }: { readonly text: string; readonly record: RegistryRecord | null | undefined }) {
+  const words = record && eligibilityParts(record) ? eligibilityText(record) : null;
+  const at = words === null ? -1 : text.indexOf(words);
+  if (!record || words === null || at < 0) return <>{glueLast(text)}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <Eligibility record={record} />
+      {text.slice(at + words.length)}
+    </>
+  );
 }
 
 /** The Gateway measurement sheet's label and dek: live on a running stack, the recorded time on the Demo snapshot. */
@@ -143,12 +180,13 @@ function ProvideView() {
   const source = (contract: string): ReactNode =>
     data ? <SourceLine source={contract} chainId={protocol.chainId} block={data.head.number} at={data.now} /> : undefined;
   const record = data?.provider ?? null;
-  const measure = measureSheet(isSnapshotChain(protocol.chainId));
+  const recorded = isSnapshotChain(protocol.chainId);
+  const measure = measureSheet(recorded);
 
   return (
     <>
       <section aria-labelledby="registry-head" className="min-w-0">
-        <SheetHeader sheet={1} label="Record" title="Registry" id="registry-head" dek={registryDek(data, address !== undefined, failed)} aside={source('ProviderRegistry')} />
+        <SheetHeader sheet={1} label="Record" title="Registry" id="registry-head" dek={<RegistryDekText text={registryDek(data, address !== undefined, failed)} record={data?.provider} />} aside={source('ProviderRegistry')} />
         <div className="mt-8 min-w-0">
           {!address ? (
             <ConnectPrompt chainId={protocol.chainId} purpose="register a node and sell capacity" accounts={PROVIDE_DEMO_ACCOUNTS} />
@@ -186,7 +224,7 @@ function ProvideView() {
               label="Backing"
               title="Collateral"
               id="collateral-head"
-              dek={data ? collateralDek(data) : 'Reading your collateral: what is deposited, what your open sales require and what is free.'}
+              dek={glueDek(data ? collateralDek(data) : 'Reading your collateral: what is deposited, what your open sales require and what is free.')}
               aside={source('CapacityExchange')}
             />
             <div className="mt-8 min-w-0">
@@ -195,7 +233,7 @@ function ProvideView() {
           </section>
 
           <section aria-labelledby="asks-head" className="min-w-0">
-            <SheetHeader sheet={3} label="Orders" title="Your asks" id="asks-head" dek={data ? asksDek(data) : 'Reading your resting asks.'} aside={source('CapacityExchange')} />
+            <SheetHeader sheet={3} label="Orders" title="Your asks" id="asks-head" dek={glueDek(data ? asksDek(data) : 'Reading your resting asks.')} aside={source('CapacityExchange')} />
             <div className="mt-8 min-w-0">{data ? <AsksTable protocol={protocol} data={data} /> : <Loading chainId={protocol.chainId} />}</div>
           </section>
 
@@ -205,7 +243,7 @@ function ProvideView() {
               label="Outcomes"
               title="Positions"
               id="positions-head"
-              dek={data ? positionsDek(data) : 'Reading your positions and how each settled.'}
+              dek={glueDek(data ? positionsDek(data) : 'Reading your positions and how each settled.')}
               aside={source('CapacityExchange')}
             />
             <div className="mt-8 min-w-0">{data ? <PositionsTable protocol={protocol} data={data} /> : <Loading chainId={protocol.chainId} />}</div>
@@ -219,7 +257,7 @@ function ProvideView() {
           label="Setup"
           title="Node"
           id="node-head"
-          dek="tne-node connects your backend to the gateway, which routes buyers to it and probes its speed."
+          dek={glueLast('tne-node connects your backend to the gateway, which routes buyers to it and probes its speed.')}
         />
         <div className="mt-8 min-w-0">
           <NodeSetup
@@ -229,6 +267,7 @@ function ProvideView() {
             backend={backend}
             onBackend={onBackend}
             registered={data?.provider != null}
+            registerVia={registerVia(address !== undefined, failed, recorded)}
           />
         </div>
       </section>
@@ -240,7 +279,7 @@ function ProvideView() {
             label={measure.label}
             title="Gateway measurement"
             id="measure-head"
-            dek={measure.dek}
+            dek={glueLast(measure.dek)}
           />
           <div className="mt-8 min-w-0">
             <GatewayMeasurement protocol={protocol} account={address} />

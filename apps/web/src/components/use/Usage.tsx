@@ -7,7 +7,6 @@
  */
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { formatDecimal } from '@tne/sdk';
-import { useChainNow } from '../../lib/clock.js';
 import { countText, provenanceText, timeCell } from '../../lib/format.js';
 import type { GatewayReceipt, GatewayUsage } from '../../lib/gateway.js';
 import { nameOf } from '../../lib/market.js';
@@ -19,12 +18,13 @@ import { placeholderNote, quickstart, sampleGateway } from '../../lib/use.js';
 import { cx, LABEL, NIGHT_PANEL, TAB_ITEM, TAB_LIST } from '../atlas/classes.js';
 import { KeyText } from '../atlas/KeyDecoder.js';
 import { StatusDot, type StatusTone } from '../atlas/StatusDot.js';
+import { NBSP } from '../atlas/tokens.js';
 import { CodeBlock } from '../CodeBlock.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { ServiceNotice } from '../ServiceNotice.js';
 import { Empty, ErrorState } from '../States.js';
 import { Account, Missing } from '../Value.js';
-import { Head2, PanelHead } from './parts.js';
+import { CaptionLine, CodeWord, glueLast, Head2, PanelHead, PlaceholderNote, useGatewayNow } from './parts.js';
 
 type Lang = 'curl' | 'javascript' | 'python';
 const LANGS: readonly { readonly id: Lang; readonly label: string; readonly title: string }[] = [
@@ -35,6 +35,25 @@ const LANGS: readonly { readonly id: Lang; readonly label: string; readonly titl
 
 /** The line above the snippets when this build names no gateway for the network (kept for callers; see placeholderNote). */
 export const LOCAL_GATEWAY_NOTE = placeholderNote(false);
+
+/**
+ * What goes with the snippets: the key's variable, the "auto" model and the series pin, the names set as
+ * code words that never break inside ("X-TNE-Series" stays whole), each " ·" glued to the words before it.
+ */
+export function SnippetNote({ seriesId }: { readonly seriesId: bigint | undefined }) {
+  return (
+    <>
+      Set <CodeWord>TNE_API_KEY</CodeWord> to the key you signed{`${NBSP}· `}model <CodeWord>auto</CodeWord> serves whatever your series'
+      sellers{NBSP}run
+      {seriesId !== undefined ? (
+        <>
+          {`${NBSP}· `}
+          <CodeWord>X-TNE-Series</CodeWord> pins series{NBSP}#{String(seriesId)}
+        </>
+      ) : null}
+    </>
+  );
+}
 
 /** The index of the tab an arrow key, Home or End moves to in a row of `n` tabs (null for other keys). */
 export function nextTab(key: string, at: number, n: number): number | null {
@@ -65,7 +84,11 @@ export function Quickstart({ chainId, seriesId }: { readonly chainId: number; re
   return (
     <div className={cx(NIGHT_PANEL, 'flex min-w-0 flex-col gap-4 p-4 md:p-6')}>
       <PanelHead label="Quickstart" caption="OpenAI-compatible: change the base URL and the key" />
-      {live === null ? <p className="max-w-none text-caption text-fg-2">{placeholderNote(isSnapshotChain(chainId))}</p> : null}
+      {live === null ? (
+        <p className="max-w-none text-pretty text-caption text-fg-2">
+          <PlaceholderNote snapshot={isSnapshotChain(chainId)} />
+        </p>
+      ) : null}
       <div role="tablist" aria-label="Language" className={cx(TAB_LIST, 'flex-wrap gap-y-1 max-md:gap-x-4')} onKeyDown={onKeyDown}>
         {LANGS.map((l, i) => (
           <button
@@ -87,12 +110,11 @@ export function Quickstart({ chainId, seriesId }: { readonly chainId: number; re
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${lang}`} className="min-w-0">
-        <CodeBlock
-          label={info?.title ?? lang}
-          code={q[lang]}
-          note={`export TNE_API_KEY=<the key you signed> · model "auto" serves whatever your series' sellers run${seriesId !== undefined ? ` · X-TNE-Series pins series #${seriesId}` : ''}`}
-        />
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${lang}`} className="flex min-w-0 flex-col gap-3">
+        <CodeBlock label={info?.title ?? lang} code={q[lang]} />
+        <p className="max-w-none text-pretty text-caption text-fg-2">
+          <SnippetNote seriesId={seriesId} />
+        </p>
       </div>
     </div>
   );
@@ -123,24 +145,26 @@ export function UsagePanel({
   const gateway = useGatewayStatus(protocol.chainId);
   const base = gatewayBase(protocol.chainId);
   const q = useGatewayUsage(protocol.chainId, apiKey, gateway.state === 'up');
-  // The captions' "now" is the app's chain clock, like every other caption on the page (docs/DESIGN.md §6.2).
-  const now = useChainNow(protocol.chainId);
+  // The captions' "now" is the app's chain clock, like every other caption on the page (docs/DESIGN.md §6.2),
+  // kept level with the gateway's chain time so a receipt is never later than it.
+  const now = useGatewayNow(protocol.chainId, q.data?.chainTime);
   if (base === null || gateway.state !== 'up') {
     return <ServiceNotice service="gateway" status={gateway} what="Usage (requests, metered dTok and receipts per series) is counted by the metering gateway." />;
   }
   if (apiKey === undefined) {
     return isSnapshotChain(protocol.chainId) ? (
-      <Empty label="No key in the recording">The gateway answers usage questions for a signed key's wallet only, and nothing can be signed on the Demo snapshot.</Empty>
+      <Empty label="No key in the recording">{glueLast("The gateway answers usage questions for a signed key's wallet only, and nothing can be signed on the Demo snapshot.")}</Empty>
     ) : (
-      <Empty label="No key yet">Sign an API key above: the gateway answers usage questions for the key's wallet only.</Empty>
+      <Empty label="No key yet">{glueLast("Sign an API key above: the gateway answers usage questions for the key's wallet only.")}</Empty>
     );
   }
   const shown = liveGatewayBase(protocol.chainId);
   if (q.error) return <ErrorState label={shown ? `The gateway at ${shown} did not answer` : 'The recorded gateway did not answer'} error={q.error} onRetry={() => void q.refetch()} />;
   const u: GatewayUsage | undefined = q.data;
   const ticker = (id: bigint): string => tickers.get(id) ?? u?.entitlements.find((e) => e.seriesId === id)?.ticker ?? `#${id}`;
-  const caption = (n: number, what: string) =>
-    u ? provenanceText({ chainId: protocol.chainId, at: now, n: [n, what], extra: [shown ? `gateway ${shown}` : 'recorded gateway', 'dTok = normalized tokens'] }) : undefined;
+  // The gateway's address heads the sheet and dTok is in the page's glossary: the captions keep the chain,
+  // the time and the count.
+  const caption = (n: number, what: string) => (u ? <CaptionLine text={provenanceText({ chainId: protocol.chainId, at: now, n: [n, what] })} /> : undefined);
 
   type Entitlement = GatewayUsage['entitlements'][number];
   const entitlementColumns: Column<Entitlement>[] = [
@@ -199,7 +223,7 @@ export function UsagePanel({
               rows={u?.entitlements}
               loading={q.isLoading}
               rowKey={(e) => String(e.seriesId)}
-              empty={<Empty label="Nothing to draw now">The key's wallet holds no units of a series inside its delivery window.</Empty>}
+              empty={<Empty label="Nothing to draw now">{glueLast("The key's wallet holds no units of a series inside its delivery window.")}</Empty>}
               caption={caption(u?.entitlements.length ?? 0, 'series in delivery')}
             />
           </div>
@@ -214,7 +238,7 @@ export function UsagePanel({
               rows={u?.series}
               loading={q.isLoading}
               rowKey={(s) => String(s.seriesId)}
-              empty={<Empty label="No requests yet">Send one with the quickstart or the console above.</Empty>}
+              empty={<Empty label="No requests yet">{glueLast('Send one with the quickstart or the console above.')}</Empty>}
               caption={caption(u?.series.length ?? 0, 'series used since the gateway started')}
             />
           </div>
@@ -230,7 +254,7 @@ export function UsagePanel({
             rows={u ? [...u.recent].reverse() : undefined}
             loading={q.isLoading}
             rowKey={(r) => r.id}
-            empty={<Empty label="No receipts yet">Each request through the gateway leaves a receipt here: who served it and what it metered.</Empty>}
+            empty={<Empty label="No receipts yet">{glueLast('Each request through the gateway leaves a receipt here: who served it and what it metered.')}</Empty>}
             caption={caption(u?.recent.length ?? 0, 'receipts, newest first')}
           />
         </div>

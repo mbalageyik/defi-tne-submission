@@ -175,10 +175,20 @@ export function statusMeaning(status: number): string {
  * series grade number at or above its grade, the same hub, series data class at or below its class).
  */
 export function eligibilityText(r: Pick<RegistryRecord, 'status' | 'grade' | 'region' | 'dataClass'>): string {
-  if (r.status !== ProviderStatus.Qualified && r.status !== ProviderStatus.Deranked) return 'None yet';
+  const parts = eligibilityParts(r);
+  return parts ? parts.join(' · ') : 'None yet';
+}
+
+/**
+ * The three parts of what a provider may sell (grades, hub, data classes): ["G2–G4", "EU West (EUW)",
+ * "D0–D3"], or null when it may sell nothing yet. Pages set each part whole (components/provide/Registry.tsx
+ * Eligibility), so a line never breaks inside "G2–G4" (after its en dash) or starts with a dot.
+ */
+export function eligibilityParts(r: Pick<RegistryRecord, 'status' | 'grade' | 'region' | 'dataClass'>): readonly [string, string, string] | null {
+  if (r.status !== ProviderStatus.Qualified && r.status !== ProviderStatus.Deranked) return null;
   const grades = r.grade >= 4 ? 'G4' : `G${r.grade}–G4`;
   const classes = r.dataClass === 0 ? 'D0' : `D0–D${r.dataClass}`;
-  return `${grades} · ${regionText(r.region)} · ${classes}`;
+  return [grades, regionText(r.region), classes];
 }
 
 // ── Asks and positions ────────────────────────────────────────────────────────────────────
@@ -698,7 +708,23 @@ export interface NodeCommandInput {
   readonly devAccount: number | undefined;
   /** Already registered: the register step is left out. */
   readonly registered: boolean;
+  /** Where the register form is, for the register step's note (default 'form'). */
+  readonly registerVia?: RegisterVia | undefined;
 }
+
+/**
+ * Where someone who would rather not run the register command finds the form: 'form' when it is on the page
+ * above the commands, 'connect' when it shows once a wallet is connected, 'none' where nothing can be signed
+ * (the Demo snapshot) or the form is not shown.
+ */
+export type RegisterVia = 'form' | 'connect' | 'none';
+
+/** The register step's note for each RegisterVia ('' leaves the note out). */
+export const REGISTER_NOTES: Readonly<Record<RegisterVia, string>> = {
+  form: 'Or use the form above: the same register() call, signed by the same key.',
+  connect: 'Or connect a wallet and register with the form on this page: the same register() call.',
+  none: '',
+};
 
 export interface CommandBlock {
   readonly title: string;
@@ -748,7 +774,7 @@ export function nodeCommands(input: NodeCommandInput): CommandBlock[] {
     const hardware = input.hardware?.trim() ?? '';
     blocks.push({
       title: 'Register',
-      note: 'Or use the form above: the same register() call, signed by the same key.',
+      note: REGISTER_NOTES[input.registerVia ?? 'form'],
       lines: [
         cli(
           'register',

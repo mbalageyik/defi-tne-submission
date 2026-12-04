@@ -14,12 +14,12 @@ import { ProtocolGate } from '../components/ProtocolGate.js';
 import { ErrorState, Loading } from '../components/States.js';
 import { ApiKeyPanel } from '../components/use/ApiKeyPanel.js';
 import { HoldingsStrip, HoldingsTable } from '../components/use/Holdings.js';
-import { LINK, SourceLine } from '../components/use/parts.js';
+import { GatewaySourceLine, glueDek, glueLast, LINK, SourceLine } from '../components/use/parts.js';
 import { TryIt } from '../components/use/TryIt.js';
 import { Quickstart, UsagePanel } from '../components/use/Usage.js';
 import { useDeployed } from '../lib/deployedContext.js';
 import { countText, moneyText, plural } from '../lib/format.js';
-import { useHoldings } from '../lib/pageQueries.js';
+import { gatewayBase, useHoldings } from '../lib/pageQueries.js';
 import { useNames, useTokenSymbol } from '../lib/queries.js';
 import { liveGatewayBase } from '../lib/snapshot.js';
 import { checkApiKey, holdingsSummary, keyBinding, useHeldKey, type HoldingsView } from '../lib/use.js';
@@ -33,7 +33,8 @@ export function UsePage() {
         lede={
           <>
             Units of a series entitle the wallet to throughput during its delivery window. Sign an API key with that wallet and call
-            the gateway's OpenAI-compatible endpoint; after settlement, redeem each unit for its share of the buyer pool. Buy units on{' '}
+            the gateway's <span className="whitespace-nowrap">OpenAI-compatible</span> endpoint; after settlement, redeem each unit for its
+            share of the buyer pool. Buy units on{' '}
             <Link to="/markets" className={LINK}>
               Markets
             </Link>
@@ -41,7 +42,7 @@ export function UsePage() {
           </>
         }
         glossary={['unit', 'dtok', 'pool']}
-        aside={<Provenance>Read from CapacityToken and the metering gateway</Provenance>}
+        aside={<Provenance>{glueLast('Read from CapacityToken and the metering gateway')}</Provenance>}
       />
       <ProtocolGate inline>
         <UseView />
@@ -59,8 +60,9 @@ export function holdingsDek(view: HoldingsView | undefined, symbol: string): str
   if (view.holdings.length === 0) return 'No units held yet. Units are ERC-1155 balances of CapacityToken: they transfer and resell freely.';
   const s = holdingsSummary(view.holdings);
   const draw = s.drawing.series > 0 ? `Drawing ${countText(s.drawing.rate)} dTok a minute from ${plural(s.drawing.series, 'series', 'series')} now` : 'Nothing to draw this minute';
-  const redeem = s.redeem.series > 0 ? `${moneyText(s.redeem.amount)} ${symbol} to redeem in ${plural(s.redeem.series, 'series', 'series')}` : 'nothing to redeem';
-  return `${draw}; ${redeem}.`;
+  // Money in prose reads "$4.22 in tUSDC" (docs/DESIGN.md §6.8).
+  const redeem = s.redeem.series > 0 ? `${moneyText(s.redeem.amount)} in ${symbol} to redeem from ${plural(s.redeem.series, 'series', 'series')}` : 'nothing to redeem';
+  return glueDek(`${draw}; ${redeem}.`);
 }
 
 function UseView() {
@@ -145,7 +147,14 @@ function UseView() {
       </section>
 
       <section aria-labelledby="usage-head" className="min-w-0">
-        <SheetHeader sheet={4} label="Metering" title="Usage" id="usage-head" dek="What the gateway metered for the key in use: what you may draw now, what you drew, request by request." />
+        <SheetHeader
+          sheet={4}
+          label="Metering"
+          title="Usage"
+          id="usage-head"
+          dek="What the gateway metered for the key in use: what you may draw now, what you drew, request by request."
+          aside={gatewayBase(protocol.chainId) !== null ? <GatewaySourceLine address={live} /> : undefined}
+        />
         <div className="mt-8 min-w-0">
           <UsagePanel protocol={protocol} apiKey={usable} names={names} tickers={tickers} />
         </div>
