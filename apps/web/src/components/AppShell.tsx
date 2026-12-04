@@ -159,7 +159,12 @@ function MenuSheet({ id, chainId, phone }: { readonly id: string; readonly chain
                   {({ isActive }) => (
                     <>
                       <span>{item.label}</span>
-                      {isActive ? <span className="type-label text-fg-3">This page</span> : null}
+                      {/* aria-current says it to assistive technology; the link's name stays exactly the NAV label */}
+                      {isActive ? (
+                        <span aria-hidden="true" className="type-label text-fg-3">
+                          This page
+                        </span>
+                      ) : null}
                     </>
                   )}
                 </NavLink>
@@ -193,14 +198,15 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
   useEffect(() => {
     if (wide) close();
   }, [wide, close]);
-  // Escape closes the sheet (useDisclosure) and focus goes back to its button.
+  // Escape closes the sheet (useDisclosure) and focus goes back to its button. In the capture phase: the
+  // close re-renders between listeners and removes a later one before it runs.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') menuButton.current?.focus();
     };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
   }, [open]);
 
   return (
@@ -212,7 +218,14 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
           scrolled || open ? 'border-rule bg-paper/90 backdrop-blur-sm' : 'border-transparent bg-paper',
         )}
       >
-        <div ref={menu.ref} className="h-full">
+        <div
+          ref={menu.ref}
+          className="h-full"
+          // Tabbing out of the open sheet closes it, so focus never lands on the page hidden under it.
+          onBlur={(e) => {
+            if (open && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) close();
+          }}
+        >
           <div className={cx(PAGE_COLUMN, 'flex h-full items-center gap-4 lg:gap-8 2xl:gap-12')}>
             <NavLink to="/" end aria-label="Exchange of AI, overview" className="inline-flex h-11 shrink-0 items-center no-underline hover:no-underline">
               <Logo markOnly={tiny} />

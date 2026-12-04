@@ -19,9 +19,9 @@ import { Missing, Price } from '../Value.js';
 import { cx, PANEL } from './classes.js';
 
 const TOASTS: readonly ToastData[] = [
-  { id: 1, kind: 'pending', title: 'Buy 2 lots of DGT.G1.USE.D2.H.2026-12-05T11', body: 'Step 1 of 2 · Approve tUSDC' },
-  { id: 2, kind: 'ok', title: 'Bought 2 lots', body: 'Confirmed in block 1,024', hash: '0x5c1e8a0b3f2d4e6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c', href: 'https://testnet.snowtrace.io/tx/0x5c1e' },
-  { id: 3, kind: 'error', title: 'Buy failed: the ask is no longer fillable', detail: 'OrderNotFillable(41): the maker withdrew collateral after the book was read.' },
+  { id: 1, kind: 'pending', title: 'Buy 2 lots from ask #41', body: 'Step 1 of 2 · Approve tUSDC' },
+  { id: 2, kind: 'ok', title: 'Buy 2 lots from ask #41 · confirmed in block 1,024', hash: '0x5c1e8a0b3f2d4e6a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c', href: 'https://testnet.snowtrace.io/tx/0x5c1e' },
+  { id: 3, kind: 'error', title: 'Buy 2 lots from ask #41: the ask is no longer fillable', detail: 'OrderNotFillable(41): the maker withdrew collateral after the book was read.' },
   { id: 4, kind: 'info', title: 'Chain time moved 1 h forward', body: '3,600 s · the keeper ran its tick' },
 ];
 
