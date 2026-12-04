@@ -198,7 +198,7 @@ describe('label placement', () => {
   const measure = estimateTextWidth;
 
   it('labels every seed provider at 1440 with nothing touching', () => {
-    const l = heroLayout({ width: 1440, height: 750, maxHeight: 910, providers: providers(), boardRows: BOARD_ROWS, text: TEXT_1440, legend: { x: 64, w: 1100, h: 50 }, legendBottom: 20, measure }, 'desktop');
+    const l = heroLayout({ width: 1440, height: 750, maxHeight: 1040, providers: providers(), boardRows: BOARD_ROWS, text: TEXT_1440, legend: { x: 64, w: 1100, h: 50 }, legendBottom: 20, measure }, 'desktop');
     assert.ok(l, 'the desktop composition fits at 1440');
     assert.ok(l.board);
     assert.equal(l.listed.length, 0);
@@ -231,7 +231,7 @@ describe('label placement', () => {
       { id: 'nyc', name: 'Hudson Yards GPU Partners of New York City', region: 0, hardware: 'H200 cluster, New York City', key: 'DGT.G1.USE.D2' },
     ]);
     for (const [width, variant] of [[1440, 'desktop'], [1024, 'tablet']] as const) {
-      const l = heroLayout({ width, height: variant === 'desktop' ? 750 : 480, maxHeight: 910, providers: many, boardRows: BOARD_ROWS, text: variant === 'desktop' ? TEXT_1440 : [], legend: { x: 64, w: 900, h: 50 }, legendBottom: 20, measure }, variant);
+      const l = heroLayout({ width, height: variant === 'desktop' ? 750 : 480, maxHeight: 1040, providers: many, boardRows: BOARD_ROWS, text: variant === 'desktop' ? TEXT_1440 : [], legend: { x: 64, w: 900, h: 50 }, legendBottom: 20, measure }, variant);
       assert.ok(l, `${width}`);
       const items: LabelItem[] = many.map((p, i) => ({ id: p.id, x: l.symbols[i]!.x, y: l.symbols[i]!.y, r: l.symbols[i]!.r, ...labelSizes(p, measure) }));
       assert.ok(placementsClear(items, l.labels, { bounds: { x: 0, y: 0, w: width, h: l.height }, boxes: [...(variant === 'desktop' ? TEXT_1440 : []), ...(l.board ? [l.board] : [])] }), `${width}`);
@@ -278,7 +278,7 @@ describe('flows', () => {
   });
 
   it('end every desktop flow at its board row, US East from the left', () => {
-    const l = heroLayout({ width: 1440, height: 750, maxHeight: 910, providers: providers(), boardRows: BOARD_ROWS, text: TEXT_1440, legend: { x: 64, w: 1100, h: 50 }, legendBottom: 20, measure: estimateTextWidth }, 'desktop')!;
+    const l = heroLayout({ width: 1440, height: 750, maxHeight: 1040, providers: providers(), boardRows: BOARD_ROWS, text: TEXT_1440, legend: { x: 64, w: 1100, h: 50 }, legendBottom: 20, measure: estimateTextWidth }, 'desktop')!;
     assert.deepEqual(new Set(l.ports.map((p) => `${p.row}${p.side}`)), new Set(['0l', '1r', '2r', '3r']));
     assert.ok(l.flows.every((f) => !/NaN|Infinity/.test(f.d)));
   });

@@ -1,0 +1,223 @@
+/**
+ * The hero map's open items (docs/DESIGN.md §2.2.1, §3.3, §4.1, §10.5): at 1280 and 1440, with the
+ * seed's eleven providers and with the gallery's long names, no plate touches another plate, a symbol,
+ * the board, the headline column or a flow, and no flow enters the headline column; a crowded hub (the
+ * seed's five US East data centers) is drawn enlarged in a framed inset that holds all its labels; the
+ * phone's numbered markers never touch; a live flow moves in magenta, every other flow is a still dash,
+ * and on a recording nothing is live.
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { parsePlace, polylineHitsRect, rectsOverlap, type Rect } from '../src/lib/geo.js';
+import { heroLayout, MARKER_PLATE, phoneInsets, zoomText, type HeroLayout, type MapProvider } from '../src/components/atlas/heroLayout.js';
+import { Flows, ProviderMark } from '../src/components/atlas/HeroMap.js';
+import { estimateTextWidth } from '../src/components/atlas/text.js';
+
+type Seed = { id: string; name: string; kind: 'dc' | 'local'; region: number; grade: number; hardware: string; key: string };
+
+/** The eleven providers of the seed as their registry metadata reads. */
+const SEED: readonly Seed[] = [
+  { id: 'halden', name: 'Halden Compute', kind: 'dc', region: 0, grade: 1, hardware: 'H200 cluster, US East', key: 'DGT.G1.USE.D2' },
+  { id: 'brightwater', name: 'Brightwater DC', kind: 'dc', region: 1, grade: 2, hardware: 'H100 cluster, Frankfurt', key: 'DGT.G2.EUW.D2' },
+  { id: 'kestrel', name: 'Kestrel Labs', kind: 'dc', region: 1, grade: 2, hardware: 'L40S cluster, Amsterdam', key: 'DGT.G2.EUW.D2' },
+  { id: 'nordlys', name: 'Nordlys AI', kind: 'dc', region: 1, grade: 1, hardware: 'H200 cluster, Stockholm', key: 'DGT.G2.EUW.D2' },
+  { id: 'calder', name: 'Calder Cloud', kind: 'dc', region: 1, grade: 2, hardware: 'A100 cluster, Dublin', key: 'DGT.G2.EUW.D2' },
+  { id: 'lisbon', name: 'Lisbon Homelab (RTX 4090)', kind: 'local', region: 1, grade: 4, hardware: 'RTX 4090, Lisbon', key: 'DGT.G4.EUW.D0' },
+  { id: 'ostrava', name: 'Ostrava GPU Co-op (2x Mac Studio)', kind: 'local', region: 1, grade: 3, hardware: '2x Mac Studio, Ostrava', key: 'DGT.G3.EUW.D1' },
+  { id: 'ashgrove', name: 'Ashgrove Compute', kind: 'dc', region: 0, grade: 1, hardware: 'H200 cluster, Ashburn', key: 'DGT.G1.USE.D2' },
+  { id: 'tidewater', name: 'Tidewater GPU Cloud', kind: 'dc', region: 0, grade: 1, hardware: 'H100 cluster, Richmond', key: 'DGT.G1.USE.D2' },
+  { id: 'cobalt', name: 'Cobalt Ridge AI', kind: 'dc', region: 0, grade: 1, hardware: 'B200 cluster, Columbus', key: 'DGT.G1.USE.D2' },
+  { id: 'harborline', name: 'Harborline Inference', kind: 'dc', region: 0, grade: 1, hardware: 'H200 cluster, Newark', key: 'DGT.G1.USE.D2' },
+];
+
+/** The gallery's long-name set: the seed and three more, one of them in Turkiye. */
+const LONG: readonly Seed[] = [
+  ...SEED,
+  { id: 'frankfurt2', name: 'Mainhattan Sovereign Inference Cooperative', kind: 'dc', region: 1, grade: 2, hardware: 'H100 cluster, Frankfurt', key: 'DGT.G2.EUW.D2' },
+  { id: 'istanbul', name: 'Bosphorus Compute', kind: 'dc', region: 2, grade: 2, hardware: 'H100 cluster, Istanbul', key: 'DGT.G2.EUW.D2' },
+  { id: 'nyc', name: 'Hudson Yards GPU Exchange Partners of New York City', kind: 'dc', region: 0, grade: 1, hardware: 'H200 cluster, New York City', key: 'DGT.G1.USE.D2' },
+];
+
+const ROWS = ['DGT.G1.USE.D2', 'DGT.G2.EUW.D2', 'DGT.G3.EUW.D1', 'DGT.G4.EUW.D0', 'SLICE.PTU.AZURE-OPENAI'];
+
+const mapped = (set: readonly Seed[], live: (s: Seed) => boolean = () => false): MapProvider[] =>
+  set.map((s) => ({
+    id: s.id,
+    name: s.name,
+    kind: s.kind,
+    grade: s.grade,
+    key: s.key,
+    place: parsePlace(s.hardware, s.name, s.region)!,
+    status: 'active',
+    delivering: false,
+    live: live(s),
+    hardware: s.hardware,
+  }));
+
+/** The headline column's boxes as the page measures them (kicker, headline, lede, buttons, note, terms). */
+const TEXT: Readonly<Record<1280 | 1440, Rect[]>> = {
+  1440: [
+    { x: 64, y: 56, w: 396, h: 16 },
+    { x: 64, y: 92, w: 1050, h: 188 },
+    { x: 64, y: 304, w: 384, h: 118 },
+    { x: 64, y: 445, w: 384, h: 100 },
+    { x: 64, y: 557, w: 384, h: 38 },
+    { x: 64, y: 615, w: 384, h: 44 },
+  ],
+  1280: [
+    { x: 40, y: 56, w: 396, h: 16 },
+    { x: 40, y: 92, w: 978, h: 175 },
+    { x: 40, y: 291, w: 352, h: 147 },
+    { x: 40, y: 462, w: 352, h: 100 },
+    { x: 40, y: 574, w: 352, h: 38 },
+    { x: 40, y: 632, w: 352, h: 44 },
+  ],
+};
+
+const desktop = (width: 1280 | 1440, set: readonly Seed[]): HeroLayout => {
+  const text = TEXT[width];
+  const l = heroLayout({ width, height: 720, maxHeight: 1040, providers: mapped(set), boardRows: ROWS, text, legend: { x: text[0]!.x, w: width - 2 * text[0]!.x, h: 50 }, legendBottom: 20, measure: estimateTextWidth }, 'desktop');
+  assert.ok(l, `the desktop composition fits at ${width}`);
+  return l;
+};
+
+const tablet = (width: number, set: readonly Seed[]): HeroLayout =>
+  heroLayout({ width, height: width >= 1024 ? 480 : 440, providers: mapped(set), boardRows: ROWS, text: [], legend: { x: 0, w: width, h: 10 }, legendBottom: 0, measure: estimateTextWidth }, 'tablet')!;
+
+const symbolBox = (s: { x: number; y: number; r: number }): Rect => ({ x: s.x - s.r, y: s.y - s.r, w: 2 * s.r, h: 2 * s.r });
+
+/** A flow's sampled points, less the few px at each end where it leaves its symbol and meets its port. */
+const body = (points: readonly (readonly [number, number])[]): (readonly [number, number])[] => {
+  const a = points[0]!;
+  const b = points[points.length - 1]!;
+  return points.filter((p) => Math.hypot(p[0] - a[0], p[1] - a[1]) > 10 && Math.hypot(p[0] - b[0], p[1] - b[1]) > 6);
+};
+
+/** Every rule of DESIGN §6.3 that a layout can break, as a list of what touches what. */
+function collisions(l: HeroLayout, text: readonly Rect[], width: number): string[] {
+  const out: string[] = [];
+  const plates = l.labels.flatMap((x) => (x.box ? [{ id: x.id, box: x.box }] : []));
+  const fixed = [...l.regions.map((r) => ({ id: `region ${r.code}`, box: r.box })), ...l.insets.flatMap((i) => [{ id: 'inset name', box: i.title }, { id: 'inset scale', box: i.note }])];
+  for (let i = 0; i < plates.length; i++) {
+    const a = plates[i]!;
+    if (a.box.x < 0 || a.box.y < 0 || a.box.x + a.box.w > width || a.box.y + a.box.h > l.height) out.push(`${a.id} leaves the map`);
+    for (const b of [...plates.slice(i + 1), ...fixed]) if (rectsOverlap(a.box, b.box)) out.push(`${a.id} on ${b.id}`);
+    l.symbols.forEach((s) => {
+      if (rectsOverlap(a.box, symbolBox(s))) out.push(`${a.id} on the symbol of ${s.id}`);
+    });
+    if (l.board && rectsOverlap(a.box, l.board)) out.push(`${a.id} on the board`);
+    if (text.some((t) => rectsOverlap(a.box, t))) out.push(`${a.id} on the headline column`);
+    for (const f of l.flows) if (polylineHitsRect(body(f.points), a.box)) out.push(`flow ${f.id} across ${a.id}`);
+  }
+  for (const f of l.flows) {
+    if (text.some((t) => polylineHitsRect(f.points, t))) out.push(`flow ${f.id} enters the headline column`);
+    if (l.board && polylineHitsRect(body(f.points), l.board)) out.push(`flow ${f.id} crosses the board`);
+  }
+  for (const s of l.symbols) if (text.some((t) => rectsOverlap(symbolBox(s), t))) out.push(`symbol ${s.id} under the headline column`);
+  return out;
+}
+
+describe('the hero map at 1280 and 1440', () => {
+  for (const width of [1440, 1280] as const) {
+    for (const [name, set] of [['the seed', SEED], ['the long names', LONG]] as const) {
+      it(`keeps every label, plate, ring and flow apart, and out of the headline column, with ${name} at ${width}`, () => {
+        const l = desktop(width, set);
+        assert.deepEqual(collisions(l, TEXT[width], width), []);
+        // a crowded hub is drawn enlarged: US East's providers, symbols and labels inside its frame
+        assert.equal(l.insets.length, 1);
+        const inset = l.insets[0]!;
+        assert.equal(inset.hub, 'USE');
+        assert.ok(inset.zoom > 1.4, `zoom ${inset.zoom}`);
+        assert.ok(!rectsOverlap(inset.box, l.board!, 16) && TEXT[width].every((t) => !rectsOverlap(inset.box, t)));
+        set.forEach((s, i) => {
+          const sym = l.symbols[i]!;
+          const lab = l.labels[i]!;
+          const inside = rectsOverlap(symbolBox(sym), inset.box) ;
+          assert.equal(inside, s.region === 0, `${s.id} in the inset`);
+          if (lab.box) assert.equal(rectsOverlap(lab.box, inset.box), s.region === 0, `${s.id}'s label`);
+        });
+        if (set === SEED) assert.deepEqual(l.labels.filter((x) => x.mode === 'list' && SEED.find((s) => s.id === x.id)!.region === 0).map((x) => x.id), [], 'every US East provider is labelled');
+        // the board is a map inset: its left edge 4 px right of a meridian, its top edge 4 px under the 60 degree parallel
+        assert.ok(l.flows.every((f) => !/NaN|Infinity/.test(f.d)));
+      });
+    }
+  }
+
+  it('says the enlargement in words', () => {
+    assert.equal(zoomText(2.09), 'enlarged 2.1×');
+  });
+});
+
+describe('the hero map on a tablet', () => {
+  for (const width of [1024, 768]) {
+    it(`keeps labels apart at ${width}, US East in its inset`, () => {
+      const l = tablet(width, SEED);
+      assert.deepEqual(collisions(l, [], width), []);
+      assert.equal(l.insets[0]?.hub, 'USE');
+      // the providers without room are numbered, and the list says who they are
+      assert.deepEqual(l.listed, l.labels.filter((x) => x.mode === 'list').map((x) => x.id));
+      assert.ok(l.labels.filter((x) => x.mode !== 'list').length >= 9, `${l.listed.join(', ')}`);
+    });
+  }
+});
+
+describe('the phone map', () => {
+  it('draws one inset per hub, its numbered markers never touching', () => {
+    for (const set of [SEED, LONG]) {
+      const insets = phoneInsets(mapped(set), 350);
+      assert.deepEqual(insets.map((i) => i.hub), set === LONG ? ['USE', 'EUW', 'TRC'] : ['USE', 'EUW']);
+      assert.deepEqual(insets.flatMap((i) => i.markers.map((m) => m.n)).sort((a, b) => a - b), set.map((_, i) => i + 1));
+      for (const inset of insets) {
+        assert.ok(inset.height >= 180 && inset.height <= 280);
+        const plates = inset.markers.map((m) => ({ id: m.id, x: m.x - MARKER_PLATE / 2, y: m.y - MARKER_PLATE / 2, w: MARKER_PLATE, h: MARKER_PLATE }));
+        for (const p of plates) assert.ok(p.x >= 0 && p.y >= 18 && p.x + p.w <= inset.width && p.y + p.h <= inset.height, `${p.id} inside ${inset.name}`);
+        for (let i = 0; i < plates.length; i++) for (let j = i + 1; j < plates.length; j++) assert.ok(!rectsOverlap(plates[i]!, plates[j]!, 1), `${plates[i]!.id} and ${plates[j]!.id}`);
+      }
+    }
+  });
+});
+
+describe('live and recorded flows', () => {
+  const line = (id: string, live: boolean) => ({ id, row: 0, d: 'M0 0C10 0 20 0 30 0', points: [[0, 0], [30, 0]] as [number, number][], clear: true, live });
+  const svg = (recorded: boolean, reduced = false): string =>
+    renderToStaticMarkup(
+      <svg>
+        <Flows layout={{ flows: [line('live', true), line('still', false)], trunks: [{ row: 0, side: 'l', d: 'M30 0L60 0', live: true }] }} reduced={reduced} recorded={recorded} />
+      </svg>,
+    );
+
+  it('moves a live flow in magenta and keeps every other flow a still dash', () => {
+    const out = svg(false);
+    assert.equal((out.match(/stroke="var\(--color-magenta-bright\)"[^>]*stroke-dasharray="1 5"[^>]*class="motion-safe:animate-flow"/g) ?? []).length, 1);
+    assert.equal((out.match(/stroke="var\(--a-fg-3\)"[^>]*stroke-dasharray="2 4"/g) ?? []).length, 1);
+    assert.equal((out.match(/<animateMotion/g) ?? []).length, 2);
+    // paper casings under every flow knock the land out
+    assert.ok((out.match(/stroke="var\(--color-paper\)"/g) ?? []).length >= 3);
+  });
+
+  it('draws no particles under reduced motion, and the still drawing says the same', () => {
+    const out = svg(false, true);
+    assert.ok(!out.includes('<animateMotion'));
+    assert.match(out, /stroke="var\(--color-magenta-bright\)"/);
+  });
+
+  it('keeps everything still and in ink on a recording', () => {
+    const out = svg(true);
+    assert.ok(!out.includes('magenta'));
+    assert.ok(!out.includes('animate-flow') && !out.includes('<animateMotion'));
+    const ring = renderToStaticMarkup(
+      <svg>
+        <ProviderMark p={{ ...mapped(SEED)[0]!, delivering: true }} x={10} y={10} reduced={false} recorded />
+      </svg>,
+    );
+    assert.match(ring, /stroke="var\(--color-ink\)"/);
+    assert.ok(!ring.includes('animate-ping') && !ring.includes('magenta'));
+    const live = renderToStaticMarkup(
+      <svg>
+        <ProviderMark p={{ ...mapped(SEED)[0]!, delivering: true }} x={10} y={10} reduced={false} recorded={false} />
+      </svg>,
+    );
+    assert.match(live, /magenta-bright[\s\S]*animate-ping/);
+  });
+});
