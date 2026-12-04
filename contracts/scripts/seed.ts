@@ -71,6 +71,7 @@ import {
   OPEN_ORDERS,
   OPEN_SLICES,
   PRINTED_SLICES,
+  SLICES,
   PROVIDERS,
   RESALE,
   SIMULATED_EVIDENCE_NOTE,
@@ -799,12 +800,12 @@ class Seeder {
     this.heading(`Step 3 · commitment desk: ${SLICE_INSTRUMENT_NAME} slices`);
     const deskR = this.core.read('CommitmentDesk');
     if (this.live) {
-      // a finished (or far-gone) earlier run leaves slices past Intake: skip; slices an interrupted run
-      // left in Intake (it stopped before attesting them) do not count, so a re-run seeds the desk
+      // a finished earlier run leaves a whole set of slices past Intake: skip; an interrupted run leaves
+      // fewer, so a re-run seeds a complete set (the interrupted run's slices stay as they are)
       const count = await deskR.read.sliceCount();
-      let pastIntake = false;
-      for (let id = 1n; id <= count && !pastIntake; id++) pastIntake = (await deskR.read.getSlice([id])).state !== SliceState.Intake;
-      if (pastIntake) {
+      let pastIntake = 0;
+      for (let id = 1n; id <= count; id++) if ((await deskR.read.getSlice([id])).state !== SliceState.Intake) pastIntake++;
+      if (pastIntake >= SLICES.length) {
         this.skipped.push('3 desk: slices already exist on this deployment');
         this.log('  skipped: slices already exist on this deployment');
         return;

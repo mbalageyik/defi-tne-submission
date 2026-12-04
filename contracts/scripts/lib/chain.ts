@@ -174,12 +174,18 @@ export async function waitReceipt(ctx: ChainContext, hash: Hash, timeoutMs: numb
  * Sends one transaction (`submit` calls writeContract / deployContract / sendTransaction), waits for
  * its receipt and throws a ScriptTxError naming `action` when it cannot be sent or reverts.
  */
-export async function send(ctx: ChainContext, action: string, submit: () => Promise<Hash>): Promise<TransactionReceipt> {
+export async function send(ctx: ChainContext, action: string, submit: (() => Promise<Hash>)): Promise<TransactionReceipt> {
   let hash: Hash;
-  try {
-    hash = await submit();
-  } catch (error) {
-    throw new ScriptTxError(action, error);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      hash = await submit();
+      break;
+    } catch (error) {
+      // a public RPC behind a load balancer can hand out a nonce from a node a block behind: the
+      // transaction was refused, not sent, so ask again for a fresh nonce after the nodes catch up
+      if (ctx.local || attempt >= 4 || !/nonce/i.test(errorSummary(error))) throw new ScriptTxError(action, error);
+      await sleep(5_000 * attempt);
+    }
   }
   let receipt = await waitReceipt(ctx, hash);
   ctx.stats.txs += 1;
@@ -189,10 +195,14 @@ export async function send(ctx: ChainContext, action: string, submit: () => Prom
     // a public RPC behind a load balancer can estimate on a node that has not seen the previous block yet;
     // a reverted transaction changed nothing, so send it once more after the nodes catch up
     await sleep(10_000);
-    try {
-      hash = await submit();
-    } catch (error) {
-      throw new ScriptTxError(action, error);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        hash = await submit();
+        break;
+      } catch (error) {
+        if (attempt >= 4 || !/nonce/i.test(errorSummary(error))) throw new ScriptTxError(action, error);
+        await sleep(5_000 * attempt);
+      }
     }
     receipt = await waitReceipt(ctx, hash);
     ctx.stats.txs += 1;
