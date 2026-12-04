@@ -395,7 +395,7 @@ names are exactly the `NAV` labels (the demo-video director clicks them by exact
   HashRouter, so `href="#main"` would navigate to a route called "main" (Not found): the link's `onClick`
   calls `preventDefault()` and moves focus to `main#main`; it never sets the hash.
 - *Header* (sticky; 64 px, 56 px below 768; §2.4 sticky stack): lockup (link to `/`, label "Exchange of AI,
-  overview"); the main nav from 1024 px: Markets, Index, Provide, Use, Wallet, Desk, Assurance, Network (Overview is
+  overview"); the main nav from 1024 px: Markets, Index, Wallet and "More" (revision: a panel in two groups, Buy and sell capacity: Use, Provide, Desk; The protocol: Assurance, Network; each page with its symbol and one line on what it is for; it opens on hover with a mouse, on click or Enter otherwise, and a click right after the hover keeps it open) (Overview is
   the lockup; from 1440 it also shows as the first item); then the account control (AccountControl, or
   ViewAsControl on the Demo snapshot). Nav items: Funnel Sans 500 14 px `fg-2`; current: `fg` with a 2 px ink
   underline 10 px below the text (`aria-current="page"` from NavLink). Below 1024: a Menu button opens a

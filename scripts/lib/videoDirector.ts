@@ -413,6 +413,15 @@ export class Director {
    */
   async follow(link: Locator, ready?: () => Promise<void>, options: { readonly during?: boolean } = {}): Promise<void> {
     if (!options.during) await this.readOut();
+    // a page under the header's "More" panel: open the panel first, as a visitor does
+    if (!(await link.isVisible())) {
+      const more = this.page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More', exact: true }).first();
+      if (await more.isVisible()) {
+        await more.click();
+        await link.waitFor({ state: 'visible', timeout: 5_000 });
+        await this.hold(300);
+      }
+    }
     const { x, y } = await this.pointAt(link);
     // the curtain starts with the click, so the new route's loading state is never seen
     await this.api(({ x, y }) => {

@@ -7,8 +7,10 @@
  * Only the header sticks: 64 px, 56 px below 768 (`--a-header` in atlas.css), with a hairline and a
  * light blur once the page has scrolled. One "Main" navigation is visible at a time: the header's from
  * 1024 px, the menu's below. Its links are named exactly by NAV (the demo video clicks them by name).
+ * The header shows the everyday pages (Overview, Markets, Index, Wallet) as links and the rest under
+ * "More", a panel of the pages in two groups, each with a symbol and a line on what it is for.
  */
-import { lazy, Suspense, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { isLocalChain } from '@tne/sdk';
@@ -18,8 +20,8 @@ import { useKeeperService } from '../lib/services.js';
 import { isSnapshotChain } from '../lib/snapshot.js';
 import { useDisclosure } from '../lib/useDisclosure.js';
 import { AccountControl } from './AccountControl.js';
-import { buttonClass, cx } from './atlas/classes.js';
-import { MenuBars } from './atlas/icons.js';
+import { buttonClass, cx, LABEL, PANEL } from './atlas/classes.js';
+import { Chevron, MenuBars, Symbol, type SymbolKind } from './atlas/icons.js';
 import { useMediaQuery, useMinWidth } from './atlas/useMediaQuery.js';
 import { Footer } from './Footer.js';
 import { Logo } from './Logo.js';
@@ -30,18 +32,34 @@ import { SnapshotBanner } from './SnapshotBanner.js';
 import { ViewAsControl } from './ViewAs.js';
 import { SwitchNetworkButton } from './Wallet.js';
 
-/** The pages of the main navigation, in the header's order (Overview is also the lockup). */
-export const NAV: readonly { readonly to: string; readonly label: string }[] = [
+export interface NavItem {
+  readonly to: string;
+  readonly label: string;
+  /** In the header's "More" panel: its group, its symbol and one line on what the page is for. */
+  readonly more?: { readonly group: MoreGroup; readonly symbol: SymbolKind; readonly what: string };
+}
+
+/** The groups of the "More" panel, in its column order. */
+const MORE_GROUPS = ['Buy and sell capacity', 'The protocol'] as const;
+type MoreGroup = (typeof MORE_GROUPS)[number];
+
+/** The pages of the main navigation, in the header's order (Overview is also the lockup); the ones with `more` sit under "More". */
+export const NAV: readonly NavItem[] = [
   { to: '/', label: 'Overview' },
   { to: '/markets', label: 'Markets' },
   { to: '/index', label: 'Index' },
-  { to: '/provide', label: 'Provide' },
-  { to: '/use', label: 'Use' },
   { to: '/wallet', label: 'Wallet' },
-  { to: '/desk', label: 'Desk' },
-  { to: '/assurance', label: 'Assurance' },
-  { to: '/network', label: 'Network' },
+  { to: '/use', label: 'Use', more: { group: 'Buy and sell capacity', symbol: 'buyer', what: 'Call the capacity you hold through an OpenAI-compatible API' } },
+  { to: '/provide', label: 'Provide', more: { group: 'Buy and sell capacity', symbol: 'local', what: 'Register a node, post collateral and sell graded capacity' } },
+  { to: '/desk', label: 'Desk', more: { group: 'Buy and sell capacity', symbol: 'desk', what: 'Slices of unused corporate AI commitments, sold with consent' } },
+  { to: '/assurance', label: 'Assurance', more: { group: 'The protocol', symbol: 'lp', what: 'The fund that pays buyers when a seller delivers short' } },
+  { to: '/network', label: 'Network', more: { group: 'The protocol', symbol: 'dc', what: 'Contracts, chain status and the planned T&E L1' } },
 ];
+
+const MORE = NAV.filter((n) => n.more !== undefined);
+
+/** True when `pathname` is the page `to` or one under it. */
+const isAt = (pathname: string, to: string): boolean => (to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`));
 
 /** The faucet and the transaction runner it brings load once a wallet is connected. */
 const FaucetButton = lazy(async () => ({ default: (await import('./Faucet.js')).FaucetButton }));
@@ -108,29 +126,142 @@ function SkipLink() {
   );
 }
 
-/** The header's navigation, from 1024 px: Markets … Network, Overview too from 1440 (else the lockup is the way home). */
+const HEADER_LINK = 'inline-flex h-10 items-center whitespace-nowrap text-ui font-medium transition-colors duration-150 ease-atlas pointer-coarse:h-11';
+const HEADER_ACTIVE = 'text-fg underline decoration-fg decoration-2 underline-offset-10 hover:underline';
+const HEADER_IDLE = 'text-fg-2 no-underline hover:text-fg hover:no-underline';
+
+/** One page in the "More" panel: a symbol tile, the page's name and what it is for (the link is named by the label alone). */
+function MoreLink({ item }: { readonly item: NavItem }) {
+  const whatId = useId();
+  return (
+    <li>
+      <NavLink
+        to={item.to}
+        aria-label={item.label}
+        aria-describedby={whatId}
+        className={({ isActive }) =>
+          cx(
+            'group flex items-start gap-3 rounded-sm p-3 no-underline transition-colors duration-150 ease-atlas hover:bg-inset hover:no-underline focus-visible:outline-offset-[-2px]',
+            isActive && 'bg-inset',
+          )
+        }
+      >
+        <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-sm border border-rule bg-paper text-fg group-hover:border-fg-3">
+          <Symbol kind={item.more!.symbol} size={16} />
+        </span>
+        <span className="flex min-w-0 flex-col gap-0.5">
+          <span className="text-ui font-medium text-fg">{item.label}</span>
+          <span id={whatId} className="text-caption text-fg-3">
+            {item.more!.what}
+          </span>
+        </span>
+      </NavLink>
+    </li>
+  );
+}
+
+/** "More": opens on hover with a mouse, on click or Enter otherwise; Escape and a route change close it. */
+function MoreMenu() {
+  const menu = useDisclosure<HTMLLIElement>();
+  const { open, show, close, toggle } = menu;
+  const { pathname } = useLocation();
+  const panelId = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const here = MORE.some((item) => isAt(pathname, item.to));
+  useEffect(() => close(), [pathname, close]);
+  useEffect(() => () => clearTimeout(leave.current), []);
+  // Escape closes the panel (useDisclosure) and focus goes back to its button.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && menu.ref.current?.contains(document.activeElement)) button.current?.focus();
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [open, menu.ref]);
+  // A mouse opens the panel on hover; the click that usually follows must not close it again.
+  const hovered = useRef(false);
+  const enter = (e: ReactPointerEvent): void => {
+    if (e.pointerType !== 'mouse') return;
+    clearTimeout(leave.current);
+    if (!open) hovered.current = true;
+    show();
+  };
+  const exit = (e: ReactPointerEvent): void => {
+    if (e.pointerType !== 'mouse') return;
+    clearTimeout(leave.current);
+    hovered.current = false;
+    leave.current = setTimeout(close, 160);
+  };
+  const click = (): void => {
+    if (hovered.current) {
+      // the first click after a hover opened it: keep it open (a second click closes it)
+      hovered.current = false;
+      show();
+      return;
+    }
+    toggle();
+  };
+  return (
+    <li
+      ref={menu.ref}
+      className="relative"
+      onPointerEnter={enter}
+      onPointerLeave={exit}
+      onBlur={(e) => {
+        if (open && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) close();
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={click}
+        className={cx(HEADER_LINK, 'cursor-pointer gap-1', here ? HEADER_ACTIVE : HEADER_IDLE, open && 'text-fg')}
+      >
+        More
+        <Chevron className={cx('transition-transform duration-150 ease-atlas', open && 'rotate-180')} />
+      </button>
+      {open ? (
+        // the pt bridges the gap to the button, so the pointer can cross it without closing the panel
+        <div id={panelId} className="absolute left-1/2 top-full z-50 -translate-x-1/2 pt-2">
+          <div className={cx(PANEL, 'grid w-[40rem] grid-cols-2 gap-x-2 p-3 shadow-pop')}>
+            {MORE_GROUPS.map((group) => (
+              <div key={group} className="min-w-0">
+                <p className={cx(LABEL, 'px-3 pb-1 pt-1')}>{group}</p>
+                <ul className="flex flex-col">
+                  {MORE.filter((item) => item.more!.group === group).map((item) => (
+                    <MoreLink key={item.to} item={item} />
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+/** The header's navigation, from 1024 px: Markets, Index, Wallet and "More", Overview too from 1440 (else the lockup is the way home). */
 function HeaderNav() {
   return (
     <nav aria-label="Main" className="hidden min-w-0 lg:block">
       <ul className="flex items-center gap-5 2xl:gap-7">
-        {NAV.map((item) => (
+        {NAV.filter((n) => n.more === undefined).map((item) => (
           <li key={item.to} className={item.to === '/' ? 'hidden 2xl:block' : undefined}>
             <NavLink
               to={item.to}
               end={item.to === '/'}
-              className={({ isActive }) =>
-                cx(
-                  'inline-flex h-10 items-center whitespace-nowrap text-ui font-medium transition-colors duration-150 ease-atlas pointer-coarse:h-11',
-                  isActive
-                    ? 'text-fg underline decoration-fg decoration-2 underline-offset-10 hover:underline'
-                    : 'text-fg-2 no-underline hover:text-fg hover:no-underline',
-                )
-              }
+              className={({ isActive }) => cx(HEADER_LINK, isActive ? HEADER_ACTIVE : HEADER_IDLE)}
             >
               {item.label}
             </NavLink>
           </li>
         ))}
+        <MoreMenu />
       </ul>
     </nav>
   );
@@ -159,8 +290,13 @@ function MenuSheet({ id, chainId, phone }: { readonly id: string; readonly chain
       <div className={cx(PAGE_COLUMN, 'max-h-[calc(100dvh-var(--a-header))] overflow-y-auto pb-6 pt-2')}>
         <nav aria-label="Main">
           <ul className="flex flex-col">
-            {NAV.map((item) => (
-              <li key={item.to} className="border-b border-rule">
+            {NAV.map((item, i) => (
+              <li key={item.to} className={cx('border-b border-rule', item.more && NAV[i - 1]?.more?.group !== item.more.group && 'mt-5 border-t border-t-fg')}>
+                {item.more && NAV[i - 1]?.more?.group !== item.more.group ? (
+                  <p aria-hidden="true" className={cx(LABEL, 'pb-1 pt-2')}>
+                    {item.more.group}
+                  </p>
+                ) : null}
                 <NavLink
                   to={item.to}
                   end={item.to === '/'}

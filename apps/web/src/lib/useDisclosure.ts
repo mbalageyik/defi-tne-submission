@@ -5,12 +5,15 @@ export function useDisclosure<E extends HTMLElement>(): {
   readonly open: boolean;
   readonly ref: RefObject<E | null>;
   toggle(): void;
+  /** Opens it (a hover menu opens on pointer enter). */
+  show(): void;
   close(): void;
 } {
   const [open, setOpen] = useState(false);
   const ref = useRef<E | null>(null);
   const close = useCallback(() => setOpen(false), []);
   const toggle = useCallback(() => setOpen((o) => !o), []);
+  const show = useCallback(() => setOpen(true), []);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent): void => {
@@ -26,5 +29,5 @@ export function useDisclosure<E extends HTMLElement>(): {
       document.removeEventListener('pointerdown', onPointer);
     };
   }, [open]);
-  return { open, ref, toggle, close };
+  return { open, ref, toggle, show, close };
 }
