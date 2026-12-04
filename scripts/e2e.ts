@@ -4,10 +4,10 @@
  * deployment and serves the build with `vite preview`, then runs the browser journeys of
  * apps/web/e2e one after the other (node:test, the Playwright library, viem for chain assertions).
  * Logs, each journey's output and screenshots of failed steps go to .tne/e2e, which CI uploads (or to
- * TNE_E2E_DIR, so that two runs on one machine don't share a directory). Exits non-zero when a journey
- * fails or the stack cannot start. Options: `pnpm e2e --help`.
+ * TNE_E2E_DIR, so that two runs on one machine don't share a directory; TNE_E2E_LOCK makes such runs
+ * take turns). Exits non-zero when a journey fails or the stack cannot start. Options: `pnpm e2e --help`.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { E2E_USAGE, E2eUsageError, JOURNEY_SUMMARY, e2eReport, findPlaywright, formatSeconds, parseE2eArgs, parseTestCounts, type E2eArgs, type Journey, type JourneyResult } from './lib/e2eCli.js';
@@ -22,6 +22,54 @@ const WEB_DIR = join(REPO_ROOT, 'apps', 'web');
 const JOURNEY_TIMEOUT_MS: Readonly<Record<Journey, number>> = { smoke: 300_000, assurance: 120_000, desk: 120_000, provider: 180_000, buyer: 300_000 };
 
 const say = (line: string): void => void process.stdout.write(`▸ ${line}\n`);
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+/**
+ * TNE_E2E_LOCK: one run at a time on a busy machine. Waits while another live run holds the lock file,
+ * takes over a lock whose run has died, and frees it when this run exits.
+ */
+async function takeLock(path: string): Promise<void> {
+  let waiting = false;
+  for (;;) {
+    try {
+      writeFileSync(path, String(process.pid), { flag: 'wx' });
+      process.on('exit', () => {
+        try {
+          if (readFileSync(path, 'utf8') === String(process.pid)) rmSync(path, { force: true });
+        } catch {
+          // already gone
+        }
+      });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    let text = '';
+    try {
+      text = readFileSync(path, 'utf8').trim();
+    } catch {
+      continue; // freed in the meantime
+    }
+    const holder = Number(text);
+    if (text !== '' && (!Number.isSafeInteger(holder) || !isAlive(holder))) {
+      rmSync(path, { force: true });
+      continue;
+    }
+    if (!waiting) {
+      say(`waiting for another pnpm e2e run${text ? ` (pid ${text})` : ''} to finish: ${path}`);
+      waiting = true;
+    }
+    await new Promise((done) => setTimeout(done, 3_000));
+  }
+}
 const fail = (line: string): void => void process.stderr.write(`${line}\n`);
 
 async function main(): Promise<number> {
@@ -52,6 +100,9 @@ async function main(): Promise<number> {
     fail(`pnpm e2e: Playwright has no Chromium at ${chromiumPath}. Install it: npx playwright install --with-deps chromium`);
     return 2;
   }
+
+  const lock = process.env['TNE_E2E_LOCK'];
+  if (lock) await takeLock(resolve(lock));
 
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(OUT, { recursive: true });
