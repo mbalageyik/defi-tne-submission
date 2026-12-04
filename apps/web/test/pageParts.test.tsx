@@ -182,12 +182,12 @@ describe('Index keys and the provisional period', () => {
 
   it('headlines the official value in ink with its unit, period, age, n, pairs and volume, then the latest flags as dots with words', () => {
     const out = inApp(<KeysTable protocol={LOCAL} view={VIEW} />);
-    // The key links to its page; its text is the label (so its accessible name is the key).
-    assert.match(out, /<a[^>]*href="\/index\/DGT\.G2\.EUW\.D2"/);
-    assert.equal(keyed(out.slice(out.indexOf('href="/index/DGT.G2.EUW.D2"'), out.indexOf('</a>', out.indexOf('href="/index/DGT.G2.EUW.D2"')))).replace(/^[^>]*>\s*/, ''), 'DGT.G2.EUW.D2');
+    // The key links to its page by its name, in the words of its series; the code is in the link's tooltip.
+    assert.match(out, /<a[^>]*title="Index key DGT\.G2\.EUW\.D2"[^>]*href="\/index\/DGT\.G2\.EUW\.D2"/);
+    assert.equal(keyed(out.slice(out.indexOf('href="/index/DGT.G2.EUW.D2"'), out.indexOf('</a>', out.indexOf('href="/index/DGT.G2.EUW.D2"')))).replace(/^[^>]*>\s*/, ''), 'Pulsar · EU West');
     assert.match(out, /aria-label="Index keys"/);
     const row = rowOf(out, 'DGT.G2.EUW.D2');
-    for (const part of ['G2 Workhorse · EU West · D2 ZDR', '$2.460 /M dTok', span(PERIOD - 1n), '30 min ago', 'n 12', 'Pairs 4', 'Volume 600k dTok', 'the official period Sufficient', '5 published']) {
+    for (const part of ['Pulsar · EU West', 'G2 Workhorse · Zero retention', '$2.460 /M dTok', span(PERIOD - 1n), '30 min ago', 'n 12', 'Pairs 4', 'Volume 600k dTok', 'the official period Sufficient', '5 published']) {
       assert.ok(row.includes(part), `${part} in ${row}`);
     }
     // The flag is a dot and its word, the description as the tooltip.
@@ -207,7 +207,7 @@ describe('Index keys and the provisional period', () => {
 
   it('says in words when a key has no official value, and why', () => {
     const out = inApp(<KeysTable protocol={LOCAL} view={VIEW} />);
-    assert.match(rowOf(out, 'DGT.G3.EUW.D1'), /^DGT\.G3\.EUW\.D1 G3 Efficient · EU West · D1 No-Train none yet/);
+    assert.match(rowOf(out, 'DGT.G3.EUW.D1'), /^Comet · EU West G3 Efficient · No training none yet/);
     assert.ok(out.includes('title="none of 1 published period passed the sufficiency tests">none yet</span>'));
     assert.ok(out.includes('title="no period published yet">none yet</span>'));
     assert.ok(out.includes(missing('no published point yet')));

@@ -9,6 +9,7 @@
  */
 import type { ReactNode } from 'react';
 import type { Hex } from 'viem';
+import { keyLabelName } from '@tne/sdk';
 import { keyHref } from '../../lib/routes.js';
 import { clockText, countText, durationText, noun, timeCell, timeText } from '../../lib/format.js';
 import { indexHeadline, periodRef, type IndexHeadline } from '../../lib/headline.js';
@@ -82,6 +83,13 @@ const CellLabel = ({ children }: { readonly children: ReactNode }) => <span clas
  */
 function NameParts({ name }: { readonly name: string }) {
   return <EditionText parts={name.split(' · ')} />;
+}
+
+/** Under a key's name: its rulebook grade and data terms ("G1 Frontier · Zero retention"); a slice key's own words. */
+export function keySub(label: string): string {
+  const n = keyLabelName(label);
+  if (n) return `${n.grade} · ${n.privacy}`;
+  return label.startsWith('SLICE.') ? 'Commitment Desk · per $1 face' : keyName(label);
 }
 
 export interface KeysTableProps {
@@ -183,7 +191,7 @@ export function KeysTable({ protocol, view, histories, historyError }: KeysTable
                         <KeyLink label={r.label} whole />
                       </span>
                       <span className="mt-0.5 block pl-3.5 text-caption text-fg-3 max-md:mt-0 pointer-coarse:mt-0">
-                        <NameParts name={keyName(r.label)} />
+                        <NameParts name={keySub(r.label)} />
                       </span>
                     </th>
                     <td className={cx(TD, 'text-right max-md:col-span-2 md:max-lg:col-span-4')}>

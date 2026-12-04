@@ -4,7 +4,7 @@
  * tokens, simulated parts named as such) and the clicks behind each shot. Every figure in a caption is
  * read from the chain first (DemoPlan): nothing is assumed about the seed.
  */
-import { FUJI_CHAIN_ID, formatUsd } from '@tne/sdk';
+import { FUJI_CHAIN_ID, formatUsd, keyLabelName } from '@tne/sdk';
 import type { Locator } from './videoBrowser.js';
 import type { DemoPlan } from './videoChain.js';
 import type { Director, ShotSpec } from './videoDirector.js';
@@ -193,7 +193,9 @@ export async function playShots(d: Director, ctx: ShotContext, shots: readonly T
     await d.step('overview: the index tiles', () => d.scrollTo(tiles, { offset: -6 }));
     await d.say(c.overview[1]!);
     d.still();
-    await mark(tiles.getByRole('link', { name: new RegExp(`^${plan.target.series.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')},`) }).first(), 3_000);
+    // a board row is named by its key's name ("Nova · US East, $4.805 /M dTok, …")
+    const keyName = keyLabelName(plan.target.series.key)?.title ?? plan.target.series.key;
+    await mark(tiles.getByRole('link', { name: new RegExp(`^${keyName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')},`) }).first(), 3_000);
   });
 
   await d.shot(shot('provide'), async () => {

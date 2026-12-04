@@ -421,10 +421,10 @@ describe('Index pages with the chain read', () => {
     };
     const out = page(`/index/${LABEL}`, '/index/:label', <IndexKeyPage />, (qc) => qc.setQueryData([31337, 'index-key', A.index, LABEL], detail));
     const t = keyed(out);
-    // The breadcrumb, then the key as the h1 (its text is the plain key), decoded for screen readers.
-    assert.match(t, new RegExp(`^Index / ${LABEL.replace(/\./g, '\\.')} ${LABEL.replace(/\./g, '\\.')} Graded throughput, G2 Workhorse, EU West hub, zero data retention, index key`));
+    // The breadcrumb and the h1 name the key in the words of its series; the code follows, decoded for screen readers.
+    assert.match(t, new RegExp(`^Index / Pulsar · EU West Pulsar · EU West G2 Workhorse · Zero retention · every Pulsar series in EU West Index key ${LABEL.replace(/\./g, '\\.')} ${LABEL.replace(/\./g, '\\.')} Graded throughput, G2 Workhorse, EU West hub, zero data retention, index key`));
     assert.match(out, /<h1[^>]*>/);
-    assert.ok(t.includes('G2 Workhorse · EU West · D2 ZDR: one value per 1 h period, in $/M dTok, from the primary trades of every series under this key.'), t);
+    assert.ok(t.includes('Pulsar · EU West · Zero retention: one value per 1 h period, in $/M dTok, from the primary trades of every series under this key.'), t);
     // The key id is whole, with its copy button, first in the Feed list (never cut short outside a dense table).
     assert.ok(t.includes(`Index key (bytes32) ${KEY} Copy Address ${FEED} Copy`), t);
     assert.ok(out.includes(`aria-label="Copy ${LABEL} key id"`));

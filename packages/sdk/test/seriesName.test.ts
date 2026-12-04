@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { seriesTicker } from '../src/dgt.js';
-import { seriesName, seriesNameOfTicker, windowWhen } from '../src/seriesName.js';
+import { keyLabelName, seriesName, seriesNameOfTicker, windowWhen } from '../src/seriesName.js';
 
 const at = (iso: string): bigint => BigInt(Date.parse(iso) / 1000);
 
@@ -58,5 +58,26 @@ describe('series names', () => {
       seriesName({ ...base, start: base.start + 3600n, end: base.end + 3600n }).full,
     ]);
     assert.equal(names.size, 5);
+  });
+});
+
+describe('index key names', () => {
+  it('names a key in the words of its series', () => {
+    assert.deepEqual(keyLabelName('DGT.G1.USE.D2'), {
+      sky: 'Nova',
+      grade: 'G1 Frontier',
+      place: 'US East',
+      privacy: 'Zero retention',
+      title: 'Nova · US East',
+      full: 'Nova · US East · Zero retention',
+    });
+    assert.equal(keyLabelName('DGT.G3.EUW.D1')?.full, 'Comet · EU West · No training');
+    const series = seriesName({ grade: 2, region: 1, dataClass: 2, window: 0, start: at('2026-12-06T14:00:00Z'), end: at('2026-12-06T15:00:00Z') });
+    assert.ok(series.title.startsWith(keyLabelName('DGT.G2.EUW.D2')!.sky), 'a series name starts with its key name');
+  });
+
+  it('names nothing but DGT keys', () => {
+    assert.equal(keyLabelName('SLICE.PTU.AZURE-OPENAI'), undefined);
+    assert.equal(keyLabelName('DGT.G9.XXX.D9'), undefined);
   });
 });

@@ -977,6 +977,24 @@ provisional (kv). Sheet Excluded prints ("Excluded prints"). Sheet Feed (address
 link, description, decimals, latestRoundData or "reverts NoData()", the reader). States as today (No such
 key, error, loading, no feed, no official value yet in words).
 
+**Index as a market list (revision).** The page opens with the panel "Index prices" (`IndexMarket`):
+- one row per key, with its logo and its name in the words of its series (§6.10, `@tne/sdk` keyLabelName);
+- the index price (the official value) with its change, the last print, a trend line of the recent periods,
+  the volume behind the value, the state, and the open series of the key;
+- a **Trade** button that opens Markets filtered to the key (`/markets?key=DGT.G1.USE.D2`); slice keys open
+  the Desk.
+
+The detailed night board ("Index keys": n, pairs, flags) follows as sheet 1.
+
+Key names are now one system with series names. `DGT.G1.USE.D2` reads "Nova · US East" with "G1 Frontier ·
+Zero retention" under it, the key of every "Nova …" series in US East. This holds wherever a key appears:
+- the Index board, the Overview board and the key page, which has the name as h1 with the code in an "Index
+  key" disclosure;
+- KeyLink, with the code in its tooltip.
+
+The feed and contract tables keep the code (`KeyLink code`): they are for integrators. A board row's link is
+named by the key's name ("Nova · US East, $4.805 /M dTok, …").
+
 ### 4.5 Network `/network` (index-network group)
 
 PageHeader "Chain and contracts"; the lede follows the deployment mode (no L1 claim on a single chain). Data:

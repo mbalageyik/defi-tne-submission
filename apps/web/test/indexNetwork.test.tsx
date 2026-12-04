@@ -100,8 +100,8 @@ describe('the change of an official value', () => {
 
 describe('keys in words and thresholds as figures', () => {
   it('names a key by grade, hub and data class', () => {
-    assert.equal(keyName('DGT.G2.EUW.D2'), 'G2 Workhorse · EU West · D2 ZDR');
-    assert.equal(keyName('DGT.G1.USE.D0'), 'G1 Frontier · US East · D0 Open');
+    assert.equal(keyName('DGT.G2.EUW.D2'), 'Pulsar · EU West · Zero retention');
+    assert.equal(keyName('DGT.G1.USE.D0'), 'Nova · US East · Open data');
     assert.equal(keyName('SLICE.PTU.AZURE-OPENAI'), 'Commitment slices · Desk');
     assert.equal(keyName('GPU.H100'), 'Index key');
     assert.equal(keyName('DGT.G9.XXX.D9'), 'Graded throughput');
@@ -409,7 +409,7 @@ function routed(path: string, pattern: string, element: ReactNode): string {
 describe('the key page under its title', () => {
   it('says what a key is from its label and the deployment period alone', () => {
     const nb = (s: string) => s.replace(/_/g, '\u00a0');
-    assert.equal(keyLede('DGT.G2.EUW.D2', 3_600), nb('G2 Workhorse · EU West · D2 ZDR: one value per 1_h period, in $/M_dTok, from the primary trades of every series under this key.'));
+    assert.equal(keyLede('DGT.G2.EUW.D2', 3_600), nb('Pulsar · EU West · Zero retention: one value per 1_h period, in $/M_dTok, from the primary trades of every series under this key.'));
     assert.equal(keyLede('SLICE.PTU.AZURE-OPENAI', undefined), nb('Commitment slices: one value per period, per $1_face, from the settled desk slices of its instrument.'));
     assert.equal(keyLede('NOT-A-KEY', 3_600), undefined);
     // a DGT label that does not decode names no key: no lede that describes one

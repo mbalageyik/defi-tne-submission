@@ -7,12 +7,16 @@
  * figures, its history as a step line in a night panel and the published points, the running period,
  * the prints the related-entity rule kept out, and its feed.
  */
+import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { explorerUrl, IndexFlag, periodBounds } from '@tne/sdk';
+import { explorerUrl, IndexFlag, periodBounds, keyLabelName, keyLabel } from '@tne/sdk';
 import { FlagDots } from '../components/cpi/Flags.js';
 import { FeedSnippet, FeedsTable, Methodology } from '../components/cpi/Methodology.js';
 import { endedText, KeysTable, printsSoFar, ProvisionalTable, SECONDARY_FROM_LG } from '../components/cpi/KeysTable.js';
 import { useKeyHistories } from '../components/cpi/queries.js';
+import { IndexMarket } from '../components/cpi/IndexMarket.js';
+import { useMarket } from '../lib/queries.js';
+import { isOpenPhase } from '../lib/seriesState.js';
 import { AddressValue, Code, CopyValue, EditionText, glued, Kv, provenanceParts, TAP_LINK } from '../components/network/Kv.js';
 import { cx, NIGHT_PANEL } from '../components/atlas/classes.js';
 import { Figure, Provenance } from '../components/atlas/Figure.js';
@@ -20,6 +24,8 @@ import { LinkArrow } from '../components/atlas/icons.js';
 import { NBSP } from '../components/atlas/tokens.js';
 import { KeyDecoder } from '../components/atlas/KeyDecoder.js';
 import { SheetHeader } from '../components/atlas/SheetHeader.js';
+import { SeriesMark } from '../components/atlas/SeriesMark.js';
+import { Chevron } from '../components/atlas/icons.js';
 import { StatStrip } from '../components/atlas/StatStrip.js';
 import { StepLine } from '../components/atlas/StepLine.js';
 import { DataTable, type Column } from '../components/DataTable.js';
@@ -94,6 +100,17 @@ function IndexView() {
   const protocol = useDeployed();
   const query = useIndexKeys(protocol);
   const histories = useKeyHistories(protocol, query.data?.rows);
+  const market = useMarket(protocol);
+  const openSeries = useMemo(() => {
+    if (!market.data) return undefined;
+    const m = new Map<string, number>();
+    for (const r of market.data.rows) {
+      if (!isOpenPhase(r.phase)) continue;
+      const k = keyLabel(r.series.grade, r.series.region, r.series.dataClass);
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return m;
+  }, [market.data]);
   if (query.isError) return <ErrorState label="Could not read the index" error={query.error} onRetry={() => void query.refetch()} />;
   const v = query.data;
   if (!v) return <Reading chainId={protocol.chainId} />;
@@ -108,7 +125,12 @@ function IndexView() {
       {/* The board is the page's instrument: no dek above it, so its rows reach the first screen (the
           board's own header says what an official value is). */}
       {/* 32 px under the page header from 1024 px (not the 96 of the sheet rhythm), so the board's rows reach the first screen */}
-      <section aria-labelledby="keys-head" className="lg:-mt-16">
+      {/* the market list first, right under the page header: the index as a trader reads it */}
+      <div className="lg:-mt-16">
+        <IndexMarket view={v} histories={histories.data} openSeries={openSeries} />
+      </div>
+
+      <section aria-labelledby="keys-head">
         <SheetHeader
           sheet={1}
           label="Keys"
@@ -238,12 +260,41 @@ export function keyLede(label: string, periodSeconds: number | undefined): strin
 /** The key page's header: the breadcrumb, the key decoded as the h1, what its value is and, on the right, the edition line. */
 function KeyHeader({ label }: { readonly label: string }) {
   const protocol = useProtocol();
+  const n = keyLabelName(label);
+  // a DGT key by its name, in the words of its series (DESIGN §6.10); the code decoded in a disclosure under it
+  const title = n ? (
+    <div className="min-w-0">
+      <h1 className="flex flex-wrap items-center gap-x-4 gap-y-2 type-display text-h1 text-fg">
+        <SeriesMark grade={Number(label.slice(5, 6))} size={52} />
+        <span>
+          {n.sky}
+          <span className="text-fg-2">{` · ${n.place}`}</span>
+        </span>
+      </h1>
+      <p className="mt-2 text-ui text-fg-2">
+        <span className="font-medium text-fg">{n.grade}</span>
+        {` · ${n.privacy} · every ${n.sky} series in ${n.place}`}
+      </p>
+      <details className="group mt-2 min-w-0">
+        <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 text-caption text-fg-3 hover:text-fg [&::-webkit-details-marker]:hidden">
+          <span>Index key</span>
+          <span className="font-mono text-fg-2">{label}</span>
+          <Chevron className="shrink-0 transition-transform duration-200 ease-atlas group-open:rotate-180" />
+        </summary>
+        <div className="mt-3 min-w-0">
+          <KeyDecoder ticker={label} as="p" size="md" />
+        </div>
+      </details>
+    </div>
+  ) : (
+    <KeyDecoder ticker={label} as="h1" size="md" />
+  );
   return (
     <PageHeader
       crumbs={[{ to: '/index', label: 'Index' }]}
-      kicker={label}
+      kicker={n ? n.title : label}
       ownHeading
-      title={<KeyDecoder ticker={label} as="h1" size="md" />}
+      title={title}
       lede={keyLede(label, protocol.deployment?.params.indexPeriod)}
       aside={<EditionLine />}
     />

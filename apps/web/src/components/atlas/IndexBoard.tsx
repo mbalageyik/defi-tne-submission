@@ -10,7 +10,8 @@ import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { cx, NIGHT_PANEL } from './classes.js';
 import { Delta } from './Delta.js';
-import { KeyText } from './KeyDecoder.js';
+import { keyLabelName } from '@tne/sdk';
+import { SeriesMark } from './SeriesMark.js';
 import { deltaParts, NBSP } from './tokens.js';
 import { Arrow } from './icons.js';
 import { RollingFigure } from './RollingFigure.js';
@@ -86,15 +87,15 @@ export const boardRowCentre = (i: number): number => BOARD_HERO.header + BOARD_H
 export const boardHeight = (rows: number): number => BOARD_HERO.header + BOARD_HERO.row * rows + BOARD_HERO.footer;
 
 /**
- * What a row's link says: "DGT.G1.USE.D2, G1 Frontier · US East · D2 ZDR, $4.805 /M dTok, up 0.31%,
- * sufficient", then the row's note when it has a value (the period and sample behind it).
+ * What a row's link says: "Nova · US East, $4.805 /M dTok, up 0.31%, sufficient" (the key by its name, the
+ * code is in the row's tooltip), then the row's note when it has a value (the period and sample behind it).
  */
 export function boardRowName(r: BoardRow, loading = false): string {
   const value = loading ? 'reading the chain' : r.value === null ? (r.note ?? 'no official value yet') : `${r.value} ${r.unit}`;
   const delta = loading || r.value === null || r.delta === null || !Number.isFinite(r.delta) ? null : deltaParts(r.delta).words;
   const status = r.status === 'sufficient' ? 'sufficient' : r.status === 'carried' ? 'carried forward' : 'no official value';
   const note = loading || r.value === null ? null : (r.note ?? null);
-  return [r.label, r.name, value, delta, loading ? null : status, note].filter(Boolean).join(', ');
+  return [r.name, value, delta, loading ? null : status, note].filter(Boolean).join(', ');
 }
 
 const ROW_H: Readonly<Record<NonNullable<IndexBoardProps['variant']>, string>> = {
@@ -158,6 +159,10 @@ export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, 
       <ol>
         {rows.map((r, i) => {
           const port = ports.find((p) => p.row === i);
+          const named = keyLabelName(r.label);
+          const kn = named ? { g: Number(r.label.slice(5, 6)) } : r.label.startsWith('SLICE.') ? { g: 0 } : undefined;
+          // under the name: the rulebook grade and the data terms ("G1 Frontier · Zero retention"), or the key's own words
+          const sub = named ? `${named.grade} · ${named.privacy}` : r.name === r.label ? r.label : r.name.split(' · ').slice(1).join(' · ') || r.label;
           return (
             <li key={r.label} className={cx('relative', i < rows.length - 1 && 'border-b border-rule')}>
               <Link
@@ -169,20 +174,17 @@ export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, 
                   wide ? 'grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,2.2fr)_minmax(0,1.4fr)_3rem_3.5rem_minmax(0,1fr)_6rem_7.5rem] lg:gap-x-4' : 'grid-cols-[minmax(0,1fr)_auto]',
                 )}
               >
-                <span className="min-w-0">
-                  <span className="flex items-center gap-2 font-mono text-[12px] leading-4 text-fg">
-                    <StatusDotMark status={r.status} />
-                    {hero ? (
-                      <span className="truncate" title={r.label}>
-                        {r.label}
-                      </span>
-                    ) : (
-                      <KeyText text={r.label} className="min-w-0 text-[12px]" />
-                    )}
-                  </span>
-                  <span className={cx('mt-1 block pl-3.5 text-caption leading-4 text-fg-3', hero && 'truncate')} title={r.note ? `${r.name} · ${r.note}` : r.name}>
-                    {/* every dot glued to the word before it (and to a last single word): no line starts with one, no word sits alone */}
-                    {glueDots(r.note && wide ? `${r.name} · ${r.note}` : r.name)}
+                <span className="flex min-w-0 items-center gap-2.5" title={`Index key ${r.label}`}>
+                  {kn ? <SeriesMark grade={kn.g} size={hero ? 24 : 28} /> : null}
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-2 text-ui font-semibold leading-4 text-fg">
+                      <StatusDotMark status={r.status} />
+                      <span className="truncate">{r.name}</span>
+                    </span>
+                    <span className={cx('mt-1 block pl-3.5 text-caption leading-4 text-fg-3', hero && 'truncate')} title={r.note ? `${sub} · ${r.note}` : sub}>
+                      {/* every dot glued to the word before it (and to a last single word): no line starts with one, no word sits alone */}
+                      {glueDots(r.note && wide ? `${sub} · ${r.note}` : sub)}
+                    </span>
                   </span>
                 </span>
                 {wide ? (

@@ -6,22 +6,7 @@
  * async functions over a viem PublicClient (tests pass a fake one); the helpers are pure.
  */
 import type { Address, Hex, PublicClient } from 'viem';
-import {
-  capacityExchangeAbi,
-  capacityTokenAbi,
-  computePriceIndexAbi,
-  deliveryOracleAbi,
-  formatDTok,
-  GRADE_INFO,
-  IndexFlag,
-  keyLabel,
-  PRICE_UNIT,
-  ProviderKind,
-  ProviderStatus,
-  REGION_INFO,
-  Source,
-  type Series,
-} from '@tne/sdk';
+import { capacityExchangeAbi, capacityTokenAbi, computePriceIndexAbi, deliveryOracleAbi, formatDTok, IndexFlag, keyLabel, PRICE_UNIT, ProviderKind, ProviderStatus, Source, type Series, keyLabelName } from '@tne/sdk';
 import type { BoardRow } from '../components/atlas/IndexBoard.js';
 import type { MapProvider } from '../components/atlas/heroLayout.js';
 import type { Book } from './book.js';
@@ -571,14 +556,10 @@ export function providersSignature(list: readonly MapProvider[]): string {
 
 // ── The index board ───────────────────────────────────────────────────────────────────────────
 
-/** "G1 Frontier · US East", "Commitment slices · Desk". */
+/** "Nova · US East" (the key in the words of its series, @tne/sdk keyLabelName), "Commitment slices · Desk". */
 export function boardName(tile: Pick<IndexTile, 'spec'>): string {
   if (tile.spec.kind === 'slice') return 'Commitment slices · Desk';
-  const m = /^DGT\.G([1-4])\.(USE|EUW|TRC)\.D[0-3]$/.exec(tile.spec.label);
-  if (!m) return tile.spec.label;
-  const grade = Number(m[1]) as 1 | 2 | 3 | 4;
-  const region = m[2] === 'USE' ? 0 : m[2] === 'EUW' ? 1 : 2;
-  return `${GRADE_INFO[grade].code} ${GRADE_INFO[grade].name} · ${REGION_INFO[region].name}`;
+  return keyLabelName(tile.spec.label)?.title ?? tile.spec.label;
 }
 
 /**

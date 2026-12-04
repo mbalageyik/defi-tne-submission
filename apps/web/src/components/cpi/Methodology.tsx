@@ -82,7 +82,7 @@ export function FeedsTable({ protocol }: { readonly protocol: DeployedProtocol }
       header: 'Key',
       nowrap: true,
       primary: true,
-      render: (r) => <KeyLink label={r.label} whole />,
+      render: (r) => <KeyLink label={r.label} whole code />,
     },
     // one line: the unit and its decimals never part
     { key: 'unit', header: 'Answer', render: (r) => <span className="whitespace-nowrap">{keyKindOf(r.label) === 'slice' ? 'per $1 face, 6 decimals' : '$/M dTok, 6 decimals'}</span> },

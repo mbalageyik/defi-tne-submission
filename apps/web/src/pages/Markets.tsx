@@ -4,6 +4,7 @@
  * window and open/all (`filterRows`); the filter bar sticks under the header from 1024 px.
  */
 import { useCallback, useMemo, useState, type CSSProperties } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { keyLabel } from '@tne/sdk';
 import { ActivityNote } from '../components/ActivityNote.js';
 import { buttonClass } from '../components/atlas/classes.js';
@@ -74,7 +75,9 @@ function SeriesTimetable() {
   const market = useMarket(protocol);
   const symbol = useTokenSymbol(protocol);
   const clock = useChainNow(protocol.chainId, 5_000);
-  const [key, setKey] = useState('all');
+  // the Index page's Trade opens Markets on one key: /markets?key=DGT.G1.USE.D2
+  const [search] = useSearchParams();
+  const [key, setKey] = useState(() => search.get('key') ?? 'all');
   const [window, setWindow] = useState<WindowFilter>('all');
   const [openOnly, setOpenOnly] = useState(true);
   // the filter bar's height: the column heads stick right under it from 1024 px

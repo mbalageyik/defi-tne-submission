@@ -114,3 +114,38 @@ export function seriesNameOfTicker(ticker: string): SeriesName | undefined {
     return undefined;
   }
 }
+
+// ── Index keys ──────────────────────────────────────────────────────────────────────────────
+
+export interface KeyName {
+  /** The grade's sky name: "Nova". */
+  readonly sky: string;
+  /** The rulebook grade: "G1 Frontier". */
+  readonly grade: string;
+  /** The hub: "US East". */
+  readonly place: string;
+  /** The data terms in words: "Zero retention". */
+  readonly privacy: string;
+  /** Sky name and hub, the key's name: "Nova · US East". */
+  readonly title: string;
+  /** Every term: "Nova · US East · Zero retention". */
+  readonly full: string;
+}
+
+/**
+ * The name of a DGT index key (`DGT.G1.USE.D2`), in the words its series use: a key is every series of one
+ * grade, hub and data class, so "Nova · US East" is the key of "Nova Flare · US East", "Nova Orbit · US East" …
+ * Undefined for any other label (a desk slice key, a malformed one).
+ */
+export function keyLabelName(label: string): KeyName | undefined {
+  const m = /^DGT\.G([1-4])\.(USE|EUW|TRC)\.D([0-3])$/.exec(label);
+  if (!m) return undefined;
+  const g = Number(m[1]) as Grade;
+  const region = (m[2] === 'USE' ? 0 : m[2] === 'EUW' ? 1 : 2) as Region;
+  const dc = Number(m[3]) as DataClass;
+  const sky = GRADE_SKY_NAMES[g];
+  const place = REGION_INFO[region].name;
+  const privacy = DATA_CLASS_WORDS[dc];
+  const title = `${sky} · ${place}`;
+  return { sky, grade: `${GRADE_INFO[g].code} ${GRADE_INFO[g].name}`, place, privacy, title, full: `${title} · ${privacy}` };
+}

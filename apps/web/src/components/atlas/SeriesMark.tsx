@@ -1,7 +1,8 @@
 /**
  * The logo of a series, like a pair's coin mark on a trading screen: a disc in its grade's ink (the grade
  * ramp, darkest for G1) with the grade's sky glyph in white (docs/DESIGN.md §6.10): Nova a four-point
- * star, Pulsar a core with its rings, Comet a head with its tail, Spark a small burst. The window's letter
+ * star, Pulsar a core with its rings, Comet a head with its tail, Spark a small burst; grade 0 is a desk
+ * slice key (a title deed). The window's letter
  * sits in a small tab at the lower right (H, D, W, M, Q), so two series of one grade still read apart at a
  * glance. Decorative: the name beside it says the same in words (aria-hidden).
  */
@@ -9,6 +10,7 @@ import { WINDOW_INFO, type DeliveryWindow } from '@tne/sdk';
 import { cx } from './classes.js';
 
 const DISC: Readonly<Record<number, string>> = {
+  0: 'fill-grade-2',
   1: 'fill-grade-1',
   2: 'fill-grade-2',
   3: 'fill-grade-3',
@@ -38,6 +40,14 @@ function Glyph({ grade }: { readonly grade: number }) {
         <>
           <circle cx="15" cy="9" r="3" />
           <path d="M12.6 11.4 5.5 18.5M14 13.2 9 18.2M10.8 10 6 14.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </>
+      );
+    case 0: // a desk slice: a title deed, a sheet with its seal
+      return (
+        <>
+          <path d="M7 5.5h7.5L17 8v10.5H7Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+          <path d="M9.5 10h5M9.5 12.5h5" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          <circle cx="12.5" cy="15.6" r="1.4" />
         </>
       );
     default: // Spark: a small burst

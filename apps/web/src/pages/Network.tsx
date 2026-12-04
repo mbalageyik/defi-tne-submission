@@ -84,7 +84,7 @@ function NetworkView() {
       header: 'Key',
       nowrap: true,
       primary: true,
-      render: (r) => <KeyLink label={r.name} whole />,
+      render: (r) => <KeyLink label={r.name} whole code />,
     },
     { key: 'address', header: 'IndexFeed', block: true, render: (r) => <AddressValue value={r.address} what={`${r.name} feed address`} href={r.href} /> },
   ];

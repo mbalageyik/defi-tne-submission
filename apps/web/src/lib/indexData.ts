@@ -6,24 +6,10 @@
  * page states what the chain enforces.
  */
 import type { Address, Hex, PublicClient } from 'viem';
-import {
-  computePriceIndexAbi,
-  indexFeedAbi,
-  IndexFlag,
-  INDEX_THRESHOLDS,
-  instrumentId,
-  labelForIndexKey,
-  parseKeyLabel,
-  indexKey,
-  formatDTok,
-  periodBounds,
-  REGION_INFO,
-  revertErrorName,
-  sliceIndexKey,
-} from '@tne/sdk';
+import { computePriceIndexAbi, indexFeedAbi, IndexFlag, INDEX_THRESHOLDS, instrumentId, labelForIndexKey, parseKeyLabel, indexKey, formatDTok, periodBounds, revertErrorName, sliceIndexKey, keyLabelName } from '@tne/sdk';
 import { bytes32Text } from './bytes.js';
 import { KNOWN_INSTRUMENTS } from './desk.js';
-import { bpsText, countText, dataClassText, durationText, gradeText, moneyText, priceText, sliceValueText } from './format.js';
+import { bpsText, countText, durationText, moneyText, priceText, sliceValueText } from './format.js';
 import { blockTimestamps, readLogs } from './logs.js';
 import { optionalRead } from './chainReads.js';
 import { readHead, readOfficial, toPoint, type ChainHead, type IndexPointData, type OfficialValue } from './market.js';
@@ -91,12 +77,8 @@ export const isMalformedKeyLabel = (label: string): boolean => keyKindOf(label) 
 export function keyName(label: string): string {
   const kind = keyKindOf(label);
   if (kind === 'dgt') {
-    try {
-      const k = parseKeyLabel(label);
-      return `${gradeText(k.grade)} · ${REGION_INFO[k.region].name} · ${dataClassText(k.dataClass)}`;
-    } catch {
-      return 'Graded throughput';
-    }
+    // the key in the words of its series (@tne/sdk keyLabelName): "Nova · US East · Zero retention"
+    return keyLabelName(label)?.full ?? 'Graded throughput';
   }
   return kind === 'slice' ? 'Commitment slices · Desk' : 'Index key';
 }

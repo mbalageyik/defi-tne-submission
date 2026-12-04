@@ -138,9 +138,9 @@ describe('Overview index tile', () => {
     assert.match(out, /href="\/index\/DGT\.G2\.EUW\.D2"/);
     assert.match(out, />\$2\.460</);
     const t = text(out);
-    assert.ok(t.includes('DGT.G2.EUW.D2 G2 Workhorse · EU West') && t.includes('Carried forward'), t);
+    assert.ok(t.includes('Pulsar · EU West G2 Workhorse · Zero retention') && t.includes('Carried forward'), t);
     // the link names the official value, the change against the official value before it, and the period, age and sample behind it
-    assert.match(out, /aria-label="DGT\.G2\.EUW\.D2, G2 Workhorse · EU West, \$2\.460 \/M dTok, up 2\.50%, carried forward, official 4 Dec 09:00–10:00 UTC · 1 h 30 min ago · n = 14 · 4 pairs"/);
+    assert.match(out, /aria-label="Pulsar · EU West, \$2\.460 \/M dTok, up 2\.50%, carried forward, official 4 Dec 09:00–10:00 UTC · 1 h 30 min ago · n = 14 · 4 pairs"/);
     assert.ok(!out.includes('n = 0'), 'the empty period never captions the value');
     assert.ok(!out.includes('$0.000'));
     // the row's spark is drawn for the eye only: the link's name already says the value, its change and its period
@@ -150,7 +150,7 @@ describe('Overview index tile', () => {
 
   it('says plainly when a key has no official value yet', () => {
     const out = render(tile({ latest: point(PERIOD - 1n, { value: 0n, flags: IndexFlag.LOW_N }), history: [point(PERIOD - 1n, { value: 0n, flags: IndexFlag.LOW_N })], publishedCount: 1 }));
-    assert.match(out, /aria-label="DGT\.G2\.EUW\.D2, G2 Workhorse · EU West, no official value yet: none of 1 published period passed the sufficiency tests, no official value"/);
+    assert.match(out, /aria-label="Pulsar · EU West, no official value yet: none of 1 published period passed the sufficiency tests, no official value"/);
     assert.ok(!out.includes('$0.000'));
     assert.match(render(tile({})), /no official value yet: no period published yet/);
   });

@@ -393,7 +393,7 @@ describe('the index board', () => {
     assert.deepEqual(
       loading.map((x) => [x.name, x.value, x.unit, x.note]),
       [
-        ['G1 Frontier · US East', null, '/M dTok', 'reading the chain'],
+        ['Nova · US East', null, '/M dTok', 'reading the chain'],
         ['Commitment slices · Desk', null, 'per $1 face', 'reading the chain'],
       ],
     );
@@ -534,7 +534,7 @@ describe('the Overview page', () => {
     assert.match(t, /^Exchange of AI · a market for AI compute on Avalanche Compute from anywhere\. Priced in one place\./);
     assert.ok(t.includes('Reading chain 31337…'), t);
     // every board row is there with an em dash that says why, never $0.000
-    assert.equal((out.match(/aria-label="DGT\.[^"]*, reading the chain"/g) ?? []).length, 4);
+    assert.equal((out.match(/aria-label="(Nova|Pulsar|Comet|Spark) · [^"]*, reading the chain"/g) ?? []).length, 4);
     assert.ok(!t.includes('$0.000') && !/NaN|undefined|null/.test(t), t);
     // the sheets: the market, one series, where to start
     assert.match(t, /Sheet 1 · Market .*Sheet 2 · One series, start to finish .*Sheet 3 · Start here/);

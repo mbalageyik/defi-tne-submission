@@ -219,16 +219,16 @@ describe('the index board', () => {
   ];
 
   it('names each row as one sentence', () => {
-    assert.equal(boardRowName(rows[0]!), 'DGT.G1.USE.D2, G1 Frontier · US East, $4.805 /M dTok, up 0.31%, sufficient');
-    assert.equal(boardRowName(rows[1]!), 'SLICE.PTU.AZURE-OPENAI, Commitment slices, no official value yet, no official value');
-    assert.equal(boardRowName(rows[0]!, true), 'DGT.G1.USE.D2, G1 Frontier · US East, reading the chain');
+    assert.equal(boardRowName(rows[0]!), 'G1 Frontier · US East, $4.805 /M dTok, up 0.31%, sufficient');
+    assert.equal(boardRowName(rows[1]!), 'Commitment slices, no official value yet, no official value');
+    assert.equal(boardRowName(rows[0]!, true), 'G1 Frontier · US East, reading the chain');
   });
 
   it('links every row and shows a missing value as the em dash, never $0.000', () => {
     const out = html(<IndexBoard rows={rows} caption="Official values · hourly" now="10:04 UTC" variant="hero" ports={[{ row: 0, side: 'l', live: true }]} />);
     assert.match(out, /<section aria-label="Compute Price Index"/);
     assert.equal((out.match(/<a [^>]*href="\/index\//g) ?? []).length, 2);
-    assert.match(out, /aria-label="DGT.G1.USE.D2, G1 Frontier · US East, \$4.805 \/M dTok, up 0.31%, sufficient"/);
+    assert.match(out, /aria-label="G1 Frontier · US East, \$4.805 \/M dTok, up 0.31%, sufficient"/);
     assert.ok(!out.includes('$0.000'));
     assert.match(out, /—/);
     assert.match(out, /Methodology/);
