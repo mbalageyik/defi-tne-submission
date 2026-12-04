@@ -15,9 +15,10 @@ import type { FocusEvent, KeyboardEvent } from 'react';
 import { nextMenuIndex } from '../src/components/AccountControl.js';
 import { closeOnFocusOut, menuKeyDown, ROLE_WORD, roleWord } from '../src/components/AccountMenu.js';
 import { ToastProvider } from '../src/components/Toast.js';
-import { AddNetworkButton, browserWallets, FUJI_AVAX_FAUCET, shortNetworkName, SwitchNetworkButton, TestFunds, WalletButtons, walletName } from '../src/components/Wallet.js';
+import { AddNetworkButton, browserWallets, faucetText, FUJI_AVAX_FAUCET, shortNetworkName, SwitchNetworkButton, TestFunds, WalletButtons, walletName } from '../src/components/Wallet.js';
 import { createQueryClient } from '../src/lib/queryClient.js';
 import { wagmiConfig } from '../src/lib/wagmi.js';
+import { deployment } from './fixtures.js';
 
 const inApp = (node: ReactNode): string =>
   renderToStaticMarkup(
@@ -81,13 +82,27 @@ describe('network helpers', () => {
   it('disables "Add network" with a reason when there is no browser wallet', () => {
     const out = inApp(<AddNetworkButton chain={avalancheFuji} />);
     assert.match(out, /<button type="button" class="[^"]*" disabled="">Add Avalanche Fuji to wallet<\/button><span class="text-caption text-fg-3">No browser wallet found<\/span>/);
+    // In the account menu, whose Browser wallet group says so already, the item comes alone.
+    const item = inApp(<AddNetworkButton chain={avalancheFuji} className="item" role="menuitem" tabIndex={-1} hint={false} />);
+    assert.ok(item.startsWith('<button type="button" class="item" role="menuitem" tabindex="-1" disabled="">Add Avalanche Fuji to wallet</button>'), item);
+    assert.doesNotMatch(item, /No browser wallet found/);
   });
 
-  it('points to the Fuji faucet for gas and to the app faucet for tUSDC, on Fuji only', () => {
+  it('points to the Fuji faucet for gas, and to the app faucet for tUSDC only where the market runs', () => {
     const out = inApp(<TestFunds chainId={43113} />);
-    assert.equal(text(out), 'Gas: test AVAX from the Fuji faucet . Test tUSDC: the Faucet button in the header, once connected.');
+    // this build has no market on Fuji, so no Faucet button to point to
+    assert.equal(text(out), 'Gas: test AVAX from the Fuji faucet .');
     assert.ok(out.includes(`href="${FUJI_AVAX_FAUCET}"`));
     assert.equal(inApp(<TestFunds chainId={31337} />), inApp(null));
+  });
+
+  it('says where the Faucet button is, and only on a network where this build has the market', () => {
+    const fuji = deployment(43113);
+    assert.equal(faucetText(43113, [fuji]), 'Test tUSDC: once a wallet is connected, the Faucet button by the Network selector mints it.');
+    assert.equal(faucetText(43113, []), null);
+    // a record without the market contracts does not count
+    assert.equal(faucetText(43113, [{ ...fuji, contracts: {} }]), null);
+    assert.doesNotMatch(faucetText(43113, [fuji]) ?? '', /header/);
   });
 
   it('shows no switch button without a connected browser wallet', () => {

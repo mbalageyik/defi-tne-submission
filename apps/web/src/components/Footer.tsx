@@ -71,7 +71,7 @@ export function Footer() {
       <div className={cx(PAGE_COLUMN, 'pb-10 pt-12 lg:pt-16')}>
         <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-6">
           <div className="min-w-0 lg:col-span-5">
-            <NavLink to="/" end aria-label="Exchange of AI, overview" className="inline-flex min-h-11 items-center no-underline hover:no-underline lg:min-h-0">
+            <NavLink to="/" end aria-label="Exchange of AI, overview" className="inline-flex min-h-11 items-center no-underline hover:no-underline lg:min-h-0 pointer-coarse:min-h-11">
               <Logo />
             </NavLink>
             <p className="mt-3 max-w-prose text-ui text-fg-2">Exchange of AI: a market for graded AI compute that we are building on Avalanche.</p>
@@ -89,7 +89,7 @@ export function Footer() {
                     <li key={link.to}>
                       <NavLink
                         to={link.to}
-                        className="flex min-h-11 items-center text-ui text-fg-2 no-underline transition-colors duration-150 ease-atlas hover:text-fg hover:no-underline aria-[current=page]:text-fg md:min-h-9"
+                        className="flex min-h-11 items-center text-ui text-fg-2 no-underline transition-colors duration-150 ease-atlas hover:text-fg hover:no-underline aria-[current=page]:text-fg md:min-h-9 pointer-coarse:min-h-11"
                       >
                         {link.label}
                       </NavLink>

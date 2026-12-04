@@ -260,13 +260,23 @@ describe('class names', () => {
       for (const look of ['border-edge', 'bg-surface', 'font-semibold', 'text-fg']) assert.match(SEGMENT_ITEM, new RegExp(`(^| )${state}:${look}( |$)`), `${state}:${look}`);
     }
     assert.match(SEGMENT_ITEM, /focus-visible:outline-offset-\[-2px\]/);
-    assert.match(SEGMENT_ITEM, /max-md:h-10/);
     assert.match(SEGMENT, /\bbg-inset\b.*\bp-0\.5\b/);
     assert.match(TAB_ITEM, /aria-selected:border-fg/);
     for (const recipe of [SEGMENT, SEGMENT_ITEM, TAB_ITEM]) assert.doesNotMatch(recipe, /primary|live|magenta/);
     // the selected edge against the inset it sits in, by day and at night
     assert.ok(contrastRatio(DAY.edge, DAY.inset) >= MIN_CONTRAST.mark);
     assert.ok(contrastRatio(NIGHT.edge, NIGHT.inset) >= MIN_CONTRAST.mark);
+  });
+
+  it('makes every segment item and tab a 44 px tap target on phones and touch screens (DESIGN §6.9)', () => {
+    for (const recipe of [SEGMENT_ITEM, TAB_ITEM]) {
+      assert.match(recipe, /(^| )max-md:h-11( |$)/);
+      assert.match(recipe, /(^| )pointer-coarse:h-11( |$)/);
+      // nothing shorter left behind for phones or touch screens (the well grows to 48 px around 44 px items)
+      assert.doesNotMatch(recipe, /(max-md|pointer-coarse):h-(8|9|10)\b/);
+    }
+    assert.match(SEGMENT_ITEM, /(^| )h-8( |$)/);
+    assert.match(TAB_ITEM, /(^| )h-10( |$)/);
   });
 
   it('draws panels and insets with 4 px corners and controls with 6 px', () => {

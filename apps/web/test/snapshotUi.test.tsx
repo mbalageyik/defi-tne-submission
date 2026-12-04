@@ -12,7 +12,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { ConnectPrompt } from '../src/components/ConnectPrompt.js';
 import { networkOptionText } from '../src/components/NetworkSelector.js';
-import { SnapshotBanner, snapshotBannerText, snapshotTimeText, snapshotTradeText } from '../src/components/SnapshotBanner.js';
+import { SnapshotBanner, snapshotBannerText, snapshotCaptionText, snapshotTimeText, snapshotTradeText } from '../src/components/SnapshotBanner.js';
 import { TxButton } from '../src/components/TxButton.js';
 import { ToastProvider } from '../src/components/Toast.js';
 import { resolveProtocol, type DeployedProtocol } from '../src/lib/protocol.js';
@@ -74,6 +74,30 @@ describe('the Demo snapshot in the UI', () => {
     assert.equal(snapshotTimeText({ recordedAt, chainTime }), "Pages show that block's chain time, 5 Dec 2026 13:10 UTC: the local chain's clock had been moved ahead of real time.");
     // Recorded the same day: nothing to explain.
     assert.equal(snapshotTimeText({ recordedAt: '2026-12-05T20:00:00.000Z', chainTime }), "Pages show that block's chain time, 5 Dec 2026 13:10 UTC.");
+    // The phone form says the same in a parenthesis.
+    assert.equal(snapshotTimeText({ recordedAt, chainTime }, 'short'), "Chain time 5 Dec 2026 13:10 UTC (the run's clock ran ahead).");
+    assert.equal(snapshotTimeText({ recordedAt: '2026-12-07T09:00:00.000Z', chainTime }, 'short'), "Chain time 5 Dec 2026 13:10 UTC (the run's clock ran behind).");
+    assert.equal(snapshotTimeText({ recordedAt: '2026-12-05T20:00:00.000Z', chainTime }, 'short'), 'Chain time 5 Dec 2026 13:10 UTC.');
+  });
+
+  it('keeps the caption short on phones, and names the demo accounts fictional and their activity simulated in both forms', () => {
+    const manifest = { recordedAt: '2026-12-03T16:10:20.876Z', chainTime: Date.UTC(2026, 11, 5, 13, 10, 1) / 1000 };
+    const long = snapshotCaptionText(manifest, 'long', []);
+    const short = snapshotCaptionText(manifest, 'short', []);
+    assert.equal(
+      long,
+      "Pages show that block's chain time, 5 Dec 2026 13:10 UTC: the local chain's clock had been moved ahead of real time. Demo accounts are fictional; their activity is simulated. To trade, run the stack locally with pnpm dev.",
+    );
+    assert.equal(short, "Chain time 5 Dec 2026 13:10 UTC (the run's clock ran ahead). Fictional demo accounts, simulated activity.");
+    for (const caption of [long, short]) {
+      assert.match(caption, /fictional/i);
+      assert.match(caption, /simulated/);
+    }
+    // about two lines at 390 px, where the long form took five
+    assert.ok(short.length <= 110, `${short.length}`);
+    // before the manifest loads: no chain time yet
+    assert.equal(snapshotCaptionText(undefined, 'short', []), 'Fictional demo accounts, simulated activity.');
+    assert.equal(snapshotCaptionText(undefined, 'long', [deployment(43113)]), 'Demo accounts are fictional; their activity is simulated. To trade, connect to Fuji or run the stack locally.');
   });
 
   it('sends traders to Fuji only where this build has the market there, else to the local stack', () => {

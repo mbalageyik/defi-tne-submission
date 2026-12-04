@@ -9,7 +9,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { WagmiProvider } from 'wagmi';
 import { listDeployments } from '@tne/sdk';
-import { AccountButton } from '../src/components/AccountMenu.js';
+import { AccountButton, MENU_ITEM } from '../src/components/AccountMenu.js';
 import { Footer, FOOTER_COLUMNS, footerActivityText, testNetworkText } from '../src/components/Footer.js';
 import { gluedLine, networkStatusText, type NetworkStatusInput } from '../src/components/NetworkStatus.js';
 import { Page, PageHeader } from '../src/components/Page.js';
@@ -136,10 +136,12 @@ describe('page frame', () => {
     assert.equal(out.match(/<h1/g)?.length, 1);
   });
 
-  it('makes each breadcrumb link a 44 px tap target on phones, pulled back so the label line keeps its rhythm', () => {
+  it('makes each breadcrumb link a 44 px tap target on phones and touch tablets, pulled back so the label line keeps its rhythm', () => {
     const out = render(<PageHeader kicker="Slice #1" title="PTU" crumbs={[{ to: '/desk', label: 'Desk' }]} />);
     const cls = out.match(/<a [^>]*class="([^"]+)"[^>]*href="\/desk"/)?.[1] ?? out.match(/<a [^>]*href="\/desk"[^>]*class="([^"]+)"/)?.[1] ?? '';
-    for (const c of ['max-md:min-h-11', 'max-md:-my-3.5', 'max-md:px-2', 'max-md:-mx-2']) assert.ok(cls.split(' ').includes(c), `${c} in ${cls}`);
+    for (const at of ['max-md', 'pointer-coarse']) {
+      for (const c of ['min-h-11', '-my-3.5', 'px-2', '-mx-2']) assert.ok(cls.split(' ').includes(`${at}:${c}`), `${at}:${c} in ${cls}`);
+    }
   });
 
   it('places a title that brings its own h1 as it is', () => {
@@ -205,14 +207,18 @@ describe('footer', () => {
     assert.equal(footerActivityText(43113, [...local, deployment(43113)]), activityDisclosure(43113));
   });
 
-  it('keeps every footer link a 44 px row below 768 px', () => {
+  it('keeps every footer link a 44 px row below 768 px and on touch screens', () => {
     const out = footer();
     const links = [...out.matchAll(/<a [^>]*class="([^"]+)"[^>]*href="\/(?:markets|desk|provide|use|assurance|index|network)"/g)].map((m) => m[1] ?? '');
     assert.equal(links.length, 7);
     for (const cls of links) {
       assert.ok(cls.split(' ').includes('min-h-11'), cls);
       assert.ok(cls.split(' ').includes('md:min-h-9') && !cls.includes('sm:min-h-9'), cls);
+      // a touch tablet (an iPad at 820 or 1180 px) keeps the 44 px row
+      assert.ok(cls.split(' ').includes('pointer-coarse:min-h-11'), cls);
     }
+    const lockup = out.match(/<a [^>]*aria-label="Exchange of AI, overview"[^>]*class="([^"]+)"/)?.[1] ?? out.match(/<a [^>]*class="([^"]+)"[^>]*aria-label="Exchange of AI, overview"/)?.[1] ?? '';
+    assert.ok(lockup.split(' ').includes('pointer-coarse:min-h-11'), lockup);
   });
 
   it('keeps the footer columns to the three groups of the design', () => {
@@ -246,6 +252,12 @@ describe('account button', () => {
   });
 });
 
+describe('menus on touch screens', () => {
+  it('makes every account and View as menu item 44 px on phones and touch screens', () => {
+    for (const c of ['min-h-10', 'max-md:min-h-11', 'pointer-coarse:min-h-11']) assert.ok(MENU_ITEM.split(' ').includes(c), c);
+  });
+});
+
 describe('toasts on phones', () => {
   it('makes the explorer link and the Details summary 44 px tap targets below 768 px', () => {
     const hash = `0x${'cd'.repeat(32)}`;
@@ -257,8 +269,10 @@ describe('toasts on phones', () => {
     );
     const link = out.match(/<a [^>]*class="([^"]+)"/)?.[1] ?? '';
     const summary = out.match(/<summary class="([^"]+)"/)?.[1] ?? '';
-    assert.ok(link.split(' ').includes('max-md:min-h-11'), link);
-    assert.ok(summary.split(' ').includes('max-md:min-h-11'), summary);
+    for (const c of ['max-md:min-h-11', 'pointer-coarse:min-h-11']) {
+      assert.ok(link.split(' ').includes(c), link);
+      assert.ok(summary.split(' ').includes(c), summary);
+    }
     assert.match(out, new RegExp(`<a [^>]*title="${hash}"`), 'the full hash as the title of the short one');
   });
 });

@@ -22,7 +22,7 @@ export const SNAPSHOT_SOURCE_CHAIN_ID = 31_337;
 export const isSnapshotChain = (chainId: number): boolean => chainId === SNAPSHOT_CHAIN_ID;
 
 /** What every write on the snapshot says instead of running. */
-export const SNAPSHOT_READ_ONLY = 'This is a read-only recording. Connect to Fuji or run the stack locally to trade.';
+export const SNAPSHOT_READ_ONLY = 'This is a read-only recording. To trade, run the stack locally with pnpm dev.';
 
 /** The short form, next to small buttons in tables (the full sentence is their tooltip). */
 export const SNAPSHOT_READ_ONLY_SHORT = 'Read-only recording';

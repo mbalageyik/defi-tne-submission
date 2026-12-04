@@ -1,7 +1,9 @@
 /**
  * The Demo snapshot's banner, on every page while it is the selected network: what this is (a recording
  * of a local run), the day it was recorded and at which block, the chain time every page stands at (the
- * local chain's own clock, which need not match real time), and that nothing can be sent.
+ * local chain's own clock, which need not match real time), that the accounts and their activity are
+ * fictional and simulated, and that nothing can be sent. It is the first thing a phone visitor of the
+ * public site reads, so on phones (below 768 px) its caption takes a short form (two lines at 390 px).
  *
  * Dates and block numbers are kept whole on a line by `whitespace-nowrap` spans rather than no-break
  * spaces, so the page text keeps plain spaces (the snapshot site's check matches the sentence as written).
@@ -24,17 +26,23 @@ export function snapshotBannerText(manifest: { readonly recordedAt: string; read
     : 'A recording of a local run of these contracts. Read-only.';
 }
 
+/** The banner caption's two forms: the long one from 768 px, the short one on phones. */
+export type BannerForm = 'long' | 'short';
+
 /**
  * The chain time the recording stands at, said as chain time (docs/DESIGN.md §6.2): the pages show the
  * recorded block's time, which can lie days from the day of the recording when the run moved its chain's
- * clock. Said next to the recording's day, so the two dates never read as two times of one block
- * (exported for tests).
+ * clock. Said next to the recording's day, so the two dates never read as two times of one block; the
+ * short form says it in a parenthesis (exported for tests).
  */
-export function snapshotTimeText(manifest: { readonly recordedAt: string; readonly chainTime: number }): string {
-  const at = `Pages show that block's chain time, ${timeText(manifest.chainTime)}`;
+export function snapshotTimeText(manifest: { readonly recordedAt: string; readonly chainTime: number }, form: BannerForm = 'long'): string {
+  const time = timeText(manifest.chainTime);
   const recordedDay = utcDay(new Date(manifest.recordedAt));
   const chainDay = utcDay(new Date(manifest.chainTime * 1000));
-  if (!Number.isFinite(recordedDay) || !Number.isFinite(chainDay) || recordedDay === chainDay) return `${at}.`;
+  const sameDay = !Number.isFinite(recordedDay) || !Number.isFinite(chainDay) || recordedDay === chainDay;
+  if (form === 'short') return sameDay ? `Chain time ${time}.` : `Chain time ${time} (the run's clock ran ${chainDay > recordedDay ? 'ahead' : 'behind'}).`;
+  const at = `Pages show that block's chain time, ${time}`;
+  if (sameDay) return `${at}.`;
   return `${at}: the local chain's clock had been moved ${chainDay > recordedDay ? 'ahead of' : 'behind'} real time.`;
 }
 
@@ -44,6 +52,20 @@ const utcDay = (d: Date): number => Date.UTC(d.getUTCFullYear(), d.getUTCMonth()
 /** How to trade instead: Fuji only where this build has the market there, else the local stack (exported for tests). */
 export function snapshotTradeText(deployments: readonly Deployment[] = appDeployments()): string {
   return hasMarket(FUJI_CHAIN_ID, deployments) ? 'To trade, connect to Fuji or run the stack locally.' : 'To trade, run the stack locally with pnpm dev.';
+}
+
+/**
+ * The caption under the banner's sentence: the chain time, that the demo accounts are fictional and their
+ * activity simulated (docs/DESIGN.md §8), and, from 768 px, how to trade instead (exported for tests).
+ */
+export function snapshotCaptionText(
+  manifest: { readonly recordedAt: string; readonly chainTime: number } | undefined,
+  form: BannerForm = 'long',
+  deployments: readonly Deployment[] = appDeployments(),
+): string {
+  const time = manifest ? `${snapshotTimeText(manifest, form)} ` : '';
+  if (form === 'short') return `${time}Fictional demo accounts, simulated activity.`;
+  return `${time}Demo accounts are fictional; their activity is simulated. ${snapshotTradeText(deployments)}`;
 }
 
 /** Dates ("3 Dec 2026", with a time "5 Dec 2026 13:10 UTC"), block numbers ("block 1,332") and "real time" never break inside. */
@@ -83,8 +105,8 @@ export function SnapshotBanner() {
           <span>{keepWhole(snapshotBannerText(manifest))}</span>
         </p>
         <p className="mt-1 max-w-none text-pretty text-caption text-fg-2">
-          {manifest ? <>{keepWhole(snapshotTimeText(manifest))} </> : null}
-          Accounts are the seed&apos;s fictional demo accounts; their activity is simulated. {keepWhole(snapshotTradeText())}
+          <span className="max-md:hidden">{keepWhole(snapshotCaptionText(manifest, 'long'))}</span>
+          <span className="md:hidden">{keepWhole(snapshotCaptionText(manifest, 'short'))}</span>
         </p>
       </div>
     </div>

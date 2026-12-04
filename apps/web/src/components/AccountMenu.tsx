@@ -3,7 +3,7 @@
  * (ink while nothing is connected; secondary with a dot once an account is; a "Demo ·" or "View ·" prefix
  * in the label face and the account name in its own element, cut with an ellipsis at 120 px on phones
  * and given in full as the title) and the menu's look: a day panel that pops over the page, 40 px items
- * (44 on phones), group labels in the label face, the meta of an item (#13 · buyer) in mono.
+ * (44 on phones and touch screens), group labels in the label face, the meta of an item (#13 · buyer) in mono.
  */
 import type { FocusEvent, KeyboardEvent, ReactNode, RefObject } from 'react';
 import { buttonClass, cx, PANEL } from './atlas/classes.js';
@@ -36,7 +36,7 @@ export const MENU_PANEL = cx(
 
 /** One item (menuitem or menuitemradio): the name on the left, its meta on the right; the checked one in weight 600 on the inset. */
 export const MENU_ITEM =
-  'flex min-h-10 w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-2.5 py-1.5 text-left text-ui text-fg no-underline transition-colors duration-150 ease-atlas hover:bg-inset hover:no-underline focus-visible:outline-offset-[-2px] disabled:cursor-not-allowed disabled:text-fg-3 aria-checked:bg-inset aria-checked:font-semibold max-md:min-h-11';
+  'flex min-h-10 w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-2.5 py-1.5 text-left text-ui text-fg no-underline transition-colors duration-150 ease-atlas hover:bg-inset hover:no-underline focus-visible:outline-offset-[-2px] disabled:cursor-not-allowed disabled:text-fg-3 aria-checked:bg-inset aria-checked:font-semibold max-md:min-h-11 pointer-coarse:min-h-11';
 
 /** A group's label inside the menu. */
 export const MENU_GROUP = 'type-label px-2.5 pb-1 pt-3 text-fg-3';

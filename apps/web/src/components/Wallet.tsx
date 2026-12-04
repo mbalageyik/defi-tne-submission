@@ -3,21 +3,23 @@
  * devnet's "Act as" demo accounts do not exist: connect buttons for the wallets the browser announces
  * (Core, MetaMask, any EIP-6963 wallet, else the plain injected one), "Add Avalanche Fuji" for a wallet
  * that does not know the network, a switch-network button when the wallet is on another chain, and
- * where test funds come from (AVAX for gas from the Fuji faucet, tUSDC from the app's Faucet).
+ * where test funds come from (AVAX for gas from the Fuji faucet, tUSDC from the app's Faucet where the
+ * market runs).
  */
 import { useState } from 'react';
 import { useAccount, useConnect, useConnectors, useSwitchChain } from 'wagmi';
 import type { Chain } from 'viem';
-import { FUJI_CHAIN_ID } from '@tne/sdk';
+import { FUJI_CHAIN_ID, type Deployment } from '@tne/sdk';
 import { CHAINS, networkInfo } from '../lib/chains.js';
 import { isDemoConnector } from '../lib/demoAccounts.js';
 import { explainError } from '../lib/errors.js';
 import { useSelectedChainId } from '../lib/network.js';
 import { addChainToWallet, injectedWallet } from '../lib/walletChain.js';
 import { useProtocol } from '../lib/protocol.js';
-import { isSnapshotChain } from '../lib/snapshot.js';
+import { appDeployments, isSnapshotChain } from '../lib/snapshot.js';
 import { buttonClass } from './atlas/classes.js';
 import { LinkArrow } from './atlas/icons.js';
+import { hasMarket } from './NetworkSelector.js';
 import { useToasts } from './Toast.js';
 
 /** Avalanche Fuji's public faucet: test AVAX to pay gas. */
@@ -117,21 +119,28 @@ export function AddNetworkButton({
   className = buttonClass('secondary', 'sm'),
   role,
   tabIndex,
+  hint = true,
 }: {
   readonly chain: Chain;
   readonly className?: string;
   readonly role?: string;
   readonly tabIndex?: number | undefined;
+  /** Says "No browser wallet found" beside the disabled button; a menu that says so already passes false. */
+  readonly hint?: boolean | undefined;
 }) {
   const toasts = useToasts();
   const [busy, setBusy] = useState(false);
   const wallet = injectedWallet();
   if (!wallet) {
+    const button = (
+      <button type="button" className={className} role={role} tabIndex={tabIndex} disabled>
+        Add {chain.name} to wallet
+      </button>
+    );
+    if (!hint) return button;
     return (
       <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-        <button type="button" className={className} role={role} tabIndex={tabIndex} disabled>
-          Add {chain.name} to wallet
-        </button>
+        {button}
         <span className="text-caption text-fg-3">No browser wallet found</span>
       </span>
     );
@@ -159,16 +168,27 @@ export function AddNetworkButton({
   );
 }
 
-/** Where test funds come from on Fuji: AVAX for gas from the public faucet, tUSDC from the app's Faucet. */
+/**
+ * Where test tUSDC comes from on `chainId`: the app's Faucet, which sits by the Network selector (in the
+ * chain strip, in the Menu on phones) and is offered only where this build has the market and a wallet is
+ * connected; null elsewhere, so no page promises a button it does not have (exported for tests).
+ */
+export function faucetText(chainId: number, deployments: readonly Deployment[] = appDeployments()): string | null {
+  if (!hasMarket(chainId, deployments)) return null;
+  return `Test ${networkInfo(chainId).tokenSymbol}: once a wallet is connected, the Faucet button by the Network selector mints it.`;
+}
+
+/** Where test funds come from on Fuji: AVAX for gas from the public faucet, tUSDC from the app's Faucet (faucetText). */
 export function TestFunds({ chainId }: { readonly chainId: number }) {
   if (chainId !== FUJI_CHAIN_ID) return null;
+  const token = faucetText(chainId);
   return (
     <span className="text-caption text-fg-2">
       Gas: test AVAX from the{' '}
       <a href={FUJI_AVAX_FAUCET} target="_blank" rel="noreferrer" className="text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg">
         <LinkArrow external>Fuji faucet</LinkArrow>
       </a>
-      . Test {networkInfo(chainId).tokenSymbol}: the Faucet button in the header, once connected.
+      .{token ? ` ${token}` : null}
     </span>
   );
 }

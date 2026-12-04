@@ -2,8 +2,9 @@
  * Wallet control: browser wallets everywhere (Core and MetaMask by name through EIP-6963, any other
  * injected wallet as "Browser wallet"); on the local devnet also "Act as…" — the seed's demo accounts
  * grouped by role (SPEC §9; fictional names, the consent authority marked simulated); on Avalanche
- * Fuji the network helper (add it to the wallet) and where test funds come from. A wallet on another
- * chain gets a switch button. The menu moves focus with the arrow keys, Home and End.
+ * Fuji the network helper (add it to the wallet) and where test funds come from (tUSDC only where this
+ * build has the market there). A wallet on another chain gets a switch button. The menu moves focus with
+ * the arrow keys, Home and End.
  */
 import { useEffect, useRef } from 'react';
 import { useAccount, useDisconnect, useSwitchChain } from 'wagmi';
@@ -30,7 +31,7 @@ import {
 import { buttonClass } from './atlas/classes.js';
 import { ExternalMark } from './atlas/icons.js';
 import { useToasts } from './Toast.js';
-import { AddNetworkButton, chainOf, CORE_WALLET_URL, FUJI_AVAX_FAUCET, METAMASK_URL, shortNetworkName, useBrowserWallets, walletName } from './Wallet.js';
+import { AddNetworkButton, chainOf, CORE_WALLET_URL, FUJI_AVAX_FAUCET, faucetText, METAMASK_URL, shortNetworkName, useBrowserWallets, walletName } from './Wallet.js';
 
 export { nextMenuIndex } from './AccountMenu.js';
 
@@ -55,6 +56,7 @@ export function AccountControl({ onOpen }: AccountControlProps = {}) {
   const demoAccount = demoActive ? demoAccountOf(address) : undefined;
   const wrongChain = isConnected && !demoActive && walletChainId !== undefined && walletChainId !== chainId;
   const chain = chainOf(chainId);
+  const tokenFrom = chainId === FUJI_CHAIN_ID ? faucetText(chainId) : null;
 
   const label = !isConnected ? (local ? 'Act as…' : 'Connect wallet') : demoAccount ? demoAccount.name : address ? shortAddress(address) : 'Wallet';
 
@@ -110,7 +112,7 @@ export function AccountControl({ onOpen }: AccountControlProps = {}) {
                 <span className="block break-code font-mono text-label text-fg" title={address}>
                   {address}
                 </span>
-                <span className="mt-1 block">{demoAccount ? 'Demo account on the local devnet (fictional)' : connector ? walletName(connector) : 'Wallet'}</span>
+                <span className="mt-1 block">{demoAccount ? 'Demo account on the Local devnet (fictional)' : connector ? walletName(connector) : 'Wallet'}</span>
                 {wrongChain ? (
                   <span className="mt-1 flex items-start gap-1.5 text-caution">
                     <span aria-hidden="true" className="mt-1.5 inline-block size-1.5 shrink-0 rotate-45 bg-caution-mark" />
@@ -219,16 +221,19 @@ export function AccountControl({ onOpen }: AccountControlProps = {}) {
                 <div className={MENU_GROUP} role="presentation">
                   {chain.name}
                 </div>
-                <AddNetworkButton chain={chain} className={MENU_ITEM} role="menuitem" tabIndex={-1} />
+                {/* without a wallet the Browser wallet group above already says so: no second caption here */}
+                <AddNetworkButton chain={chain} className={MENU_ITEM} role="menuitem" tabIndex={-1} hint={false} />
                 <a className={MENU_ITEM} role="menuitem" tabIndex={-1} href={FUJI_AVAX_FAUCET} target="_blank" rel="noreferrer">
                   <span>Test AVAX for gas</span>
                   <MenuMeta>
                     Fuji faucet <ExternalMark className="align-[-0.125em]" />
                   </MenuMeta>
                 </a>
-                <div className={MENU_TEXT} role="presentation">
-                  Test {networkInfo(chainId).tokenSymbol}: the Faucet button in the header mints it to a connected wallet.
-                </div>
+                {tokenFrom ? (
+                  <div className={MENU_TEXT} role="presentation">
+                    {tokenFrom}
+                  </div>
+                ) : null}
               </div>
             </>
           ) : null}

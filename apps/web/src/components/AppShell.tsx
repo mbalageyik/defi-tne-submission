@@ -119,7 +119,7 @@ function HeaderNav() {
               end={item.to === '/'}
               className={({ isActive }) =>
                 cx(
-                  'inline-flex h-10 items-center whitespace-nowrap text-ui font-medium transition-colors duration-150 ease-atlas',
+                  'inline-flex h-10 items-center whitespace-nowrap text-ui font-medium transition-colors duration-150 ease-atlas pointer-coarse:h-11',
                   isActive
                     ? 'text-fg underline decoration-fg decoration-2 underline-offset-10 hover:underline'
                     : 'text-fg-2 no-underline hover:text-fg hover:no-underline',
@@ -241,7 +241,8 @@ export function AppShell({ children }: { readonly children: ReactNode }) {
           }}
         >
           <div className={cx(PAGE_COLUMN, 'flex h-full items-center gap-4 lg:gap-8 2xl:gap-12')}>
-            <NavLink to="/" end aria-label="Exchange of AI, overview" className="inline-flex h-11 shrink-0 items-center no-underline hover:no-underline">
+            {/* below 360 px the mark alone: the link keeps a 44 px square around it (docs/DESIGN.md §6.9) */}
+            <NavLink to="/" end aria-label="Exchange of AI, overview" className={cx('inline-flex h-11 shrink-0 items-center no-underline hover:no-underline', tiny && 'min-w-11')}>
               <Logo markOnly={tiny} />
             </NavLink>
             <HeaderNav />

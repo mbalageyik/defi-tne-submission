@@ -44,7 +44,7 @@ export function FastForward({ chainId }: { readonly chainId: number }) {
   };
 
   return (
-    <span className="inline-flex items-center gap-1.5" role="group" aria-label="Fast-forward chain time (local devnet)">
+    <span className="inline-flex items-center gap-1.5" role="group" aria-label="Fast-forward chain time (Local devnet)">
       <span aria-hidden="true" className="type-label mr-0.5 text-fg-3">
         Fast-forward
       </span>

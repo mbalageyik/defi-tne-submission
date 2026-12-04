@@ -77,7 +77,8 @@ export const LABEL = 'type-label text-fg-3';
 
 /**
  * A segmented control (Window, Which series, Key lifetime, Backend, Which slices, chart ranges, the
- * ticket's tabs): an inset well of items. 36 px tall, 44 px on phones and touch screens.
+ * ticket's tabs): an inset well of items. 36 px tall; on phones and touch screens each item is a 44 px
+ * tap target (docs/DESIGN.md §6.9), so the well is 48 px.
  */
 export const SEGMENT = 'inline-flex max-w-full items-stretch gap-0.5 rounded-md bg-inset p-0.5';
 
@@ -89,14 +90,17 @@ export const SEGMENT = 'inline-flex max-w-full items-stretch gap-0.5 rounded-md 
  * others fg-2. The focus ring sits inside the item.
  */
 export const SEGMENT_ITEM =
-  'inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-sm border border-transparent px-3 text-ui text-fg-2 transition-colors duration-150 ease-atlas hover:text-fg focus-visible:outline-offset-[-2px] disabled:cursor-not-allowed disabled:text-fg-3 max-md:h-10 pointer-coarse:h-10 aria-pressed:border-edge aria-pressed:bg-surface aria-pressed:font-semibold aria-pressed:text-fg aria-selected:border-edge aria-selected:bg-surface aria-selected:font-semibold aria-selected:text-fg aria-checked:border-edge aria-checked:bg-surface aria-checked:font-semibold aria-checked:text-fg has-checked:border-edge has-checked:bg-surface has-checked:font-semibold has-checked:text-fg';
+  'inline-flex h-8 min-w-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-sm border border-transparent px-3 text-ui text-fg-2 transition-colors duration-150 ease-atlas hover:text-fg focus-visible:outline-offset-[-2px] disabled:cursor-not-allowed disabled:text-fg-3 max-md:h-11 pointer-coarse:h-11 aria-pressed:border-edge aria-pressed:bg-surface aria-pressed:font-semibold aria-pressed:text-fg aria-selected:border-edge aria-selected:bg-surface aria-selected:font-semibold aria-selected:text-fg aria-checked:border-edge aria-checked:bg-surface aria-checked:font-semibold aria-checked:text-fg has-checked:border-edge has-checked:bg-surface has-checked:font-semibold has-checked:text-fg';
 
 /** A row of underlined tabs (role="tablist"), for tabs that switch a whole panel (Quickstart's Language). */
 export const TAB_LIST = 'flex min-w-0 items-end gap-5 border-b border-rule';
 
-/** One underlined tab (role="tab"): the selected tab has a 2 px fg underline and weight 600; never magenta. */
+/**
+ * One underlined tab (role="tab"): the selected tab has a 2 px fg underline and weight 600; never magenta.
+ * 40 px tall, 44 px on phones and touch screens.
+ */
 export const TAB_ITEM =
-  '-mb-px inline-flex h-10 cursor-pointer items-center whitespace-nowrap border-b-2 border-transparent px-0.5 text-ui text-fg-2 transition-colors duration-150 ease-atlas hover:text-fg focus-visible:outline-offset-[-2px] max-md:h-11 aria-selected:border-fg aria-selected:font-semibold aria-selected:text-fg';
+  '-mb-px inline-flex h-10 cursor-pointer items-center whitespace-nowrap border-b-2 border-transparent px-0.5 text-ui text-fg-2 transition-colors duration-150 ease-atlas hover:text-fg focus-visible:outline-offset-[-2px] max-md:h-11 pointer-coarse:h-11 aria-selected:border-fg aria-selected:font-semibold aria-selected:text-fg';
 
 /** A day panel: white card with a hairline, 4 px corners (one per sheet row at most; never a grid of equal cards). */
 export const PANEL = 'rounded-sm border border-rule bg-surface';

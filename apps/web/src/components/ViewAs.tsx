@@ -80,7 +80,7 @@ export function ViewAsControl({ onOpen }: ViewAsControlProps = {}) {
         name={viewing ? viewing.name : 'View as…'}
         prefix={viewing ? 'View' : undefined}
         connected={viewing !== undefined}
-        title={viewing ? `Viewing the recording as ${viewing.name} (read-only)` : "The demo snapshot is read-only: view it as one of the seed's demo accounts"}
+        title={viewing ? `Viewing the recording as ${viewing.name} (read-only)` : "The Demo snapshot is read-only: view it as one of the seed's demo accounts"}
       />
       {open ? (
         <div className={MENU_PANEL} role="menu" aria-label="View as" onKeyDown={(e) => menuKeyDown(e, close, button)}>
@@ -168,7 +168,7 @@ export function ViewAsPrompt({ accounts }: { readonly accounts: readonly number[
     <div className={cx(INSET, 'p-5')}>
       <p className="type-label text-fg-3">Read-only recording</p>
       <p className="mt-2 max-w-prose text-ui text-fg-2">
-        Nothing can be signed or sent on the demo snapshot.{' '}
+        Nothing can be signed or sent on the Demo snapshot.{' '}
         {accounts.length > 0 ? 'View it as a seed account to see what that account holds and does here:' : 'Pick a seed account with View as in the header to see its part.'}
       </p>
       {accounts.length > 0 ? (

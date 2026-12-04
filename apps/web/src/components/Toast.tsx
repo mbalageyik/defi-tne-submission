@@ -143,7 +143,7 @@ export function ToastRegion({ toasts, onDismiss }: { readonly toasts: readonly T
                   target="_blank"
                   rel="noreferrer"
                   title={t.hash}
-                  className="inline-flex items-center gap-1 text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg max-md:min-h-11"
+                  className="inline-flex items-center gap-1 text-fg underline decoration-rule-2 underline-offset-4 hover:decoration-fg max-md:min-h-11 pointer-coarse:min-h-11"
                 >
                   <span className="font-mono">{shortHash(t.hash)}</span>
                   <ExternalMark />
@@ -157,7 +157,7 @@ export function ToastRegion({ toasts, onDismiss }: { readonly toasts: readonly T
           ) : null}
           {t.detail && t.detail !== t.title ? (
             <details className="group mt-2 text-caption text-fg-2">
-              <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-fg max-md:min-h-11 [&::-webkit-details-marker]:hidden">
+              <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-fg max-md:min-h-11 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
                 Details
                 <Chevron className="text-fg-3 transition-transform duration-200 ease-atlas group-open:rotate-180" />
               </summary>

@@ -64,11 +64,12 @@ export interface PageHeaderProps {
 }
 
 /**
- * A breadcrumb link: on phones its box is 44 px tall and 8 px wider on each side (a tap target, docs/DESIGN.md
- * §6.9), pulled back by the same negative margins so the label line keeps its 16 px rhythm.
+ * A breadcrumb link: on phones and touch screens its box is 44 px tall and 8 px wider on each side (a tap
+ * target, docs/DESIGN.md §6.9 and §10.2), pulled back by the same negative margins so the label line keeps
+ * its 16 px rhythm.
  */
 export const CRUMB_LINK =
-  'inline-flex items-center text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg hover:decoration-fg max-md:-mx-2 max-md:-my-3.5 max-md:min-h-11 max-md:px-2';
+  'inline-flex items-center text-fg-2 underline decoration-rule-2 underline-offset-4 hover:text-fg hover:decoration-fg max-md:-mx-2 max-md:-my-3.5 max-md:min-h-11 max-md:px-2 pointer-coarse:-mx-2 pointer-coarse:-my-3.5 pointer-coarse:min-h-11 pointer-coarse:px-2';
 
 function Breadcrumb({ crumbs, current }: { readonly crumbs: readonly Crumb[]; readonly current: ReactNode }) {
   return (

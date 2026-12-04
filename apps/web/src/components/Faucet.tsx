@@ -1,7 +1,7 @@
 /**
- * The tUSDC faucet in the header (test networks: shown when the settlement token is MockUSDC and a
- * wallet is connected, since the faucet mints to the caller). Its own chunk: the transaction runner
- * loads with it, not with the first page.
+ * The tUSDC faucet in the chain strip, by the Network selector (in the Menu on phones; test networks:
+ * shown when the settlement token is MockUSDC and a wallet is connected, since the faucet mints to the
+ * caller). Its own chunk: the transaction runner loads with it, not with the first page.
  */
 import { useAccount } from 'wagmi';
 import { useToken } from '../lib/chainQueries.js';
@@ -18,7 +18,8 @@ export function FaucetButton({ protocol }: { readonly protocol: DeployedProtocol
   const limit = token.data?.faucetLimit;
   // Account-specific: offered once a wallet is connected (the faucet mints to the caller).
   if (!limit || !token.data || !address) return null;
-  const amount = `${moneyText(limit).replace(/^\$/, '')} ${token.data.symbol}`;
+  // money with its unit, as everywhere (docs/DESIGN.md §6.8): "$10,000.00 in tUSDC", never "10,000.00 tUSDC"
+  const amount = `${moneyText(limit)} in ${token.data.symbol}`;
   return (
     <button
       type="button"
