@@ -4,10 +4,12 @@
  * it), bids below (best first); prices in their side's colour with the side spelled out for screen
  * readers; a depth bar behind each row, its width the row's share of the deepest order. Lots read "2 of 6"
  * in caution when the maker's collateral covers less, "not fillable" with the reason when it covers
- * none. Own orders carry "you" and a Cancel action. A sparse book stays compact.
+ * none. Own orders carry "you" and a Cancel action. A sparse book stays compact. The asks and bids tables
+ * share fixed column widths, so the two halves read as one ladder; a maker's name that does not fit its
+ * column ends in an ellipsis, the whole name in its title.
  */
 import { useId } from 'react';
-import { capacityExchangeAbi, Side, Source } from '@tne/sdk';
+import { capacityExchangeAbi, shortAddress, Side, Source } from '@tne/sdk';
 import type { Address } from 'viem';
 import { asksForDisplay, type Book, type BookOrder } from '../../lib/book.js';
 import { countText, lotsText, priceText } from '../../lib/format.js';
@@ -17,7 +19,6 @@ import { DepthBar, SidePrice } from '../atlas/BookParts.js';
 import { buttonClass, cx, NIGHT_PANEL } from '../atlas/classes.js';
 import { TxButton } from '../TxButton.js';
 import { captionText } from './caption.js';
-import { Account } from '../Value.js';
 
 export interface OrderBookProps {
   readonly protocol: DeployedProtocol;
@@ -53,6 +54,24 @@ export function spreadText(book: Pick<Book, 'spread'>): string {
 
 const HEAD = 'type-label py-1.5 pr-3 text-left font-medium text-fg-3 last:pr-0';
 const CELL = 'h-9 py-1 pr-3 align-middle last:pr-0';
+/**
+ * Column widths shared by the asks and bids tables (fixed layout): id, price, lots, source and the action
+ * have their width, the maker takes the rest (hidden with the source on phones).
+ */
+const COL = {
+  id: 'w-14',
+  price: 'w-[4.25rem]',
+  lots: 'w-14',
+  source: 'w-[4.5rem] max-sm:hidden',
+  maker: 'max-sm:hidden',
+  action: 'w-16',
+} as const;
+
+/** The book's caption: what can be done with its orders now. */
+export function bookCaption(takeable: boolean, primaryOpen: boolean, orders: number): string {
+  if (takeable) return primaryOpen ? 'take any order by id' : 'primary asks closed at delivery start · resale asks and bids can be taken';
+  return orders > 0 ? 'resting orders can still be cancelled' : 'no resting orders';
+}
 
 export function OrderBook({ protocol, book, names, account, takeable, primaryOpen = true, selectedId, onTake, fillOf, className }: OrderBookProps) {
   const titleId = useId();
@@ -62,25 +81,25 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
   const mine = (o: BookOrder): boolean => account !== undefined && o.maker.toLowerCase() === account.toLowerCase();
 
   const table = (side: 'ask' | 'bid', rows: readonly BookOrder[]) => (
-    <table aria-label={side === 'ask' ? 'Asks' : 'Bids'} className="w-full border-collapse text-ui text-fg">
+    <table aria-label={side === 'ask' ? 'Asks' : 'Bids'} className="w-full table-fixed border-collapse text-ui text-fg">
       <thead>
         <tr className="border-b border-rule">
-          <th scope="col" className={cx(HEAD, 'w-[14%]')}>
+          <th scope="col" className={cx(HEAD, COL.id)}>
             {side === 'ask' ? 'Asks' : 'Bids'}
           </th>
-          <th scope="col" className={cx(HEAD, 'text-right')}>
+          <th scope="col" className={cx(HEAD, COL.price, 'text-right')}>
             Price
           </th>
-          <th scope="col" className={cx(HEAD, 'text-right')}>
+          <th scope="col" className={cx(HEAD, COL.lots, 'text-right')}>
             Lots
           </th>
-          <th scope="col" className={cx(HEAD, 'max-sm:hidden')}>
+          <th scope="col" className={cx(HEAD, COL.source)}>
             Source
           </th>
-          <th scope="col" className={cx(HEAD, 'max-sm:hidden')}>
+          <th scope="col" className={cx(HEAD, COL.maker)}>
             Maker
           </th>
-          <th scope="col" className={cx(HEAD, 'text-right')}>
+          <th scope="col" className={cx(HEAD, COL.action, 'text-right')}>
             <span className="sr-only">Action</span>
           </th>
         </tr>
@@ -89,7 +108,7 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
         {rows.length === 0 ? (
           <tr>
             <td colSpan={6} className="py-2 text-caption text-fg-3">
-              {side === 'ask' ? 'No resting asks.' : 'No resting bids.'}
+              {side === 'ask' ? 'No resting asks' : 'No resting bids'}
             </td>
           </tr>
         ) : (
@@ -110,7 +129,8 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
                 <td className={cx(CELL, 'relative whitespace-nowrap text-right tabular-nums')}>
                   {f?.blocker ? (
                     <span className="text-fg-3" title={f.blocker}>
-                      {countText(o.remaining)} · not fillable
+                      {countText(o.remaining)}
+                      <span className="block text-caption">not fillable</span>
                     </span>
                   ) : f?.fillable !== undefined && f.fillable < o.remaining ? (
                     <span className="text-caution" title={`the seller's collateral covers ${countText(f.fillable)} of these lots now`}>{`${countText(f.fillable)} of ${countText(o.remaining)}`}</span>
@@ -127,13 +147,8 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
                     </span>
                   )}
                 </td>
-                <td className={cx(CELL, 'relative min-w-0 max-sm:hidden')}>
-                  <span className="inline-flex max-w-full items-baseline gap-1.5">
-                    <span className="min-w-0 break-words">
-                      <Account address={o.maker} name={nameOf(names, protocol.chainId, o.maker)} />
-                    </span>
-                    {mine(o) ? <span className="type-label text-fg">you</span> : null}
-                  </span>
+                <td className={cx(CELL, 'relative max-sm:hidden')}>
+                  <MakerName address={o.maker} name={nameOf(names, protocol.chainId, o.maker)} mine={mine(o)} />
                 </td>
                 <td className={cx(CELL, 'relative text-right')}>
                   {mine(o) ? (
@@ -179,7 +194,7 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
         <h2 id={titleId} className="type-display text-h3 text-fg">
           Order book
         </h2>
-        <p className="text-caption text-fg-3">{takeable ? 'take any order by id' : 'resting orders can still be cancelled'}</p>
+        <p className="text-caption text-fg-3">{captionText(bookCaption(takeable, primaryOpen, book.asks.length + book.bids.length))}</p>
       </div>
       <div className="mt-3 min-w-0">
         {table('ask', asksForDisplay(book))}
@@ -190,5 +205,17 @@ export function OrderBook({ protocol, book, names, account, takeable, primaryOpe
         {table('bid', book.bids)}
       </div>
     </section>
+  );
+}
+
+/** The maker on one line: the name ends in an ellipsis when its column is narrower, the whole of it in the title. */
+function MakerName({ address, name, mine }: { readonly address: string; readonly name: string | undefined; readonly mine: boolean }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-1.5">
+      <span className={cx('min-w-0 truncate', name === undefined && 'font-mono')} title={name !== undefined ? `${name} · ${address}` : address}>
+        {name ?? shortAddress(address)}
+      </span>
+      {mine ? <span className="type-label shrink-0 text-fg">you</span> : null}
+    </span>
   );
 }

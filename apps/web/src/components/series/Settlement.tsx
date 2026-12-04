@@ -16,13 +16,12 @@ import { useGatewayStatus } from '../../lib/services.js';
 import { graceEndsAt, settleAvailability } from '../../lib/seriesState.js';
 import { provenanceText } from '../../lib/format.js';
 import { cx } from '../atlas/classes.js';
-import { StatStrip } from '../atlas/StatStrip.js';
 import { StatusDot } from '../atlas/StatusDot.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Stat } from '../Stat.js';
 import { TxButton } from '../TxButton.js';
 import { Account, Missing } from '../Value.js';
-import { captionText } from './caption.js';
+import { captionText, keepLastWords, nameText } from './caption.js';
 
 export interface SettlementProps {
   readonly protocol: DeployedProtocol;
@@ -30,6 +29,17 @@ export interface SettlementProps {
   readonly names: ReadonlyMap<string, string>;
   readonly account: string | undefined;
 }
+
+/**
+ * The settlement figures in the strip style (docs/DESIGN.md §3.3), laid out for five cells: the lead the
+ * full width on phones and tablets with the four others two by two on phones and in one row from 768 px;
+ * from 1024 px the lead spans two of six columns beside the four. Every row is full, every rule ends at
+ * the strip's edge.
+ */
+const FIGURES = 'grid grid-cols-2 border-y border-rule md:grid-cols-4 lg:grid-cols-6';
+const LEAD_CELL = 'col-span-2 min-w-0 py-5 pr-4 md:col-span-4 lg:col-span-2';
+const FIGURE_CELL =
+  'min-w-0 border-t border-l border-rule py-5 pr-4 pl-5 max-md:even:border-l-0 max-md:even:pl-0 md:max-lg:nth-2:border-l-0 md:max-lg:nth-2:pl-0 lg:border-t-0';
 
 /** "13:00 UTC" on the day of `ref`, else "5 Dec 13:00 UTC". */
 export function shortTime(ts: bigint, ref: bigint): string {
@@ -78,7 +88,7 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
       key: 'seller',
       header: 'Seller',
       primary: true,
-      render: (s) => <Account address={s.seller} name={nameOf(names, protocol.chainId, s.seller)} you={isYou(s.seller)} />,
+      render: (s) => <Account address={s.seller} name={nameText(nameOf(names, protocol.chainId, s.seller))} you={isYou(s.seller)} />,
     },
     { key: 'lots', header: 'Lots', align: 'right', render: (s) => countText(s.lots) },
     { key: 'notional', header: 'Notional', align: 'right', render: (s) => moneyText(s.notional) },
@@ -179,13 +189,13 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
   return (
     <div className="flex min-w-0 flex-col gap-6">
       {/* the lead: the escrow until a seller is settled, then what the sellers were paid */}
-      <StatStrip lead label="Settlement figures">
-        <Stat size="l" label={lead.label} value={lead.value} unit={lead.unit} note={lead.note} />
-        <Stat size="m" label="Primary lots" value={countText(book.primaryLots)} />
-        <Stat size="m" label="Sellers settled" value={`${book.settledSellers} of ${book.sellerCount}`} />
-        <Stat size="m" label="Buyer pool" value={moneyText(book.buyerPool)} unit={symbol} note="refunds, slashed collateral and cover for holders" />
-        <Stat size="m" label="Redeemed" value={lotsText(book.redeemedLots)} note={book.redeemedLots > 0n ? moneyText(book.redeemedAmount) : undefined} />
-      </StatStrip>
+      <div role="group" aria-label="Settlement figures" className={FIGURES}>
+        <Stat size="l" className={LEAD_CELL} label={lead.label} value={lead.value} unit={lead.unit} note={lead.note} />
+        <Stat size="m" className={FIGURE_CELL} label="Primary lots" value={countText(book.primaryLots)} />
+        <Stat size="m" className={FIGURE_CELL} label="Sellers settled" value={`${book.settledSellers} of ${book.sellerCount}`} />
+        <Stat size="m" className={FIGURE_CELL} label="Buyer pool" value={moneyText(book.buyerPool)} unit={symbol} note={keepLastWords('refunds, slashed collateral and cover for holders')} />
+        <Stat size="m" className={FIGURE_CELL} label="Redeemed" value={lotsText(book.redeemedLots)} note={book.redeemedLots > 0n ? moneyText(book.redeemedAmount) : undefined} />
+      </div>
       <DataTable
         label="Sellers"
         mobile="stack2"
@@ -228,7 +238,9 @@ function Holder({ protocol, detail }: { readonly protocol: DeployedProtocol; rea
       <p className="text-caption text-fg-3">
         {isSnapshotChain(protocol.chainId)
           ? 'Pick a seed account with View as in the header to see the units it holds and what they redeem for.'
-          : 'Connect a wallet to see the units you hold and redeem them after settlement.'}
+          : book.finalized
+            ? 'Connect a wallet to see the units you hold and redeem them.'
+            : 'Connect a wallet to see the units you hold and redeem them after settlement.'}
       </p>
     );
   }

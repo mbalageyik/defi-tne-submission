@@ -4,9 +4,10 @@
  * so they read without colour; wicks 1 px, bodies at least 1 px tall; volume bars in the bottom fifth.
  * The official index value is a dashed reference line with its plate; the last close sits on a plate on
  * the price axis. A readout line above the plot shows the latest candle, or the one under the pointer
- * or chosen with the arrow keys (the chart is focusable). Time ticks every 6 or 24 hours, at least 64 px
- * apart; a tick label under a plate is hidden, and the price axis widens to its widest plate. No
- * prints: a centred plate says so.
+ * or chosen with the arrow keys (the chart is focusable); it keeps the height of its longest reading, so
+ * the plot never moves under the pointer. Time ticks every 6 or 24 hours, at least 64 px apart, each a
+ * short mark under its hour's candle with the hour centred on it; a tick label under a plate is hidden,
+ * and the price axis widens to its widest plate. No prints: a centred plate says so.
  */
 import { Fragment, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { cx, SEGMENT, SEGMENT_ITEM } from './classes.js';
@@ -52,6 +53,32 @@ export interface CandleChartProps {
 
 const PAD = { top: 12, right: 64, bottom: 26, left: 4 } as const;
 const HOUR = 3_600;
+/** Said after the time of the candle of the hour in progress. */
+const PROGRESS = '(in progress)';
+
+/** One reading: "6 Dec 14:00 UTC (in progress) · O 4.825 H 4.830 L 4.825 C 4.830 · 1.8M dTok", broken only between its parts. */
+function Readout({ time, inProgress, parts }: { readonly time: string; readonly inProgress: boolean; readonly parts: readonly string[] }) {
+  return (
+    <>
+      <span className="whitespace-nowrap text-fg">{time}</span>
+      {inProgress ? (
+        <>
+          {' '}
+          <span className="whitespace-nowrap text-fg">{PROGRESS}</span>
+        </>
+      ) : null}
+      {'\u00a0\u00b7 '}
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          <span className="whitespace-nowrap">
+            {part}
+            {i === 3 && parts.length > 4 ? '\u00a0\u00b7' : ''}
+          </span>{' '}
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 /** A time tick's label: centred on its hour, anchored inwards where centring would cross the svg's edge. */
 export interface TimeTickLabel {
@@ -150,8 +177,9 @@ export function CandleChart({
       4,
       blocked,
     ).map((i) => ticks[i]!);
-    const tt = timeTicks(t0, t1, plotW, 64, [6, 24]);
-    const timeLabels = timeTickLabels(tt, (t) => PAD.left + ((t - t0) / HOUR) * slot, width);
+    // each tick sits under its hour's candle (the centre of the hour's slot), not on the boundary before it
+    const tt = timeTicks(t0, t1, plotW, 64, [6, 24]).filter((t) => t < t1);
+    const timeLabels = timeTickLabels(tt, x, width);
     const keepTime = thinLabels(timeLabels, 8).map((i) => timeLabels[i]!);
     return { plotW, plotH, priceH, y, x, bodyW, vy, slot, ys, keepTicks, keepTime, t0, last, plateH };
   }, [width, n, sorted, height, reference, valueText, fonts]);
@@ -187,7 +215,23 @@ export function CandleChart({
   };
 
   const shown = n > 0 ? sorted[sel]! : null;
-  const inProgress = shown !== null && now !== undefined && now >= shown.t && now < shown.t + HOUR;
+  const progressOf = (c: Candle): boolean => now !== undefined && now >= c.t && now < c.t + HOUR;
+  const inProgress = shown !== null && progressOf(shown);
+  const parts = (c: Candle): string[] => [`O ${valueText(c.o)}`, `H ${valueText(c.h)}`, `L ${valueText(c.l)}`, `C ${valueText(c.c)}`, ...(c.v !== undefined ? [volumeText(c.v) ?? ''] : [])];
+  // the longest reading (a monospaced line: the most characters), laid under the shown one so the readout keeps its height
+  const longest = useMemo(() => {
+    let best: Candle | null = null;
+    let bestLen = -1;
+    for (const c of sorted) {
+      const len = timeText(c.t).length + (progressOf(c) ? PROGRESS.length + 1 : 0) + parts(c).join(' ').length;
+      if (len > bestLen) {
+        bestLen = len;
+        best = c;
+      }
+    }
+    return best;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sorted, now, timeText, valueText, volumeText]);
   const summary =
     n === 0
       ? `${label}: ${emptyText.toLowerCase()}.`
@@ -196,28 +240,16 @@ export function CandleChart({
   return (
     <div className={cx('min-w-0', className)}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p id={readoutId} aria-live={focused ? 'polite' : undefined} className="min-w-0 max-w-none grow basis-72 font-mono text-label text-fg-2">
-          {shown ? (
-            <>
-              <span className="whitespace-nowrap text-fg">{timeText(shown.t)}</span>
-              {inProgress ? (
-                <>
-                  {' '}
-                  <span className="whitespace-nowrap text-fg">(hour in progress)</span>
-                </>
-              ) : null}
-              {'\u00a0\u00b7 '}
-              {[`O ${valueText(shown.o)}`, `H ${valueText(shown.h)}`, `L ${valueText(shown.l)}`, `C ${valueText(shown.c)}`, ...(shown.v !== undefined ? [volumeText(shown.v)] : [])].map((part, i, all) => (
-                <Fragment key={i}>
-                  <span className="whitespace-nowrap">
-                    {part}
-                    {i === 3 && all.length > 4 ? '\u00a0\u00b7' : ''}
-                  </span>{' '}
-                </Fragment>
-              ))}
-            </>
+        <div className="grid min-w-0 grow basis-72">
+          <p id={readoutId} aria-live={focused ? 'polite' : undefined} className="col-start-1 row-start-1 min-w-0 max-w-none font-mono text-label text-fg-2">
+            {shown ? <Readout time={timeText(shown.t)} inProgress={inProgress} parts={parts(shown)} /> : null}
+          </p>
+          {longest ? (
+            <p aria-hidden="true" className="invisible col-start-1 row-start-1 min-w-0 max-w-none font-mono text-label">
+              <Readout time={timeText(longest.t)} inProgress={progressOf(longest)} parts={parts(longest)} />
+            </p>
           ) : null}
-        </p>
+        </div>
         {ranges && ranges.length > 1 ? (
           <div role="group" aria-label="Range" className={SEGMENT}>
             {ranges.map((r) => (
@@ -282,10 +314,15 @@ export function CandleChart({
                 </text>
               ))}
             </g>
-            {/* time ticks */}
+            {/* time ticks: a short mark under the hour's candle, its hour centred under the mark */}
+            <g stroke="var(--a-fg-3)" strokeWidth={1}>
+              {geo.keepTime.map((l) => (
+                <line key={l.t} x1={crisp(l.at)} x2={crisp(l.at)} y1={PAD.top + geo.plotH + 1} y2={PAD.top + geo.plotH + 5} />
+              ))}
+            </g>
             <g className="font-mono" fontSize={11} fill="var(--a-fg-3)">
               {geo.keepTime.map((l) => (
-                <text key={l.t} x={l.at} y={height - 8} textAnchor={l.anchor}>
+                <text key={l.t} x={l.at} y={height - 6} textAnchor={l.anchor}>
                   {l.text}
                 </text>
               ))}

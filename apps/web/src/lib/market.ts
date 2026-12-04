@@ -248,7 +248,10 @@ export interface SeriesRow {
   readonly ticker: string;
   readonly book: SeriesBookData;
   readonly phase: SeriesPhase;
-  /** Best resting prices; null when that side is empty or the series no longer trades. */
+  /**
+   * Best resting prices that can be taken; null when that side is empty or the series no longer trades.
+   * While the series delivers the best ask is the best resale ask (primary asks closed at delivery start).
+   */
   readonly bestBid: bigint | null;
   readonly bestAsk: bigint | null;
   readonly lastPrint: { readonly price: bigint; readonly blockNumber: bigint } | null;
@@ -335,7 +338,8 @@ export async function loadMarket(
       if (phase === 'trading' || phase === 'delivering') {
         const { book: orders } = await readBook(client, exchange, id);
         bestBid = orders.bestBid?.price ?? null;
-        bestAsk = orders.bestAsk?.price ?? null;
+        // primary asks close at delivery start: while a series delivers, its best ask is the best resale ask
+        bestAsk = (phase === 'delivering' ? orders.asks.find((o) => o.source === Source.Resale) : orders.bestAsk)?.price ?? null;
       }
       const st = stats.get(id);
       return {

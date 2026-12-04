@@ -14,7 +14,7 @@ import { adderText, outcomeMode, outcomeText, scenarioPositions, settledOutcome,
 import { MINUS, NBSP } from '../atlas/tokens.js';
 import { Empty } from '../States.js';
 import { shortText } from './Settlement.js';
-import { captionText } from './caption.js';
+import { captionText, nameText } from './caption.js';
 
 /** The short part of a bar: caution marks hatched over the caution wash (a shortfall is never a plain fill). */
 const HATCH = 'bg-[repeating-linear-gradient(135deg,var(--a-caution-mark)_0_1.5px,var(--a-caution-wash)_1.5px_5px)]';
@@ -135,7 +135,7 @@ function Paid({ detail, symbol, names, chainId }: { readonly detail: SeriesDetai
   const positions = detail.sellers.filter((s) => s.lots > 0n);
   const settled = positions.filter((s) => s.settled).map(settledOutcome);
   const waiting = positions.filter((s) => !s.settled);
-  const name = (a: string): string => (names && chainId !== undefined ? nameOf(names, chainId, a) : undefined) ?? `${a.slice(0, 6)}…${a.slice(-4)}`;
+  const name = (a: string): string => nameText((names && chainId !== undefined ? nameOf(names, chainId, a) : undefined) ?? `${a.slice(0, 6)}…${a.slice(-4)}`);
   const sum = (f: (o: SettledOutcome) => bigint): bigint => settled.reduce((s, o) => s + f(o), 0n);
   const lots = sum((o) => o.lots);
   const short = settled.some((o) => o.deliveredBps < 10_000 && !o.defaulted);

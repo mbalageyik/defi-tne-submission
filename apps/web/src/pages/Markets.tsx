@@ -121,7 +121,6 @@ function SeriesTimetable() {
         id="timetable-head"
         title={head.title}
         dek={captionText(head.dek)}
-        aside={m ? captionText(provenanceText({ chainId: protocol.chainId, block: m.head.number, at: m.now })) : undefined}
         className="mb-3"
       />
       <FilterBar
@@ -138,9 +137,18 @@ function SeriesTimetable() {
       <div className="mt-2 min-w-0">
         <Timetable groups={groups} symbol={symbol} recorded={isSnapshotChain(protocol.chainId)} state={state} />
       </div>
+      {/* where the figures come from, under the table they describe (the head stays short on phones) */}
       {m ? (
         <p className="mt-4 max-w-none text-caption text-fg-3">
-          {captionText(`n = ${m.rows.length} series · prices $/M dTok · best bid and ask resting, last print transacted · volume in lots and ${symbol}`)}
+          {captionText(
+            provenanceText({
+              chainId: protocol.chainId,
+              block: m.head.number,
+              at: m.now,
+              n: [m.rows.length, 'series'],
+              extra: ['prices $/M dTok', 'best bid and ask resting (resale asks only while a series delivers), last print transacted', `volume in lots and ${symbol}`],
+            }),
+          )}
         </p>
       ) : null}
     </section>

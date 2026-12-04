@@ -8,7 +8,7 @@
  * they mean), the total, the button and what stops it; then the rest of the figures, the primary price
  * band and the account's balance, allowance and units.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAccount } from 'wagmi';
 import { capacityExchangeAbi, capacityTokenAbi, formatDTok, isLocalChain, mockUsdcAbi, PRICE_UNIT, Source } from '@tne/sdk';
 import type { BookOrder } from '../../lib/book.js';
@@ -27,6 +27,7 @@ import { buttonClass, cx, FIELD, FIELD_LABEL, PANEL, SEGMENT, SEGMENT_ITEM } fro
 import { LinkArrow } from '../atlas/icons.js';
 import { LotStepper, TicketNote, TicketSummary, type SummaryRow } from '../atlas/LotTicket.js';
 import { TxButton } from '../TxButton.js';
+import { captionText } from './caption.js';
 
 export type TicketMode = 'buy' | 'sell' | 'ask' | 'bid';
 
@@ -59,11 +60,13 @@ export interface TicketProps {
 const TAP = 'max-md:min-h-11 pointer-coarse:min-h-11';
 
 /**
- * An order as its option reads under the field's label ("Ask"), short enough for a narrow ticket:
- * "#132 · $4.825 · 7 lots · Ashgrove Compute"; a resale ask says so ("· resale"), primary is the rule.
+ * An order as its option reads in the field ("Ask"), short enough for the narrowest ticket: "#132 ·
+ * $4.825 · 7 lots"; a resale ask says so ("· resale"), primary is the rule, and a primary ask after
+ * delivery start says it is closed. A native select cannot wrap or end in an ellipsis, so the maker is
+ * named beside the field's label instead ("from Ashgrove Compute"), never cut by the field's edge.
  */
-const orderLabel = (o: BookOrder, kind: string, maker: string): string =>
-  `#${o.id} · ${priceText(o.price)} · ${lotsText(o.remaining)}${kind === 'Ask' && o.source === Source.Resale ? ' · resale' : ''} · ${maker}`;
+const orderLabel = (o: BookOrder, kind: string, primaryClosed: boolean): string =>
+  `#${o.id} · ${priceText(o.price)} · ${lotsText(o.remaining)}${kind === 'Ask' ? (o.source === Source.Resale ? ' · resale' : primaryClosed ? ' · closed' : '') : ''}`;
 
 /**
  * "5 Dec 14:00–15:00 UTC" when the window ends on the day it starts, else both ends dated: "6 Dec 00:00 –
@@ -99,8 +102,13 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
   const bids = detail.orders.bids;
   const maker = (o: BookOrder): string => nameOf(names, protocol.chainId, o.maker) ?? `${o.maker.slice(0, 6)}…${o.maker.slice(-4)}`;
 
-  // The order the ticket acts on: the one picked in the book, else the best one that is not the account's own.
-  const ask = mode === 'buy' ? (asks.find((o) => o.id === selectedId) ?? asks.find((o) => !mine(o)) ?? asks[0]) : undefined;
+  // Primary trading closes at delivery start; resale asks and bids trade until the window ends.
+  const primaryClosed = env.now >= detail.series.start;
+  const open = (o: BookOrder): boolean => !primaryClosed || o.source === Source.Resale;
+  // The order the ticket acts on: the one picked in the book, else the best one that can be taken and is
+  // not the account's own (during delivery the best resale ask), else the best one.
+  const ask =
+    mode === 'buy' ? (asks.find((o) => o.id === selectedId) ?? asks.find((o) => !mine(o) && open(o)) ?? asks.find((o) => !mine(o)) ?? asks[0]) : undefined;
   const bid = mode === 'sell' ? (bids.find((o) => o.id === selectedId) ?? bids.find((o) => !mine(o)) ?? bids[0]) : undefined;
 
   // Sensible defaults when the account changes: providers who may sell primary start there.
@@ -114,6 +122,25 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account?.address, account?.eligible]);
+
+  // the place tabs start at the series' minimum order; back on Buy or Sell, an untouched minimum is undone
+  const beforeMin = useRef<string | null>(null);
+  useEffect(() => {
+    const place = mode === 'ask' || mode === 'bid';
+    const min = detail.series.minLots;
+    if (place) {
+      const v = parseIntegerInput(lotsInput).value;
+      if (v === undefined || v < min) {
+        beforeMin.current = lotsInput;
+        setLotsInput(String(min));
+      }
+    } else if (beforeMin.current !== null) {
+      if (lotsInput === String(min)) setLotsInput(beforeMin.current);
+      beforeMin.current = null;
+    }
+    // only a change of tab (or of the series' minimum) moves the lots
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, detail.series.minLots]);
 
   const lots = parseIntegerInput(lotsInput);
   const price = parseDecimalInput(priceInput, 6);
@@ -190,7 +217,8 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
   // the primary price floor matters to a primary ask or sale, to a primary ask being bought, and to bids (who can fill them)
   const band = primaryBandText(detail.reference, detail.series.tick);
   const primaryInPlay =
-    (mode === 'ask' && askSource === Source.Primary) || (mode === 'sell' && sellSource === Source.Primary) || (mode === 'buy' && ask?.source === Source.Primary) || mode === 'bid';
+    !primaryClosed &&
+    ((mode === 'ask' && askSource === Source.Primary) || (mode === 'sell' && sellSource === Source.Primary) || (mode === 'buy' && ask?.source === Source.Primary) || mode === 'bid');
 
   // the total: what the taker pays (buy), what a bid locks, or what the seller receives
   const total: { label: string; value: bigint } | undefined =
@@ -209,7 +237,7 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
       note: lots.value !== undefined && unitPrice !== undefined ? `${countText(lots.value)} × ${formatDTok(detail.series.lotDTok, { compact: true })} × ${priceText(unitPrice)}` : undefined,
     });
   }
-  if (f.fillable !== undefined && mode === 'buy' && ask) {
+  if (f.fillable !== undefined && mode === 'buy' && ask && open(ask)) {
     rows.push({
       label: <span title="the most lots whose default exposure the seller's collateral covers">Fillable now</span>,
       value: f.fillable === ask.remaining ? `all ${lotsText(ask.remaining)}` : `${lotsText(f.fillable)} of ${lotsText(ask.remaining)}`,
@@ -344,16 +372,14 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
       <div className="mt-4 flex flex-col gap-4">
         {mode === 'buy' ? (
           <div className="min-w-0">
-            <label className={FIELD_LABEL} htmlFor="ticket-ask">
-              Ask
-            </label>
+            <FieldHead id="ticket-ask" label="Ask" maker={ask ? maker(ask) : undefined} mine={ask ? mine(ask) : false} />
             {asks.length === 0 ? (
               <p className="text-ui text-fg-3">No resting asks</p>
             ) : (
               <select id="ticket-ask" className={cx(FIELD, 'pr-8')} value={ask ? String(ask.id) : ''} onChange={(e) => onSelect(BigInt(e.target.value))}>
                 {asks.map((o) => (
                   <option key={String(o.id)} value={String(o.id)}>
-                    {orderLabel(o, 'Ask', maker(o))}
+                    {orderLabel(o, 'Ask', primaryClosed)}
                     {mine(o) ? ' · yours' : ''}
                   </option>
                 ))}
@@ -365,16 +391,14 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
         {mode === 'sell' ? (
           <>
             <div className="min-w-0">
-              <label className={FIELD_LABEL} htmlFor="ticket-bid">
-                Bid
-              </label>
+              <FieldHead id="ticket-bid" label="Bid" maker={bid ? maker(bid) : undefined} mine={bid ? mine(bid) : false} />
               {bids.length === 0 ? (
                 <p className="text-ui text-fg-3">No resting bids</p>
               ) : (
                 <select id="ticket-bid" className={cx(FIELD, 'pr-8')} value={bid ? String(bid.id) : ''} onChange={(e) => onSelect(BigInt(e.target.value))}>
                   {bids.map((o) => (
                     <option key={String(o.id)} value={String(o.id)}>
-                      {orderLabel(o, 'Bid', maker(o))}
+                      {orderLabel(o, 'Bid', primaryClosed)}
                       {mine(o) ? ' · yours' : ''}
                     </option>
                   ))}
@@ -426,7 +450,7 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
           protocol={protocol}
           plan={plan}
           label={actLabel()}
-          reason={lots.error ?? ((mode === 'ask' || mode === 'bid') && price.error ? price.error : undefined) ?? decision.reason}
+          reason={reasonText(lots.error ?? ((mode === 'ask' || mode === 'bid') && price.error ? price.error : undefined) ?? decision.reason)}
           variant={mode === 'buy' ? 'primary' : mode === 'sell' ? 'ink' : 'secondary'}
           size="lg"
           block
@@ -443,9 +467,7 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
       {rows.length > 0 ? <TicketSummary rows={rows} className="mt-4 border-t border-rule pt-2" /> : null}
 
       {band && primaryInPlay ? (
-        <p className="mt-3 text-caption text-fg-3">
-          Primary prices: {band}. Primary fills below it are refused, also on asks resting from before the reference rose.
-        </p>
+        <p className="mt-3 text-caption text-fg-3">{captionText(`Primary prices: ${band}.`)}</p>
       ) : null}
 
       {account ? (
@@ -477,6 +499,29 @@ export function Ticket({ protocol, detail, names, symbol, mode, onMode, selected
 }
 
 const allowanceWords = (allowance: bigint): string => (allowance === 0n ? 'none' : `only ${moneyText(allowance)}`);
+
+/** What stops the button, set to wrap cleanly: a date and time stay whole, no word alone on the last line. */
+const reasonText = (reason: string | undefined): string | undefined => (reason === undefined ? undefined : captionText(reason));
+
+/**
+ * A select's label ("Ask", exactly: the field's accessible name) with the picked order's maker on the
+ * same line, right-aligned, ending in an ellipsis with the whole name in its title when the ticket is narrow.
+ */
+function FieldHead({ id, label, maker, mine }: { readonly id: string; readonly label: string; readonly maker: string | undefined; readonly mine: boolean }) {
+  return (
+    <div className="flex min-w-0 items-baseline justify-between gap-3">
+      <label className={FIELD_LABEL} htmlFor={id}>
+        {label}
+      </label>
+      {maker !== undefined ? (
+        <span className="min-w-0 truncate text-caption text-fg-3" title={`from ${maker}${mine ? ' (yours)' : ''}`}>
+          from <span className="text-fg-2">{maker}</span>
+          {mine ? ' · yours' : ''}
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 function SourcePicker({
   name,

@@ -153,7 +153,12 @@ export function railGeometry(stations: readonly RailStation[], now: number, widt
   };
 }
 
-export type PlateSpot = { readonly row: 'above' | 'below' | 'top' | 'line'; readonly x: number; readonly short?: boolean | undefined };
+/**
+ * Where the now plate sits: beside the now line in the label row ('above') or the time row ('below'), on
+ * the rail line beside the now dot ('line'), over the now dot itself as the now marker ('mark', compact
+ * rail), or in a row of its own above the labels ('top', the last resort).
+ */
+export type PlateSpot = { readonly row: 'above' | 'below' | 'top' | 'line' | 'mark'; readonly x: number; readonly short?: boolean | undefined };
 
 const overlaps = (a: Interval, list: readonly Interval[], gap: number): boolean => list.some((b) => a.x0 < b.x1 + gap && a.x1 > b.x0 - gap);
 
@@ -161,7 +166,8 @@ const overlaps = (a: Interval, list: readonly Interval[], gap: number): boolean 
  * The compact rail keeps its 56 px (the series header's budget, docs/DESIGN.md §3.3): the now plate goes
  * beside the now line in the label row, then the time row, then on the line itself beside the now dot
  * (a solid plate over the line, clear of every station ring and break), first with the full text and
- * then with the short one; only when none of these is free does it take a row of its own above.
+ * then with the short one; then, with the short text, over the now dot itself (a filled plate that marks
+ * now, still clear of the rings); only when none of these is free does it take a row of its own above.
  */
 export function placeCompactNowPlate(
   nowX: number,
@@ -173,12 +179,15 @@ export function placeCompactNowPlate(
   gap = 6,
 ): PlateSpot {
   const inside = (i: Interval): boolean => i.x0 >= 0 && i.x1 <= width;
+  // beside the now dot on the line, or a little further along it to clear a station ring right next to now
   const onLine = (w: number): number | null => {
-    for (const c of [
-      { x0: nowX + 8, x1: nowX + 8 + w },
-      { x0: nowX - 8 - w, x1: nowX - 8 },
-    ]) {
-      if (inside(c) && !overlaps(c, line, 2)) return c.x0;
+    for (let shift = 0; shift <= 24; shift += 1) {
+      for (const c of [
+        { x0: nowX + 8 + shift, x1: nowX + 8 + shift + w },
+        { x0: nowX - 8 - shift - w, x1: nowX - 8 - shift },
+      ]) {
+        if (inside(c) && !overlaps(c, line, 2)) return c.x0;
+      }
     }
     return null;
   };
@@ -190,6 +199,18 @@ export function placeCompactNowPlate(
     if (spot.row !== 'top') return { ...spot, short };
     const x = onLine(w);
     if (x !== null) return { row: 'line', x, short };
+  }
+  // over the now dot: the plate covers the now line (at least 4 px of it on each side), centred when it can be
+  const w = widths.short;
+  const lo = Math.max(0, nowX + 4 - w);
+  const hi = Math.min(width - w, nowX - 4);
+  if (lo <= hi) {
+    const centred = Math.min(hi, Math.max(lo, nowX - w / 2));
+    const free = (x: number): boolean => !overlaps({ x0: x, x1: x + w }, line, 2);
+    if (free(centred)) return { row: 'mark', x: centred, short: true };
+    for (let d = 1; d <= hi - lo; d++) {
+      for (const x of [centred - d, centred + d]) if (x >= lo && x <= hi && free(x)) return { row: 'mark', x, short: true };
+    }
   }
   return { ...placeNowPlate(nowX, widths.full, above, below, width, gap), short: false };
 }
@@ -416,15 +437,18 @@ function NowMark({
   // the now line stops short of a phase label it would cross
   const crosses = labels.some((l) => x > l.x0 - 3 && x < l.x1 + 3);
   const y0 = crosses ? lineY - 12 : spot.row === 'top' ? rowY.top + 6 : top;
-  const baseline = spot.row === 'above' ? rowY.above : spot.row === 'below' ? rowY.below : spot.row === 'line' ? rowY.line : rowY.top;
+  const baseline = spot.row === 'above' ? rowY.above : spot.row === 'below' ? rowY.below : spot.row === 'line' || spot.row === 'mark' ? rowY.line : rowY.top;
   const textW = textWidth(text, PLATE_STYLE);
+  const ink = recorded ? 'var(--a-fg)' : 'var(--a-live)';
   return (
     <g>
       <line x1={x} x2={x} y1={y0} y2={lineY + 10} stroke={recorded ? 'var(--a-fg)' : 'var(--a-live-mark)'} strokeWidth={1.5} />
       <circle cx={x} cy={lineY} r={4.5} fill={recorded ? 'var(--a-fg)' : 'var(--a-live-mark)'} />
       {/* on the line the text sits on a solid plate (DESIGN §6.4: never text on a line without a backing) */}
       {spot.row === 'line' ? <rect x={spot.x} y={lineY - 9} width={textW + 8} height={18} rx={2} fill="var(--a-ground)" /> : null}
-      <text x={spot.x + 4} y={baseline} className="font-sans" fontSize={12} fontWeight={600} fill={recorded ? 'var(--a-fg)' : 'var(--a-live)'}>
+      {/* over the now dot the plate is the now mark: filled in the now colour, the time in the ground colour */}
+      {spot.row === 'mark' ? <rect x={spot.x} y={lineY - 9} width={textW + 8} height={18} rx={2} fill={ink} /> : null}
+      <text x={spot.x + 4} y={baseline} className="font-sans" fontSize={12} fontWeight={600} fill={spot.row === 'mark' ? 'var(--a-ground)' : ink}>
         {text}
       </text>
     </g>

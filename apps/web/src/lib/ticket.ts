@@ -96,7 +96,7 @@ export const NO_REFERENCE =
   "This series' index key has no reference price yet (no index value, no governance value): primary trading opens once it has one";
 
 /**
- * The allowed primary prices in words: "at least $0.700: 70% of the reference price $1.000 (the key's
+ * The allowed primary prices in words: "at least $0.700, 70% of the reference price $1.000 (the key's
  * official index value)"; undefined where the deployment has no floor.
  */
 export function primaryBandText(reference: ReferencePrice | undefined, tick: bigint): string | undefined {
@@ -104,7 +104,7 @@ export function primaryBandText(reference: ReferencePrice | undefined, tick: big
   const floor = primaryPriceFloor(reference, tick);
   if (floor === null) return 'no reference price yet: primary trading waits for one';
   const source = reference.source === 'index' ? "the key's official index value" : 'set by governance until the key has an index value';
-  return `at least ${priceText(floor)}: ${floorShareText(reference)} of the reference price ${priceText(reference.price)} (${source})`;
+  return `at least ${priceText(floor)}, ${floorShareText(reference)} of the reference price ${priceText(reference.price)} (${source})`;
 }
 
 const blocked = (reason: string, figures: TicketFigures = {}): TicketDecision => ({

@@ -22,7 +22,7 @@ export function captionText(text: string): string {
     .map((part) => (part.length <= SHORT_PART ? part.replace(/ /g, NBSP) : keepLastWords(part)))
     .join(`${NBSP}· `)
     .replace(/\$\/M dTok/g, `$/M${NBSP}dTok`)
-    .replace(/ (?=\$\/M)/g, NBSP)
+    .replace(/([A-Za-z]) (?=\$\/M)/g, `$1${NBSP}`)
     .replace(/\bn = /g, `n${NBSP}=${NBSP}`)
     .replace(/(\d) (?=[A-Za-z$\d])/g, `$1${NBSP}`)
     .replace(/([A-Za-z]) (?=\d)/g, `$1${NBSP}`);

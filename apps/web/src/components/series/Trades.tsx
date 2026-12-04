@@ -9,7 +9,7 @@ import { countText, moneyText, priceText, provenanceText, timeCell } from '../..
 import { nameOf, type SeriesDetail, type TradeRow } from '../../lib/market.js';
 import type { DeployedProtocol } from '../../lib/protocol.js';
 import { ExternalMark } from '../atlas/icons.js';
-import { captionText } from './caption.js';
+import { captionText, nameText } from './caption.js';
 import { DataTable, type Column } from '../DataTable.js';
 import { Account } from '../Value.js';
 
@@ -44,8 +44,8 @@ export function Trades({ protocol, detail, names, account }: TradesProps) {
     { key: 'lots', header: 'Lots', align: 'right', render: (t) => countText(t.lots) },
     { key: 'notional', header: 'Notional', align: 'right', render: (t) => moneyText(t.notional) },
     { key: 'source', header: 'Source', render: (t) => <span className="text-fg-2">{t.source === Source.Resale ? 'Resale' : 'Primary'}</span> },
-    { key: 'buyer', header: 'Buyer', render: (t) => <Account address={t.buyer} name={nameOf(names, protocol.chainId, t.buyer)} you={isYou(t.buyer)} /> },
-    { key: 'seller', header: 'Seller', render: (t) => <Account address={t.seller} name={nameOf(names, protocol.chainId, t.seller)} you={isYou(t.seller)} /> },
+    { key: 'buyer', header: 'Buyer', render: (t) => <Account address={t.buyer} name={nameText(nameOf(names, protocol.chainId, t.buyer))} you={isYou(t.buyer)} /> },
+    { key: 'seller', header: 'Seller', render: (t) => <Account address={t.seller} name={nameText(nameOf(names, protocol.chainId, t.seller))} you={isYou(t.seller)} /> },
     {
       key: 'tx',
       header: 'Tx',

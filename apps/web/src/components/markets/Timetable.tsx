@@ -68,7 +68,13 @@ function columns(symbol: string, recorded: boolean): Col[] {
       header: 'Best ask',
       label: 'Best ask',
       align: 'right',
-      render: (r) => (r.bestAsk !== null ? <SidePrice side="ask">{priceText(r.bestAsk)}</SidePrice> : <Missing why={isOpenPhase(r.phase) ? 'no resting ask' : 'no longer trading'} />),
+      // while a series delivers only resale asks can be bought (lib/market.ts): say so when there is none
+      render: (r) =>
+        r.bestAsk !== null ? (
+          <SidePrice side="ask">{priceText(r.bestAsk)}</SidePrice>
+        ) : (
+          <Missing why={r.phase === 'delivering' ? 'no resale ask: primary asks closed at delivery start' : isOpenPhase(r.phase) ? 'no resting ask' : 'no longer trading'} />
+        ),
     },
     {
       key: 'last',
@@ -161,7 +167,7 @@ export function Timetable({ groups, symbol, recorded = false, state }: Timetable
         groups.map((g, gi) => (
           <tbody key={g.key}>
             <tr>
-              <th colSpan={cols.length} scope="colgroup" className={cx('pb-2 text-left font-normal', gi === 0 ? 'pt-2' : 'pt-6')}>
+              <th colSpan={cols.length} scope="rowgroup" className={cx('pb-2 text-left font-normal', gi === 0 ? 'pt-2' : 'pt-6')}>
                 <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-fg pb-2">
                   {g.kind === 'delivering' ? <StatusDot tone={recorded ? 'ink' : 'live'} label={<span className="text-ui font-semibold text-fg">{g.label}</span>} /> : <span className="text-ui font-semibold text-fg">{g.label}</span>}
                   {g.note ? <span className="text-caption text-fg-3">{g.note}</span> : null}

@@ -464,7 +464,8 @@ describe('Ticket', () => {
       ),
     );
     assert.match(t, /Buy .*Sell .*Place ask .*Place bid/);
-    assert.match(t, /Ask #11 · \$2\.450 · 3 lots · Brightwater DC/);
+    // the option stays short (a native select cannot wrap): the maker is named beside the field's label
+    assert.match(t, /Ask from Brightwater DC #11 · \$2\.450 · 3 lots/);
     assert.match(t, /Connect a wallet to buy/);
     assert.match(t, /act as a seed account: Indie developer · buyer Brightwater DC · provider/);
     assert.match(t, /Total \(max cost\) \$1\.56 tUSDC Buy/, 'the total sits right above the button');
@@ -514,7 +515,7 @@ describe('Ticket', () => {
         <Ticket protocol={P} detail={trading} names={NAMES} symbol="tUSDC" mode="buy" onMode={() => undefined} selectedId={11n} onSelect={() => undefined} />,
       ),
     );
-    assert.match(t, /Primary prices: at least \$1\.750: 70% of the reference price \$2\.500 \(the key's official index value\)\. Primary fills below it are refused/);
+    assert.match(t, /Primary prices: at least \$1\.750, 70% of the reference price \$2\.500 \(the key's official index value\)\./);
     assert.match(t, /Fillable now 1 lot of 3 lots/);
     const ask = text(
       inApp(<Ticket protocol={P} detail={trading} names={NAMES} symbol="tUSDC" mode="ask" onMode={() => undefined} selectedId={undefined} onSelect={() => undefined} />),
@@ -525,7 +526,7 @@ describe('Ticket', () => {
       <OrderBook protocol={P} book={trading.orders} names={NAMES} account={undefined} takeable selectedId={undefined} onTake={() => undefined} fillOf={(o) => askFill(trading, o)} />,
     );
     assert.match(text(book), /1 of 3/);
-    assert.match(text(book), /3 · not fillable/);
+    assert.match(text(book), /3 not fillable/);
     assert.match(book, /disabled="" title="This ask is below 70% of the reference price \$2\.500 now: it cannot be filled until the seller reprices"/);
   });
 });

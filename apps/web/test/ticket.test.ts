@@ -179,7 +179,7 @@ describe('primary price floor and default exposure (security review C1, C2, C5)'
     assert.equal(primaryPriceFloor(REFERENCE, SERIES.tick), 1_750_000n);
     assert.equal(primaryPriceFloor({ price: 2_501_000n, floorBps: 7_000n }, 5_000n), 1_755_000n, 'rounded up to the tick');
     assert.equal(primaryPriceFloor({ price: 0n, floorBps: 7_000n }, 5_000n), null);
-    assert.equal(primaryBandText(REFERENCE, SERIES.tick), "at least $1.750: 70% of the reference price $2.500 (the key's official index value)");
+    assert.equal(primaryBandText(REFERENCE, SERIES.tick), "at least $1.750, 70% of the reference price $2.500 (the key's official index value)");
     assert.match(primaryBandText({ ...REFERENCE, source: 'governance' }, SERIES.tick) ?? '', /set by governance until the key has an index value/);
     assert.equal(primaryBandText(undefined, SERIES.tick), undefined, 'no floor on a deployment without one');
     assert.equal(fillExposure(1n, LOT, PRICE, REFERENCE.price, PARAMS), LOT_EXPOSURE);
@@ -187,7 +187,7 @@ describe('primary price floor and default exposure (security review C1, C2, C5)'
 
   it('refuses a primary ask below the floor, or on a key without a reference, before the wallet opens', () => {
     const low = planPlaceAsk(withRef({ account: provider() }), 1_745_000n, 1n, Source.Primary);
-    assert.equal(low.reason, "Primary asks in this series must be at least $1.750: 70% of the reference price $2.500 (the key's official index value)");
+    assert.equal(low.reason, "Primary asks in this series must be at least $1.750, 70% of the reference price $2.500 (the key's official index value)");
     assert.equal(planPlaceAsk(withRef({ account: provider() }), 1_750_000n, 1n, Source.Primary).ok, true, 'at the floor');
     assert.equal(planPlaceAsk(env({ reference: { ...REFERENCE, price: 0n, source: null }, account: provider() }), PRICE, 1n, Source.Primary).reason, NO_REFERENCE);
     assert.equal(planPlaceAsk(withRef({ account: provider({ units: 3n }) }), 1_000_000n, 1n, Source.Resale).ok, true, 'resale asks have no floor');

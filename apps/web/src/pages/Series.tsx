@@ -6,8 +6,10 @@
  *
  * One DOM for every width (§4.11): the order is breadcrumb and h1 line, ticket, rail, figures, activity
  * note, chart, book, depth, trades, settlement, outcomes. From 1024 px CSS grid puts the ticket in the
- * right columns (5 of 12, 4 from 1280); on phones CSS order puts the figures before the rail and the
- * chart after the depth.
+ * right columns (5 of 12, 4 from 1280), beside everything down to the book (and the trades from 1280,
+ * so the ticket stays in view while they are read); on phones CSS order puts the figures before the
+ * rail and the chart after the depth. The ticket column has no scroller of its own (the wheel always
+ * scrolls the page): a ticket taller than the window moves with the page until its far edge shows.
  */
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -29,6 +31,7 @@ import { Settlement } from '../components/series/Settlement.js';
 import { Ticket, type TicketMode } from '../components/series/Ticket.js';
 import { Trades } from '../components/series/Trades.js';
 import { captionText } from '../components/series/caption.js';
+import { useStickyColumn } from '../components/series/stickyColumn.js';
 import { Empty, ErrorState, Loading } from '../components/States.js';
 import type { BookOrder } from '../lib/book.js';
 import { useLiveness } from '../lib/chainQueries.js';
@@ -122,6 +125,9 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
   const [mode, setMode] = useState<TicketMode>('buy');
   const [selectedId, setSelectedId] = useState<bigint | undefined>(undefined);
   const settlementRef = useRef<HTMLElement>(null);
+  const ticketRef = useRef<HTMLDivElement>(null);
+  // the ticket exists once the series is read (the hook re-attaches when it mounts)
+  useStickyColumn(ticketRef, !query.isError && query.data !== undefined);
   // the closed ticket's link: to the Settlement sheet, with the focus (never through the hash: HashRouter)
   const toSettlement = (): void => {
     const el = settlementRef.current;
@@ -181,8 +187,8 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
           </header>
 
           <div className="mt-6 min-w-0 max-md:order-1 lg:col-span-5 lg:col-start-8 lg:row-span-12 lg:row-start-1 lg:mt-0 lg:self-stretch xl:col-span-4 xl:col-start-9">
-            {/* sticky under the header, never taller than the window under it: a long ticket scrolls in its column */}
-            <div className="lg:sticky lg:top-[calc(var(--a-header)+16px)] lg:max-h-[calc(100dvh-var(--a-header)-32px)] lg:overflow-y-auto lg:overscroll-contain">
+            {/* sticky under the header; taller than the window, it moves with the page until its far edge shows (useStickyColumn) */}
+            <div ref={ticketRef} className="lg:sticky lg:top-[calc(var(--a-header)+16px)]">
               <Ticket
                 protocol={protocol}
                 detail={d}
@@ -208,7 +214,8 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
 
           <PriceChart protocol={protocol} detail={d} now={now} className={`${LEFT} mt-8 max-md:order-6`} />
 
-          <div className={`${LEFT} mt-6 grid items-start gap-6 max-md:order-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]`}>
+          {/* the book beside its depth from 1440 px (the book's six columns need the room); stacked below that */}
+          <div className={`${LEFT} mt-6 grid items-start gap-6 max-md:order-5 2xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]`}>
             <OrderBook
               protocol={protocol}
               book={d.orders}
@@ -222,17 +229,17 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
             />
             <DepthPanel book={d.orders} seriesId={d.id} />
           </div>
-        </div>
 
-        {/* the trades run the full width (eight columns of figures and names), after the book they came from */}
-        <section aria-labelledby="trades-head" className="mt-10 min-w-0">
-          <h2 id="trades-head" className="type-display text-h3 text-fg">
-            Recent trades
-          </h2>
-          <div className="mt-3 min-w-0">
-            <Trades protocol={protocol} detail={d} names={names} account={address} />
-          </div>
-        </section>
+          {/* the trades, after the book they came from: beside the ticket from 1280 px, the full width from 1024 to 1279 (below the ticket's rows) */}
+          <section aria-labelledby="trades-head" className="mt-10 min-w-0 max-md:order-7 lg:col-span-12 lg:col-start-1 xl:col-span-8">
+            <h2 id="trades-head" className="type-display text-h3 text-fg">
+              Recent trades
+            </h2>
+            <div className="mt-3 min-w-0">
+              <Trades protocol={protocol} detail={d} names={names} account={address} />
+            </div>
+          </section>
+        </div>
       </div>
 
       <section ref={settlementRef} tabIndex={-1} aria-labelledby="settlement-head" className="min-w-0">
