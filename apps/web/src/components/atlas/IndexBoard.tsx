@@ -121,7 +121,7 @@ export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, 
   const hero = variant === 'hero';
   const wide = variant === 'wide';
   return (
-    <section aria-label={regionLabel ?? title} className={cx(NIGHT_PANEL, 'relative', hero && 'outline outline-1 outline-offset-[3px] outline-ink', className)} style={style}>
+    <section aria-label={regionLabel ?? title} className={cx(NIGHT_PANEL, 'relative', hero && '@container outline outline-1 outline-offset-[3px] outline-ink', className)} style={style}>
       {hero ? <CornerTicks /> : null}
       <header className={cx('flex items-start justify-between gap-4 border-b border-rule px-4', hero ? 'h-[58px] pt-3' : 'py-3')}>
         <div className="min-w-0">
@@ -189,7 +189,8 @@ export function IndexBoard({ rows, title = 'Compute Price Index', caption, now, 
                 ) : null}
                 <span className="flex items-center gap-3">
                   {!wide && r.spark && r.spark.length > 1 ? (
-                    <span className="hidden sm:block">
+                    // on a narrow hero board (352 px at 1280) the spark gives its room to the key, which is never cut
+                    <span className={hero ? 'hidden @min-[23rem]:block' : 'hidden sm:block'}>
                       <BoardSpark values={r.spark} live={r.live === true} />
                     </span>
                   ) : null}

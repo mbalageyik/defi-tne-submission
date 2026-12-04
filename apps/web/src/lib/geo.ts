@@ -421,7 +421,7 @@ function candidates(item: LabelItem, size: { w: number; h: number }, outward: Pt
   const byAway = <T extends { box: Rect }>(list: T[]): T[] =>
     outward ? list.map((c, i) => ({ c, i, s: away(c.box.x + c.box.w / 2, c.box.y + c.box.h / 2) })).sort((a, b) => b.s - a.s || a.i - b.i).map((e) => e.c) : list;
   const out = byAway(near.map((box) => ({ box, leader: false, anchor: [x, y] as Pt })));
-  for (const dist of [30, 44, 60, 80, 104]) {
+  for (const dist of [30, 44, 60, 80, 104, 132]) {
     const ring: { box: Rect; leader: boolean; anchor: Pt }[] = [];
     for (let k = 0; k < 16; k++) {
       const a = (k * Math.PI) / 8;
@@ -444,7 +444,7 @@ function nearestOnRect(r: Rect, p: Pt): Pt {
 
 /**
  * Places every label greedily (most crowded symbol first, then by id, so the result is deterministic):
- * a plate beside its symbol where one is free, else on a leader line up to about 100 px away, else the
+ * a plate beside its symbol where one is free, else on a leader line up to about 130 px away, else the
  * name alone, else into the numbered list. No plate touches another plate, any symbol, an obstacle box
  * or line, or leaves the bounds; no leader crosses a plate or a symbol.
  */

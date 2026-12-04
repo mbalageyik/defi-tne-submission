@@ -13,7 +13,7 @@ import { placeText, type Rect } from '../../lib/geo.js';
 import { cx } from './classes.js';
 import { DotLayer, Graticule, type Glow } from './DotMap.js';
 import { BOARD_HERO, boardRowCentre, type BoardPort } from './IndexBoard.js';
-import { hardwareShort, heroLayout, isLive, mapName, MARKER_PLATE, phoneInsets, PLATE_LINES, REGION_STYLE, subLine, type HeroLayout, type MapProvider, type PhoneInset } from './heroLayout.js';
+import { hardwareShort, heroLayout, isLive, mapName, MARKER_PLATE, phoneInsets, PLATE_LINES, REGION_STYLE, subLine, type HeroInset, type HeroLayout, type MapProvider, type PhoneInset } from './heroLayout.js';
 import { Symbol } from './icons.js';
 import { DotLayer as PhoneDots } from './DotMap.js';
 import { StatusDot } from './StatusDot.js';
@@ -91,7 +91,7 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
   const desktop = useMemo(() => {
     if (!wantDesktop || width === 0 || boxes.text.length === 0) return null;
     const minHeight = Math.round(Math.min(760, Math.max(680, width * 0.5)));
-    return heroLayout({ width, height: minHeight, maxHeight: 980, providers, boardRows, text: boxes.text, legend: boxes.legend ?? undefined, legendBottom: 20, measure: textWidth }, 'desktop');
+    return heroLayout({ width, height: minHeight, maxHeight: 1040, providers, boardRows, text: boxes.text, legend: boxes.legend ?? undefined, legendBottom: 20, measure: textWidth }, 'desktop');
   }, [wantDesktop, width, boxes, providers, boardRows, fonts]);
   const mode = desktop ? 'desktop' : width === 0 ? 'pending' : variant === 'phone' || (variant === 'auto' && width < 768) ? 'phone' : 'tablet';
   // measured again whenever the layout changes (the legend moves into another parent) or the fonts
@@ -157,7 +157,8 @@ export function HeroMap({ providers, board, boardRows, caption, variant = 'auto'
       {mode === 'desktop' && listed.length > 0 ? column(<ProviderList providers={providers} listed={listed} visible />, 'mt-1') : null}
       {mode === 'tablet' ? <TabletLayer width={width} providers={providers} boardRows={boardRows} board={offMap(board)} legend={legend} column={column} recorded={recorded} /> : null}
       {mode === 'phone' ? <PhoneLayer width={width} providers={providers} board={offMap(board)} legend={legend} recorded={recorded} /> : null}
-      {mode === 'pending' ? column(<div className="mt-8">{legend}</div>) : null}
+      {/* before the first measurement (and on the server): the board and the legend under the headline */}
+      {mode === 'pending' ? column(<div className="mt-8">{offMap(board)}<div className="mt-4">{legend}</div></div>) : null}
       <ProviderList providers={providers} listed={listed} visible={false} />
     </div>
   );
@@ -235,7 +236,8 @@ function Legend({
   );
 }
 
-function ProviderMark({ p, x, y, reduced, recorded }: { p: MapProvider; x: number; y: number; reduced: boolean; recorded: boolean }) {
+/** A provider's symbol with its rings: delivering (magenta and pinging; ink and still on a recording), at risk, approximate. */
+export function ProviderMark({ p, x, y, reduced, recorded }: { p: MapProvider; x: number; y: number; reduced: boolean; recorded: boolean }) {
   return (
     <g>
       {p.delivering ? (
@@ -273,7 +275,7 @@ function Knockouts({ layout }: { layout: HeroLayout }) {
  * flow (docs/DESIGN.md §2.2.1) is magenta and moves; every other flow is a still fg-3 dash. Nothing is
  * live on a recording.
  */
-function Flows({ layout, reduced, recorded }: { layout: HeroLayout; reduced: boolean; recorded: boolean }) {
+export function Flows({ layout, reduced, recorded }: { layout: Pick<HeroLayout, 'flows' | 'trunks'>; reduced: boolean; recorded: boolean }) {
   return (
     <g fill="none" strokeLinecap="round" aria-hidden="true">
       {layout.flows.map((f) => {
@@ -326,7 +328,7 @@ function Labels({ layout, providers }: { layout: HeroLayout; providers: readonly
             </text>
             {l.mode === 'full' ? (
               <text x={l.box.x + 4} y={l.box.y + PLATE_LINES.sub} className="font-mono" fontSize={11} fill="var(--color-ink-3)">
-                {subLine(p)}
+                {subLine(p, layout.insets.some((inset) => inset.hub === p.place.hub))}
               </text>
             ) : null}
           </g>
@@ -348,6 +350,53 @@ function NumberPlate({ x, y, n }: { x: number; y: number; n: number }) {
       <rect x={x - w / 2} y={y - 8} width={w} height={16} rx={2} fill="var(--color-ink)" />
       <text x={x} y={y + 4} textAnchor="middle" className="font-mono" fontSize={11} fontWeight={600} fill="var(--color-paper)">
         {n}
+      </text>
+    </g>
+  );
+}
+
+/** Eight px crop ticks carrying a frame's edges on outwards from each corner (like the board's). */
+function CornerTicks({ box }: { box: Rect }) {
+  const x0 = box.x;
+  const y0 = box.y;
+  const x1 = box.x + box.w;
+  const y1 = box.y + box.h;
+  const d = [
+    `M${x0 - 13} ${y0 + 0.5}h8M${x0 + 0.5} ${y0 - 13}v8`,
+    `M${x1 + 5} ${y0 + 0.5}h8M${x1 - 0.5} ${y0 - 13}v8`,
+    `M${x0 - 13} ${y1 - 0.5}h8M${x0 + 0.5} ${y1 + 5}v8`,
+    `M${x1 + 5} ${y1 - 0.5}h8M${x1 - 0.5} ${y1 + 5}v8`,
+  ].join('');
+  return <path d={d} stroke="var(--color-ink)" strokeWidth={1} fill="none" shapeRendering="crispEdges" />;
+}
+
+/**
+ * A crowded hub drawn enlarged (docs/DESIGN.md §4.1): an ink frame with crop ticks on paper, the hub's
+ * land and its five-degree graticule in the inset's own projection, the hub's name and the enlargement
+ * in words on plates. The providers' symbols, labels and flows are drawn over it with everything else.
+ */
+function InsetFrame({ inset, glows }: { inset: HeroInset; glows: readonly Glow[] }) {
+  const { box, view, origin, title, note } = inset;
+  const west = (0 - view.tx) / view.k / (Math.PI / 180);
+  const east = (view.width - view.tx) / view.k / (Math.PI / 180);
+  const lons: number[] = [];
+  for (let lon = Math.ceil(west / 5) * 5; lon <= east; lon += 5) lons.push(lon);
+  const local = glows.map((g) => ({ x: g.x - origin[0], y: g.y - origin[1], r: g.r }));
+  return (
+    <g aria-hidden="true">
+      <rect x={box.x + 0.5} y={box.y + 0.5} width={box.w - 1} height={box.h - 1} fill="var(--color-paper)" stroke="var(--color-ink)" strokeWidth={1} />
+      <CornerTicks box={box} />
+      <g transform={`translate(${origin[0]} ${origin[1]})`}>
+        <Graticule view={view} lons={lons} lats={[25, 30, 35, 40, 45, 50, 55, 60, 65]} labels={false} />
+        <DotLayer view={view} pitch={6} glows={local} />
+      </g>
+      <rect x={title.x} y={title.y} width={title.w} height={title.h} rx={2} fill="var(--color-paper)" />
+      <text x={title.x + 4} y={title.y + 13} className="font-sans" fontSize={11} fontWeight={600} letterSpacing="0.32em" fill="var(--color-ink-2)">
+        {inset.name.toUpperCase()}
+      </text>
+      <rect x={note.x} y={note.y} width={note.w} height={note.h} rx={2} fill="var(--color-paper)" />
+      <text x={note.x + 4} y={note.y + 12} className="font-mono" fontSize={11} fill="var(--color-ink-3)">
+        {inset.noteText}
       </text>
     </g>
   );
@@ -431,6 +480,9 @@ function DesktopLayer({ width, layout, providers, recorded }: { width: number; l
       <Graticule view={layout.view} avoid={layout.masks} labels={false} />
       <DotLayer view={layout.view} pitch={8} glows={glows} masks={layout.masks} />
       <Graticule view={layout.view} avoid={layout.masks} lines={false} />
+      {layout.insets.map((inset) => (
+        <InsetFrame key={inset.hub} inset={inset} glows={glows} />
+      ))}
       <Regions layout={layout} />
       <Knockouts layout={layout} />
       <Flows layout={layout} reduced={reduced} recorded={recorded} />
@@ -470,13 +522,17 @@ function TabletLayer({
     [width, height, providers, boardRows, fonts],
   );
   const glows: Glow[] = useMemo(() => (layout ? layout.symbols.map((s) => ({ x: s.x, y: s.y, r: 18 })) : []), [layout]);
+  const insetBoxes = useMemo(() => (layout ? layout.insets.map((i) => i.box) : []), [layout]);
   return (
     <div>
       <div className="relative mt-8" style={{ height }}>
         {layout ? (
           <svg width={width} height={height} role="img" aria-label={heroSummary(providers, layout.flows.length)} className="block">
-            <Graticule view={layout.view} labels={false} />
-            <DotLayer view={layout.view} pitch={7} glows={glows} masks={[]} />
+            <Graticule view={layout.view} labels={false} avoid={insetBoxes} />
+            <DotLayer view={layout.view} pitch={7} glows={glows} masks={insetBoxes} />
+            {layout.insets.map((inset) => (
+              <InsetFrame key={inset.hub} inset={inset} glows={glows} />
+            ))}
             <Regions layout={layout} />
             <Knockouts layout={layout} />
             <Flows layout={layout} reduced={reduced} recorded={recorded} />

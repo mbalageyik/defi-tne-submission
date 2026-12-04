@@ -60,8 +60,10 @@ export function ConnectPrompt({ chainId, purpose, accounts }: { readonly chainId
           {accounts.map((index) => {
             const a = demoAccountAt(index);
             return (
-              <button key={index} type="button" className={buttonClass('secondary', 'sm')} onClick={() => void actAs(index)}>
-                {shortDemoName(a.name)} · {ROLE_WORD[a.role] ?? a.role}
+              <button key={index} type="button" className={buttonClass('secondary', 'sm')} title={`${shortDemoName(a.name)} · ${ROLE_WORD[a.role] ?? a.role}`} onClick={() => void actAs(index)}>
+                {shortDemoName(a.name)}
+                {/* the role word goes below 640 px, so a long name never runs out of its panel */}
+                <span className="-ml-1 max-sm:hidden">{`· ${ROLE_WORD[a.role] ?? a.role}`}</span>
               </button>
             );
           })}
