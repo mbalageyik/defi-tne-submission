@@ -45,6 +45,21 @@ export function shortText(deliveredBps: number): string | undefined {
 }
 
 /**
+ * The settlement strip's lead figure: the escrow the buyers paid in, until a seller is settled; from then
+ * on, what the settled sellers were paid (after the seller fee), with what is left in escrow.
+ */
+export function settlementLead(d: Pick<SeriesDetail, 'book' | 'sellers' | 'params'>, symbol: string): { label: string; value: string; note: string } {
+  const settled = d.sellers.filter((s) => s.settled);
+  if (settled.length === 0) return { label: `Escrow · ${symbol}`, value: moneyText(d.book.escrow), note: 'held until each seller is settled' };
+  const paid = settled.reduce((sum, s) => sum + s.sellerPayout, 0n);
+  return {
+    label: `Paid to sellers · ${symbol}`,
+    value: moneyText(paid),
+    note: `after the ${bpsText(d.params.primarySellerFeeBps)} seller fee · ${d.book.escrow > 0n ? `${moneyText(d.book.escrow)} still in escrow` : 'escrow paid out'}`,
+  };
+}
+
+/**
  * A row of figures with 1 px rules between the cells (the rule colour shows through a 1 px gap): two
  * columns on phones, three from 768 px, all in one row from 1280 px. The first cell of each row sits
  * flush with the column.
@@ -166,11 +181,12 @@ export function Settlement({ protocol, detail, names, account }: SettlementProps
   ];
 
   const provisional = gateway.data?.observed ? gateway.data.sellers.filter((s) => s.provisional) : [];
+  const lead = settlementLead(detail, symbol);
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {/* the escrow leads: what the buyers paid in and the contract holds until every seller is settled */}
+      {/* the lead: the escrow until a seller is settled, then what the sellers were paid */}
       <StatStrip lead label="Settlement figures">
-        <Stat size="l" label={`Escrow · ${symbol}`} value={moneyText(book.escrow)} note={book.finalized ? 'every seller settled' : 'held until each seller is settled'} />
+        <Stat size="l" label={lead.label} value={lead.value} note={lead.note} />
         <Stat size="m" label="Primary lots" value={countText(book.primaryLots)} />
         <Stat size="m" label="Sellers settled" value={`${book.settledSellers} of ${book.sellerCount}`} />
         <Stat size="m" label={`Buyer pool · ${symbol}`} value={moneyText(book.buyerPool)} note="refunds, slashed collateral and cover for holders" />

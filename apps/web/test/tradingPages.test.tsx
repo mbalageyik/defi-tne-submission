@@ -13,7 +13,7 @@ import { startText, timetableGroups, timetableHead } from '../src/components/mar
 import { seriesStations } from '../src/components/series/SeriesHeader.js';
 import { windowShort } from '../src/components/series/Ticket.js';
 import { spreadShare } from '../src/components/series/SeriesFigures.js';
-import { shortText } from '../src/components/series/Settlement.js';
+import { settlementLead, shortText } from '../src/components/series/Settlement.js';
 import { spreadText } from '../src/components/series/OrderBook.js';
 import type { SeriesRow } from '../src/lib/market.js';
 import { PHASE_INFO } from '../src/lib/seriesState.js';
@@ -118,6 +118,17 @@ describe('the series page', () => {
     assert.equal(spreadText({ spread: 15_000n }), 'spread $0.015');
     assert.equal(spreadText({ spread: -10_000n }), 'crossed by $0.010');
     assert.equal(spreadText({ spread: undefined }), 'spread —');
+  });
+
+  it('leads the settlement strip with the escrow, then with what the settled sellers were paid', () => {
+    const seller = (settled: boolean, sellerPayout: bigint) =>
+      ({ settled, sellerPayout }) as unknown as Parameters<typeof settlementLead>[0]['sellers'][number];
+    const open = settlementLead({ book: { ...BOOK, escrow: 5_790_000n }, sellers: [seller(false, 0n)], params: DEFAULT_EXCHANGE_PARAMS }, 'tUSDC');
+    assert.deepEqual(open, { label: 'Escrow · tUSDC', value: '$5.79', note: 'held until each seller is settled' });
+    const part = settlementLead({ book: { ...BOOK, escrow: 2_000_000n }, sellers: [seller(true, 3_500_000n), seller(false, 0n)], params: DEFAULT_EXCHANGE_PARAMS }, 'tUSDC');
+    assert.deepEqual(part, { label: 'Paid to sellers · tUSDC', value: '$3.50', note: 'after the 3.00% seller fee · $2.00 still in escrow' });
+    const done = settlementLead({ book: { ...BOOK, escrow: 0n }, sellers: [seller(true, 16_830_000n), seller(true, 14_040_000n)], params: DEFAULT_EXCHANGE_PARAMS }, 'tUSDC');
+    assert.deepEqual([done.value, done.note], ['$30.87', 'after the 3.00% seller fee · escrow paid out']);
   });
 
   it('says a shortfall in whole percents, and nothing for full delivery', () => {
