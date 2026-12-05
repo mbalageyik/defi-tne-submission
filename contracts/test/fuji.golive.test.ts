@@ -282,7 +282,7 @@ describe('Fuji keeper defaults', () => {
       else process.env[k] = v;
     }
   };
-  const base = { KEEPER_ACTIVITY: '1', KEEPER_ACTIVITY_KEYS: undefined, KEEPER_ACTIVITY_MIN_AVAX: undefined, DEPLOYER_KEY: undefined };
+  const base = { KEEPER_ACTIVITY: '1', KEEPER_ACTIVITY_KEYS: undefined, KEEPER_ACTIVITY_MIN_AVAX: undefined, KEEPER_DEPTH_ORDERS: undefined, KEEPER_DEPTH_SERIES: undefined, DEPLOYER_KEY: undefined };
 
   it('keeps the two featured keys SUFFICIENT and stops trading below 0.05 AVAX', () => {
     const a = withEnv(base, () => activityFromEnv([], true))!;
@@ -298,6 +298,18 @@ describe('Fuji keeper defaults', () => {
     assert.throws(() => withEnv({ ...base, KEEPER_ACTIVITY_KEYS: 'DGT.G9.XXX.D9' }, () => activityFromEnv([], true)), /is not one of/);
     assert.equal(withEnv({ ...base, KEEPER_ACTIVITY: '0' }, () => activityFromEnv([], true)), undefined);
     assert.equal(withEnv({ ...base, KEEPER_ACTIVITY_MIN_AVAX: '0.2' }, () => activityFromEnv([], true))!.minNative, parseEther('0.2'));
+  });
+
+  it('keeps no resting orders unless KEEPER_DEPTH_ORDERS asks for them', () => {
+    const none = withEnv(base, () => activityFromEnv([], true))!;
+    assert.equal(none.config.depthOrders, 0);
+    assert.equal(none.config.depthSeries, 0);
+    const two = withEnv({ ...base, KEEPER_DEPTH_ORDERS: '2' }, () => activityFromEnv([], true))!;
+    assert.equal(two.config.depthOrders, 2);
+    assert.equal(two.config.depthSeries, 2);
+    assert.equal(withEnv({ ...base, KEEPER_DEPTH_ORDERS: '1', KEEPER_DEPTH_SERIES: '1' }, () => activityFromEnv([], true))!.config.depthSeries, 1);
+    assert.equal(withEnv({ ...base, KEEPER_DEPTH_ORDERS: '0', KEEPER_DEPTH_SERIES: '3' }, () => activityFromEnv([], true))!.config.depthSeries, 0);
+    assert.throws(() => withEnv({ ...base, KEEPER_DEPTH_ORDERS: '-1' }, () => activityFromEnv([], true)), /KEEPER_DEPTH_ORDERS/);
   });
 
   it('budgets a day from the measured gas per index period', () => {

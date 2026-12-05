@@ -263,6 +263,8 @@ export function TimeRail({ stations, now, timeText, variant = 'full', label, now
   const shortText = nowShort ?? timeText(now);
   const current = currentStation(stations, now);
   const sorted = stations;
+  // a station exactly at now already prints that time under its ring: the plate would only repeat it
+  const plateless = sorted.some((s) => s.at === now);
 
   const drawn = useMemo(() => {
     if (variant === 'vertical' || width <= 0) return null;
@@ -322,7 +324,7 @@ export function TimeRail({ stations, now, timeText, variant = 'full', label, now
 
   const v = variant === 'compact' ? 'compact' : 'full';
   const d = DIMS[v];
-  const extraTop = drawn?.spot.row === 'top' ? 22 : 0;
+  const extraTop = !plateless && drawn?.spot.row === 'top' ? 22 : 0;
   const H = d.height + extraTop;
   const L = d.line + extraTop;
 
@@ -365,7 +367,7 @@ export function TimeRail({ stations, now, timeText, variant = 'full', label, now
               top={L - (v === 'full' ? 34 : 28)}
               labels={drawn.above}
               spot={drawn.spot}
-              text={drawn.spot.short ? shortText : plateText}
+              text={plateless ? null : drawn.spot.short ? shortText : plateText}
               rowY={{ above: L - (v === 'full' ? 22 : 16), below: L + (v === 'full' ? 28 : 22), top: 14, line: L + 4 }}
               recorded={recorded}
             />
@@ -430,7 +432,8 @@ function NowMark({
   top: number;
   labels: readonly Interval[];
   spot: PlateSpot;
-  text: string;
+  /** The plate's text; null draws the now line and dot alone. */
+  text: string | null;
   rowY: { above: number; below: number; top: number; line: number };
   recorded: boolean;
 }) {
@@ -438,19 +441,21 @@ function NowMark({
   const crosses = labels.some((l) => x > l.x0 - 3 && x < l.x1 + 3);
   const y0 = crosses ? lineY - 12 : spot.row === 'top' ? rowY.top + 6 : top;
   const baseline = spot.row === 'above' ? rowY.above : spot.row === 'below' ? rowY.below : spot.row === 'line' || spot.row === 'mark' ? rowY.line : rowY.top;
-  const textW = textWidth(text, PLATE_STYLE);
+  const textW = text === null ? 0 : textWidth(text, PLATE_STYLE);
   const ink = recorded ? 'var(--a-fg)' : 'var(--a-live)';
   return (
     <g>
       <line x1={x} x2={x} y1={y0} y2={lineY + 10} stroke={recorded ? 'var(--a-fg)' : 'var(--a-live-mark)'} strokeWidth={1.5} />
       <circle cx={x} cy={lineY} r={4.5} fill={recorded ? 'var(--a-fg)' : 'var(--a-live-mark)'} />
       {/* on the line the text sits on a solid plate (DESIGN §6.4: never text on a line without a backing) */}
-      {spot.row === 'line' ? <rect x={spot.x} y={lineY - 9} width={textW + 8} height={18} rx={2} fill="var(--a-ground)" /> : null}
+      {text === null ? null : spot.row === 'line' ? <rect x={spot.x} y={lineY - 9} width={textW + 8} height={18} rx={2} fill="var(--a-ground)" /> : null}
       {/* over the now dot the plate is the now mark: filled in the now colour, the time in the ground colour */}
-      {spot.row === 'mark' ? <rect x={spot.x} y={lineY - 9} width={textW + 8} height={18} rx={2} fill={ink} /> : null}
-      <text x={spot.x + 4} y={baseline} className="font-sans" fontSize={12} fontWeight={600} fill={spot.row === 'mark' ? 'var(--a-ground)' : ink}>
-        {text}
-      </text>
+      {text === null ? null : spot.row === 'mark' ? <rect x={spot.x} y={lineY - 9} width={textW + 8} height={18} rx={2} fill={ink} /> : null}
+      {text === null ? null : (
+        <text x={spot.x + 4} y={baseline} className="font-sans" fontSize={12} fontWeight={600} fill={spot.row === 'mark' ? 'var(--a-ground)' : ink}>
+          {text}
+        </text>
+      )}
     </g>
   );
 }

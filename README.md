@@ -387,14 +387,14 @@ gateway, node agent, keeper, web and scripts. `pnpm e2e` runs five browser journ
 | Feature | Status | Notes |
 |---|---|---|
 | Provider registration, qualification, collateral, asks and bids on Fuji | ✅ Working | Transactions in section 3.2 |
-| Primary buy with DvP escrow and fees on Fuji | ✅ Working | Section 3.2; new series need the keeper (below) |
+| Primary buy with DvP escrow and fees on Fuji | ✅ Working | Section 3.2; the keeper lists the next hourly series and keeps resting demo asks on them, so a visitor can buy with tUSDC from the faucet |
 | Delivery Assurance Fund deposits and two-step exits on Fuji | ✅ Working | Deposit in section 3.2 |
 | Commitment Desk full lifecycle on Fuji | ✅ Working | Slice 7, intake to settled, in section 3.2; consent is signed by a simulated authority |
 | Contract source verification | ✅ Working | All 14 on Routescan/Snowtrace |
 | Live web app on Fuji | 🟡 Partial | Reads and writes the Fuji contracts; the Use page (API keys, usage) needs a gateway, and none runs publicly |
 | Wallet page (balances, estimates, deposit, withdraw, trade) | ✅ Working | Reads the same contracts as the other pages; a withdrawal is one tUSDC `transfer` from the user's wallet, checked on the local stack. Units of a finalized series are valued at their redemption payout, open ones at the best bid, else the last print, labelled as estimates |
-| Compute Price Index on Fuji | 🟡 Partial | Prints are recorded; the published points so far are empty (n = 0, 4 Dec 05:00 UTC period), so the feeds hold no official value yet. Publishing the next periods needs the keeper |
-| Fuji keeper (listing new series, publishing index periods, settling) | 🟡 Partial | Scheduled in GitHub Actions twice an hour, but no run has happened yet; until it runs, no new hourly series are listed and the last open daily series closes for primary sales at 5 Dec 2026 00:00 UTC |
+| Compute Price Index on Fuji | 🟡 Partial | Prints are recorded and every ended period is published by the keeper (40 periods on 5 Dec 11:09 UTC); most are empty (n = 0). The 5 Dec 11:00 UTC period of DGT.G1.USE.D2 and DGT.G2.EUW.D2 holds simulated demo prints (n 5 and 7, SUFFICIENT) and publishes once it ends |
+| Fuji keeper (listing new series, publishing index periods, settling) | 🟡 Partial | GitHub Actions, scheduled at :07 and :37, but GitHub skips many scheduled runs, so it is also run by hand. Its activity step fails on the public Avalanche RPC and runs on publicnode (`rpc_url` input, `docs/DEPLOYMENTS.md`); the 5 Dec 11:16 UTC run made 12 simulated demo trades and placed 16 resting demo orders |
 | Gateway metering, provider node, attestor reports, seller settlement, redemption | 🧪 Local only | Runs end to end on the local stack (`pnpm dev`, `pnpm e2e`); no delivery report or seller settlement exists on Fuji yet |
 | Settlement token | 🧪 Mocked | MockUSDC (tUSDC) with a public faucet stands in for USDC |
 | Market participants on Fuji | 🧪 Mocked | Fictional demo accounts derived from the deployer key; their real transactions were sent by the seed script (simulated activity) |
@@ -407,7 +407,7 @@ gateway, node agent, keeper, web and scripts. `pnpm e2e` runs five browser journ
 C20); reference prices of the four DGT keys were set by governance; tap targets and some layouts below 390 px
 need work (`docs/HANDOFF.md` P1).
 
-**Next steps:** run the Fuji keeper and a public gateway with real provider nodes so delivery and settlement
+**Next steps:** run the Fuji keeper on a dependable schedule and a public gateway with real provider nodes so delivery and settlement
 happen on Fuji; then the pilot in `docs/BUSINESS.md` §6 (three local and two data-center providers, five
 buyers, 30 consecutive SUFFICIENT daily index points), an external audit, and the T&E Compute L1 on Fuji.
 

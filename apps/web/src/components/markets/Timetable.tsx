@@ -3,8 +3,8 @@
  * delivery start ("Delivering now", "Starts 14:00 UTC · in 55 min", "Settling", "Finalized"), 40 px rows.
  * Columns: the series (its logo and name, the window under it), the last price with its change, best bid
  * and best ask in their side colours, volume (lots and the token amount), state, and Trade. Below 768 px
- * each row is a block: the series with its state, then last, bid, ask and volume two by two and Trade,
- * each cell labelled from its column (one DOM, restyled by CSS).
+ * each row is a block of three lines: the series, then last, bid and ask side by side, then volume,
+ * state and Trade, each cell labelled from its column (one DOM, restyled by CSS).
  */
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -61,7 +61,7 @@ function columns(symbol: string, recorded: boolean, measured: ReadonlyMap<string
       align: 'right',
       render: (r) =>
         r.lastPrint ? (
-          <span className="inline-flex items-baseline justify-end gap-2 whitespace-nowrap">
+          <span className="inline-flex items-baseline justify-end gap-2 whitespace-nowrap max-md:flex-wrap max-md:justify-start max-md:gap-x-1.5 max-md:gap-y-0">
             <span className="font-semibold text-fg">{priceText(r.lastPrint.price)}</span>
             {r.previousPrint ? <Delta value={percentChange(num(r.previousPrint.price), num(r.lastPrint.price))} size="sm" /> : null}
           </span>
@@ -98,7 +98,7 @@ function columns(symbol: string, recorded: boolean, measured: ReadonlyMap<string
         r.trades === 0 ? (
           <Missing why="no trade yet" />
         ) : (
-          <span className="whitespace-nowrap" title={`${moneyText(r.volumeNotional)} ${symbol} in ${r.trades === 1 ? '1 trade' : `${r.trades} trades`}`}>
+          <span className="whitespace-nowrap max-md:whitespace-normal" title={`${moneyText(r.volumeNotional)} ${symbol} in ${r.trades === 1 ? '1 trade' : `${r.trades} trades`}`}>
             {lotsText(r.volumeLots)} <span className="text-fg-3">· {moneyText(r.volumeNotional)}</span>
           </span>
         ),
@@ -114,15 +114,15 @@ function columns(symbol: string, recorded: boolean, measured: ReadonlyMap<string
       header: '',
       label: '',
       align: 'right',
-      // phones: under the block, full width
-      phone: 'max-md:col-span-2 max-md:block',
+      // phones: the last cell of the volume and state line, at its end
+      phone: 'max-md:block max-md:self-end max-md:justify-self-end',
       render: (r) => {
         const open = r.phase === 'trading' || r.phase === 'delivering';
         return (
           <Link
             to={`/series/${r.id}`}
             aria-label={`${open ? 'Trade' : 'View'} ${fullNameOf(r.ticker)}`}
-            className={cx(buttonClass(open ? 'secondary' : 'ghost', 'sm'), 'no-underline hover:no-underline max-md:w-full')}
+            className={cx(buttonClass(open ? 'secondary' : 'ghost', 'sm'), 'no-underline hover:no-underline')}
           >
             {open ? 'Trade' : 'View'}
           </Link>
@@ -194,10 +194,10 @@ export function Timetable({ groups, symbol, recorded = false, state, measured }:
               </th>
             </tr>
             {g.rows.map((r) => (
-              <tr key={String(r.id)} className="border-b border-rule hover:bg-inset max-md:grid max-md:grid-cols-2 max-md:gap-x-4 max-md:gap-y-2 max-md:py-3 max-md:hover:bg-transparent">
+              <tr key={String(r.id)} className="border-b border-rule hover:bg-inset max-md:grid max-md:grid-cols-3 max-md:gap-x-3 max-md:gap-y-2 max-md:py-3 max-md:hover:bg-transparent">
                 {cols.map((c) =>
                   c.key === 'ticker' ? (
-                    <td key={c.key} data-label={c.label} className="min-w-0 py-3 pr-4 align-middle max-md:col-span-2 max-md:block max-md:py-0 max-md:pr-0">
+                    <td key={c.key} data-label={c.label} className="min-w-0 py-3 pr-4 align-middle max-md:col-span-3 max-md:block max-md:py-0 max-md:pr-0">
                       {c.render(r)}
                     </td>
                   ) : (

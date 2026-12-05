@@ -142,6 +142,10 @@ variables → Actions → Variables):
 | `FUJI_KEEPER_ACTIVITY_KEYS` | `DGT.G1.USE.D2,DGT.G2.EUW.D2` | The keys kept SUFFICIENT: `DGT.G1.USE.D2` alone halves the cost, `all` keeps the four DGT keys. |
 | `FUJI_KEEPER_ACTIVITY_MIN_AVAX` | `0.05` | Below this deployer balance (or five runs at the current gas price) the trading step is skipped with a warning; the rest of the keeper still runs. |
 | `FUJI_KEEPER_ACTIVITY_LOTS` | `1` | Lots per trade (gas does not depend on it). |
+| `FUJI_KEEPER_DEPTH_ORDERS` | `2` | Resting demo asks and bids per side on the next hourly series of each activity key, so a visitor can buy (or sell) on the live site. `0` places none. The demo sellers' primary asks are cancelled once their series starts. Run workflow takes it as the `depth_orders` input. |
+| `FUJI_KEEPER_DEPTH_SERIES` | `2` | How many of the next hourly series get those resting orders. |
+
+Run workflow also takes `rpc_url`, a Fuji RPC for that run only. On 5 Dec 2026 the activity step failed on the public Avalanche RPC ("Invalid parameters were provided to the RPC method") and read without error from `https://avalanche-fuji-c-chain-rpc.publicnode.com`; the repository variable `FUJI_RPC_URL` sets it for every run.
 
 To stop the keeper altogether, set `FUJI_KEEPER_ENABLED` to `false` (or disable the workflow under
 Actions → Fuji keeper → ⋯ → Disable workflow).

@@ -33,7 +33,8 @@
  * account #0 stands in); optional KEEPER_KEY, ATTESTOR_KEY, GATEWAY_URL (gateway HTTP base URL),
  * KEEPER_HOURS_AHEAD (2), KEEPER_MAX_PUBLISH (120), KEEPER_SETTLE_BATCH (20), KEEPER_ACTIVITY (off),
  * KEEPER_ACTIVITY_KEYS (DGT.G1.USE.D2,DGT.G2.EUW.D2; `all` for the four DGT keys), KEEPER_ACTIVITY_LOTS (1),
- * KEEPER_ACTIVITY_MIN_AVAX (0.05), KEEPER_ACTIVITY_SEED (tne-fuji), DEPLOYMENTS_FILE (default
+ * KEEPER_ACTIVITY_MIN_AVAX (0.05), KEEPER_ACTIVITY_SEED (tne-fuji), KEEPER_DEPTH_ORDERS (0: resting demo asks
+ * and bids kept on the next hourly series of each activity key), KEEPER_DEPTH_SERIES (2), DEPLOYMENTS_FILE (default
  * packages/sdk/deployments/<chainId>.json).
  * `--dry-run` reports what is due without sending transactions. Exits with code 1 when any action failed.
  */
@@ -541,6 +542,14 @@ function accountFromEnv(name: string): LocalAccount | undefined {
   return raw === undefined ? undefined : privateKeyToAccount(parsePrivateKey(raw, name));
 }
 
+function wholeNumber(name: string, fallback: number): number {
+  const raw = envString(name);
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error(`${name} must be a whole number (0 or more), got ${JSON.stringify(raw)}`);
+  return n;
+}
+
 function positiveInt(name: string, fallback: number): number {
   const raw = envString(name);
   if (raw === undefined) return fallback;
@@ -563,6 +572,8 @@ export function activityFromEnv(argv: readonly string[], local: boolean): Keeper
             .split(',')
             .map((k) => k.trim())
             .filter((k) => k !== '');
+  // resting demo asks and bids on the next hourly series, so a visitor can buy on the live site
+  const depthOrders = wholeNumber('KEEPER_DEPTH_ORDERS', FUJI_ACTIVITY_DEFAULTS.depthOrders);
   const minAvax = envString('KEEPER_ACTIVITY_MIN_AVAX') ?? DEFAULT_ACTIVITY_MIN_AVAX;
   if (!/^\d+(\.\d+)?$/.test(minAvax)) throw new Error(`KEEPER_ACTIVITY_MIN_AVAX must be an amount like 0.5, got ${JSON.stringify(minAvax)}`);
   return {
@@ -572,6 +583,8 @@ export function activityFromEnv(argv: readonly string[], local: boolean): Keeper
       markets: selectMarkets(keys),
       lots: BigInt(positiveInt('KEEPER_ACTIVITY_LOTS', 1)),
       seed: envString('KEEPER_ACTIVITY_SEED') ?? FUJI_ACTIVITY_DEFAULTS.seed,
+      depthOrders: depthOrders,
+      depthSeries: depthOrders > 0 ? wholeNumber('KEEPER_DEPTH_SERIES', 2) : 0,
     },
     minNative: parseEther(minAvax),
   };

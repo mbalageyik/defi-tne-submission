@@ -16,6 +16,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useAccount } from 'wagmi';
 import { seriesName, Side } from '@tne/sdk';
 import { ActivityNote } from '../components/ActivityNote.js';
+import { cx } from '../components/atlas/classes.js';
 import { LinkArrow } from '../components/atlas/icons.js';
 import { SheetHeader } from '../components/atlas/SheetHeader.js';
 import { StatusDot } from '../components/atlas/StatusDot.js';
@@ -179,6 +180,8 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
   // the Demo snapshot is a recording: nothing on it is live (DESIGN §2.2.1)
   const recorded = isSnapshotChain(protocol.chainId);
   const trading = d.phase === 'trading' || d.phase === 'delivering';
+  // a series past trading with an empty book has no depth to draw: the timeline takes the row
+  const showDepth = trading || d.orders.asks.length > 0 || d.orders.bids.length > 0;
   const take = (o: BookOrder) => {
     setMode(o.side === Side.Ask ? 'buy' : 'sell');
     setSelectedId(o.id);
@@ -256,11 +259,11 @@ function SeriesView({ seriesId }: { readonly seriesId: bigint }) {
 
       <section aria-labelledby="phases-head" className="min-w-0">
         <h2 id="phases-head" className="type-display text-h3 text-fg">
-          Timeline and depth
+          {showDepth ? 'Timeline and depth' : 'Timeline'}
         </h2>
-        <div className="mt-4 grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <div className={cx('mt-4 grid min-w-0 items-start gap-6', showDepth && 'lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]')}>
           <SeriesRail detail={d} now={now} recorded={recorded} />
-          <DepthPanel book={d.orders} seriesId={d.id} />
+          {showDepth ? <DepthPanel book={d.orders} seriesId={d.id} /> : null}
         </div>
       </section>
 

@@ -171,6 +171,39 @@ interface OrderView {
   readonly active: boolean;
 }
 
+/** The best resting prices of a book: the highest bid and the lowest ask (any maker, any source). */
+export function restingTouch(book: readonly Pick<OrderView, 'side' | 'price' | 'remaining'>[]): { highestBid: bigint | null; lowestAsk: bigint | null } {
+  let highestBid: bigint | null = null;
+  let lowestAsk: bigint | null = null;
+  for (const o of book) {
+    if (o.remaining <= 0n) continue;
+    if (o.side === Side.Bid && (highestBid === null || o.price > highestBid)) highestBid = o.price;
+    if (o.side === Side.Ask && (lowestAsk === null || o.price < lowestAsk)) lowestAsk = o.price;
+  }
+  return { highestBid, lowestAsk };
+}
+
+/**
+ * The price of the `i`-th depth ask: DEPTH_GAP_TICKS + i ticks above the level, and always at least
+ * DEPTH_GAP_TICKS + i ticks above the highest resting bid, so it never crosses the book.
+ */
+export function depthAskPrice(level: bigint, tick: bigint, i: bigint, highestBid: bigint | null): bigint {
+  const gap = (DEPTH_GAP_TICKS + i) * tick;
+  const p = level + gap;
+  return highestBid !== null && p <= highestBid ? highestBid + gap : p;
+}
+
+/**
+ * The price of the `i`-th depth bid: DEPTH_GAP_TICKS + i ticks below the level, and always at least
+ * DEPTH_GAP_TICKS + i ticks below the lowest resting ask, so it never crosses the book (it may fall
+ * under one tick: the caller then places none).
+ */
+export function depthBidPrice(level: bigint, tick: bigint, i: bigint, lowestAsk: bigint | null): bigint {
+  const gap = (DEPTH_GAP_TICKS + i) * tick;
+  const p = level - gap;
+  return lowestAsk !== null && p >= lowestAsk ? lowestAsk - gap : p;
+}
+
 const money = (v: bigint): string => {
   const [whole, frac = ''] = formatUnits(v, 6).split('.');
   return `$${whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${frac.padEnd(2, '0').slice(0, 2)}`;
@@ -811,12 +844,17 @@ class PassRun {
     const isBuyer = new Set(buyers.map((x) => x.address));
     const askers = new Set(book.filter((o) => o.side === Side.Ask && o.source === Source.Primary && isSeller.has(o.maker)).map((o) => o.maker));
     const bidders = new Set(book.filter((o) => o.side === Side.Bid && isBuyer.has(o.maker)).map((o) => o.maker));
+    // the level walks from period to period while older orders keep resting: a new order never crosses
+    // the resting other side (a bid at or above an ask would show a crossed book that nobody fills)
+    const touch = restingTouch(book);
     let placed = 0;
     let i = 0n;
     for (const seller of sellers) {
       if (askers.size >= this.cfg.depthOrders) break;
       if (askers.has(seller.address)) continue;
-      await this.placeAsk(seller, m, s.id, level + (DEPTH_GAP_TICKS + i) * m.tick, this.cfg.lots * (2n + i));
+      const askPrice = depthAskPrice(level, m.tick, i, touch.highestBid);
+      await this.placeAsk(seller, m, s.id, askPrice, this.cfg.lots * (2n + i));
+      if (touch.lowestAsk === null || askPrice < touch.lowestAsk) touch.lowestAsk = askPrice;
       askers.add(seller.address);
       placed++;
       i++;
@@ -825,7 +863,7 @@ class PassRun {
     for (const buyer of [...buyers].reverse()) {
       if (bidders.size >= this.cfg.depthOrders) break;
       if (bidders.has(buyer.address)) continue;
-      const p = level - (DEPTH_GAP_TICKS + i) * m.tick;
+      const p = depthBidPrice(level, m.tick, i, touch.lowestAsk);
       if (p < m.tick) break;
       await this.placeBid(buyer, s.id, p, this.cfg.lots * (2n + i));
       bidders.add(buyer.address);
